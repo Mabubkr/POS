@@ -1,0 +1,184 @@
+import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+
+/**
+ * تقرير المبيعات لفترة: الإجماليات، اليومي، حسب الفرع، الصنف، طريقة الدفع، الموظف.
+ * from / to بصيغة YYYY-MM-DD بتوقيت الرياض (to شامل).
+ */
+@Controller('admin/reports')
+@UseGuards(AdminAuthGuard)
+@RequirePermission('reports.view')
+export class ReportsController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get('sales')
+  async sales(
+    @CurrentAdmin() a: AdminContext,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    const f = from ?? today;
+    const t = to ?? today;
+    if (!day.test(f) || !day.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
+    // حدود اليوم بتوقيت الرياض (UTC+3)
+    const start = new Date(`${f}T00:00:00+03:00`);
+    const end = new Date(new Date(`${t}T00:00:00+03:00`).getTime() + 24 * 3600_000);
+
+    const base: Prisma.OrderWhereInput = {
+      companyId: a.companyId,
+      createdAt: { gte: start, lt: end },
+      ...(branchId ? { branchId } : {}),
+    };
+    const paid: Prisma.OrderWhereInput = { ...base, status: 'PAID' };
+
+    const [totals, voided, byBranch, byUser, byMethod, byProduct, branches, users] = await Promise.all([
+      this.prisma.order.aggregate({
+        where: paid,
+        _count: true,
+        _sum: { total: true, subtotal: true, vatAmount: true, discount: true },
+      }),
+      this.prisma.order.aggregate({ where: { ...base, status: 'VOIDED' }, _count: true, _sum: { total: true } }),
+      this.prisma.order.groupBy({ by: ['branchId'], where: paid, _count: true, _sum: { total: true } }),
+      this.prisma.order.groupBy({ by: ['userId'], where: paid, _count: true, _sum: { total: true } }),
+      this.prisma.payment.groupBy({ by: ['method'], where: { order: paid }, _sum: { amount: true } }),
+      this.prisma.orderItem.groupBy({
+        by: ['productId'],
+        where: { order: paid },
+        _sum: { quantity: true, lineTotal: true },
+        orderBy: { _sum: { lineTotal: 'desc' } },
+        take: 20,
+      }),
+      this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } }),
+      this.prisma.user.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } }),
+    ]);
+
+    // ── سلامة البيانات: أجهزة لم تُرسل كل مبيعاتها، وطلبات وصلت بعد إقفال فترتها
+    const [unsynced, late, byChannel, providers] = await Promise.all([
+      this.prisma.device.findMany({
+        where: {
+          branch: { companyId: a.companyId }, type: 'CASHIER', apiTokenHash: { not: null }, ...(branchId ? { branchId } : {}),
+          OR: [{ pendingCount: { gt: 0 } }, { lastSyncAt: { lt: end } }, { lastSyncAt: null }],
+        },
+        select: { name: true, pendingCount: true, oldestPendingAt: true, lastSyncAt: true, branch: { select: { name: true } } },
+      }),
+      this.prisma.order.aggregate({ where: { ...base, lateSync: true }, _count: true, _sum: { total: true } }),
+      this.prisma.order.groupBy({ by: ['type', 'deliveryProviderId'], where: paid, _count: true, _sum: { total: true } }),
+      this.prisma.deliveryProvider.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true, commissionBp: true } }),
+    ]);
+
+    const productNames = await this.prisma.product.findMany({
+      where: { id: { in: byProduct.map((p) => p.productId) } },
+      select: { id: true, name: true },
+    });
+
+    // "createdAt" مخزّن كتوقيت UTC بدون منطقة زمنية؛ نحوّل حدود الفترة إلى UTC صراحةً
+    // حتى لا تتأثر النتائج بإعداد المنطقة الزمنية لخادم PostgreSQL
+    const daily = await this.prisma.$queryRaw<{ day: string; orders: number; total: number }[]>`
+      SELECT to_char("createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM-DD') AS day,
+             COUNT(*)::int AS orders,
+             COALESCE(SUM(total), 0)::int AS total
+      FROM "Order"
+      WHERE "companyId" = ${a.companyId}::uuid
+        AND status = 'PAID'
+        AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        ${branchId ? Prisma.sql`AND "branchId" = ${branchId}::uuid` : Prisma.empty}
+      GROUP BY 1 ORDER BY 1`;
+
+    const hourly = await this.prisma.$queryRaw<{ hour: number; orders: number; total: number }[]>`
+      SELECT EXTRACT(HOUR FROM "createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh')::int AS hour,
+             COUNT(*)::int AS orders,
+             COALESCE(SUM(total), 0)::int AS total
+      FROM "Order"
+      WHERE "companyId" = ${a.companyId}::uuid
+        AND status = 'PAID'
+        AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        ${branchId ? Prisma.sql`AND "branchId" = ${branchId}::uuid` : Prisma.empty}
+      GROUP BY 1 ORDER BY 1`;
+
+    // ── التصنيفات + تكلفة المبيعات الفعلية (من استهلاك الوصفات) لنفس الطلبات
+    const rangeSql = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status = 'PAID'
+        AND o."createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        AND o."createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        ${branchId ? Prisma.sql`AND o."branchId" = ${branchId}::uuid` : Prisma.empty}`;
+    const [byCategory, cogsRow, coverageRow] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string; name: string; quantity: number; netSales: number }[]>`
+        SELECT c.id, c.name, COALESCE(SUM(oi.quantity), 0)::int AS quantity, COALESCE(SUM(oi."lineTotal"), 0)::int AS "netSales"
+        FROM "OrderItem" oi
+        JOIN "Order" o ON o.id = oi."orderId"
+        JOIN "Product" p ON p.id = oi."productId"
+        JOIN "Category" c ON c.id = p."categoryId"
+        WHERE ${rangeSql}
+        GROUP BY c.id, c.name ORDER BY 4 DESC`,
+      this.prisma.$queryRaw<{ cogs: number }[]>`
+        SELECT COALESCE(ROUND(-SUM(m.value)), 0)::bigint AS cogs
+        FROM "StockMovement" m JOIN "Order" o ON o.id = m."refId"
+        WHERE m."refType" = 'ORDER' AND ${rangeSql}`,
+      this.prisma.$queryRaw<{ covered: number }[]>`
+        SELECT COALESCE(SUM(oi."lineTotal"), 0)::bigint AS covered
+        FROM "OrderItem" oi JOIN "Order" o ON o.id = oi."orderId"
+        WHERE ${rangeSql} AND EXISTS (SELECT 1 FROM "RecipeLine" r WHERE r."productId" = oi."productId")`,
+    ]);
+    const itemsNet = byCategory.reduce((s, c) => s + Number(c.netSales), 0);
+
+    const name = (list: { id: string; name: string }[], id: string) => list.find((x) => x.id === id)?.name ?? '—';
+    const orders = totals._count;
+    const total = totals._sum.total ?? 0;
+
+    return {
+      from: f,
+      to: t,
+      totals: {
+        orders,
+        total,
+        subtotal: totals._sum.subtotal ?? 0,
+        vat: totals._sum.vatAmount ?? 0,
+        discount: totals._sum.discount ?? 0,
+        averageTicket: orders ? Math.round(total / orders) : 0,
+        voidedOrders: voided._count,
+        voidedTotal: voided._sum.total ?? 0,
+      },
+      completeness: {
+        // جهاز "غير مكتمل" للفترة: لديه طلبات معلّقة، أو لم يتزامن منذ نهاية الفترة (قد تكون لديه مبيعات)
+        devices: unsynced
+          .filter((d) => d.pendingCount > 0 || !d.lastSyncAt || d.lastSyncAt < new Date(Math.min(end.getTime(), Date.now() - 60 * 60_000)))
+          .map((d) => ({ name: d.name, branch: d.branch.name, pendingCount: d.pendingCount, oldestPendingAt: d.oldestPendingAt, lastSyncAt: d.lastSyncAt })),
+        lateOrders: late._count,
+        lateTotal: late._sum.total ?? 0,
+      },
+      byChannel: byChannel.map((c) => {
+        const p = providers.find((x) => x.id === c.deliveryProviderId);
+        const total = c._sum.total ?? 0;
+        return {
+          type: c.type, providerId: c.deliveryProviderId, provider: p?.name ?? null, orders: c._count, total,
+          commission: p ? Math.round((total * p.commissionBp) / 10000) : 0,
+        };
+      }),
+      daily,
+      hourly,
+      byCategory: byCategory.map((c) => ({ ...c, quantity: Number(c.quantity), netSales: Number(c.netSales) })),
+      profit: {
+        // صافي المبيعات قبل الضريبة وبعد الخصم − تكلفة المكونات المستهلكة
+        netSales: (totals._sum.total ?? 0) - (totals._sum.vatAmount ?? 0),
+        cogs: Number(cogsRow[0]?.cogs ?? 0),
+        // نسبة مبيعات الأصناف التي لها وصفة (التكلفة لا تشمل غيرها)
+        recipeCoverage: itemsNet ? Number(coverageRow[0]?.covered ?? 0) / itemsNet : 0,
+      },
+      byBranch: byBranch.map((b) => ({ id: b.branchId, name: name(branches, b.branchId), orders: b._count, total: b._sum.total ?? 0 })),
+      byUser: byUser.map((u) => ({ id: u.userId, name: name(users, u.userId), orders: u._count, total: u._sum.total ?? 0 })),
+      byMethod: byMethod.map((m) => ({ method: m.method, total: m._sum.amount ?? 0 })),
+      topProducts: byProduct.map((p) => ({
+        id: p.productId,
+        name: name(productNames, p.productId),
+        quantity: p._sum.quantity ?? 0,
+        netSales: p._sum.lineTotal ?? 0,
+      })),
+    };
+  }
+}

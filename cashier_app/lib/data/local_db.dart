@@ -1,0 +1,188 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// قاعدة البيانات المحلية على الجهاز — مصدر الحقيقة للطلبات المسجّلة عليه.
+/// البيع يُكتب هنا أولًا، ثم تُرسله خدمة المزامنة للسحابة عند توفر الاتصال.
+class LocalDb {
+  LocalDb._(this.db);
+  final Database db;
+
+  static Future<LocalDb> open() async {
+    if (Platform.isWindows || Platform.isLinux) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
+    final dir = await getDatabasesPath();
+    final db = await openDatabase(
+      p.join(dir, 'pos_cashier.db'),
+      version: 1,
+      onCreate: (db, _) async {
+        await db.execute('''
+          CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)
+        ''');
+        await db.execute('''
+          CREATE TABLE orders (
+            id TEXT PRIMARY KEY,
+            order_number INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            total INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            synced INTEGER NOT NULL DEFAULT 0,
+            sync_error TEXT,
+            payload TEXT NOT NULL
+          )
+        ''');
+        await db.execute('CREATE INDEX idx_orders_synced ON orders(synced)');
+        await db.execute('''
+          CREATE TABLE shifts (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            opened_at TEXT NOT NULL,
+            closed_at TEXT,
+            opening_cash INTEGER NOT NULL,
+            closing_cash INTEGER,
+            expected_cash INTEGER,
+            synced INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+      },
+    );
+    return LocalDb._(db);
+  }
+
+  // ───── مفتاح/قيمة: إعدادات الجهاز ونسخة المنيو ─────
+
+  Future<String?> get(String key) async {
+    final r = await db.query('kv', where: 'key = ?', whereArgs: [key]);
+    return r.isEmpty ? null : r.first['value'] as String;
+  }
+
+  Future<void> set(String key, String value) => db.insert(
+        'kv',
+        {'key': key, 'value': value},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  /// رقم الطلب اليومي: يبدأ من 1 كل يوم على هذا الجهاز
+  Future<int> nextOrderNumber() async {
+    return db.transaction((txn) async {
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      final r = await txn.query('kv', where: 'key IN (?, ?)', whereArgs: ['seq_date', 'seq']);
+      final m = {for (final row in r) row['key']: row['value']};
+      final n = m['seq_date'] == today ? int.parse(m['seq'] as String) + 1 : 1;
+      for (final e in {'seq_date': today, 'seq': '$n'}.entries) {
+        await txn.insert('kv', {'key': e.key, 'value': e.value},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      return n;
+    });
+  }
+
+  // ───── الطلبات ─────
+
+  Future<void> saveOrder(Map<String, dynamic> order) => db.insert(
+        'orders',
+        {
+          'id': order['id'],
+          'order_number': order['orderNumber'],
+          'status': order['status'],
+          'total': order['total'],
+          'created_at': order['createdAt'],
+          'synced': 0,
+          'payload': jsonEncode(order),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  /// الطلبات منذ وقت معيّن (الأحدث أولًا) مع حالة المزامنة في المفاتيح _synced و _syncError
+  Future<List<Map<String, dynamic>>> ordersSince(String isoTime) async {
+    final r = await db.query('orders',
+        where: 'created_at >= ?', whereArgs: [isoTime], orderBy: 'created_at DESC');
+    return r.map((e) {
+      final o = jsonDecode(e['payload'] as String) as Map<String, dynamic>;
+      o['_synced'] = e['synced'];
+      o['_syncError'] = e['sync_error'];
+      return o;
+    }).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> pendingOrders({int limit = 100}) async {
+    final r = await db.query('orders',
+        where: 'synced = 0', orderBy: 'created_at', limit: limit);
+    return r.map((e) => jsonDecode(e['payload'] as String) as Map<String, dynamic>).toList();
+  }
+
+  Future<void> markOrderSynced(String id) =>
+      db.update('orders', {'synced': 1, 'sync_error': null}, where: 'id = ?', whereArgs: [id]);
+
+  /// الطلب المرفوض يبقى محفوظًا محليًا مع سبب الرفض لمراجعته، ولا يُعاد إرساله تلقائيًا
+  Future<void> markOrderRejected(String id, String reason) =>
+      db.update('orders', {'synced': -1, 'sync_error': reason}, where: 'id = ?', whereArgs: [id]);
+
+  /// عدد الطلبات غير المرسلة، وأقدم طلب خارج أول [batch] (لإبلاغ الخادم بحالة الجهاز)
+  Future<({int total, String? oldestOutsideBatch})> pendingStatus({int batch = 100}) async {
+    final c = await db.rawQuery('SELECT COUNT(*) c FROM orders WHERE synced = 0');
+    final r = await db.query('orders', columns: ['created_at'], where: 'synced = 0', orderBy: 'created_at', limit: 1, offset: batch);
+    return (total: c.first['c'] as int, oldestOutsideBatch: r.isEmpty ? null : r.first['created_at'] as String);
+  }
+
+  Future<int> pendingCount() async {
+    final r = await db.rawQuery('SELECT COUNT(*) c FROM orders WHERE synced = 0');
+    return r.first['c'] as int;
+  }
+
+  Future<int> cashSalesSince(String isoTime) async {
+    final r = await db.query('orders',
+        columns: ['payload'], where: "created_at >= ? AND status = 'PAID'", whereArgs: [isoTime]);
+    var sum = 0;
+    for (final row in r) {
+      final o = jsonDecode(row['payload'] as String);
+      for (final pay in o['payments'] as List) {
+        if (pay['method'] == 'CASH') sum += pay['amount'] as int;
+      }
+    }
+    return sum;
+  }
+
+  // ───── الورديات ─────
+
+  Future<void> saveShift(Map<String, dynamic> s) => db.insert(
+        'shifts',
+        {
+          'id': s['id'],
+          'user_id': s['userId'],
+          'opened_at': s['openedAt'],
+          'closed_at': s['closedAt'],
+          'opening_cash': s['openingCash'],
+          'closing_cash': s['closingCash'],
+          'expected_cash': s['expectedCash'],
+          'synced': 0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  Future<List<Map<String, dynamic>>> pendingShifts() async {
+    final r = await db.query('shifts', where: 'synced = 0');
+    return r
+        .map((s) => {
+              'id': s['id'],
+              'userId': s['user_id'],
+              'openedAt': s['opened_at'],
+              if (s['closed_at'] != null) 'closedAt': s['closed_at'],
+              'openingCash': s['opening_cash'],
+              if (s['closing_cash'] != null) 'closingCash': s['closing_cash'],
+              if (s['expected_cash'] != null) 'expectedCash': s['expected_cash'],
+            })
+        .toList();
+  }
+
+  Future<void> markShiftsSynced(List<String> ids) async {
+    for (final id in ids) {
+      await db.update('shifts', {'synced': 1}, where: 'id = ?', whereArgs: [id]);
+    }
+  }
+}

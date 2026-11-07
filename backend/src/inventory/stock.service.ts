@@ -1,0 +1,408 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma, StockDocType } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { Fx } from './fx';
+import { ACCOUNTS, JLine, journal, move, nextNumber } from './ledger';
+
+const TX = { timeout: 60_000, maxWait: 10_000 };
+const PREFIX: Record<StockDocType, string> = { PRODUCTION: 'MO', TRANSFER: 'TR', COUNT: 'SC', WASTE: 'WS', OPENING: 'OB' };
+
+export interface StockDocInput {
+  type: StockDocType;
+  branchId: string;
+  toBranchId?: string;
+  date: string;
+  reason?: string;
+  outputItemId?: string;
+  outputQty?: string;
+  extraCost?: number;
+  lines: { itemId: string; quantity: string; unitCost?: string }[];
+}
+
+@Injectable()
+export class StockService {
+  private readonly log = new Logger('Inventory');
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ═════════════ الوصفات ═════════════
+
+  async setRecipe(companyId: string, productId: string, lines: { itemId: string; quantity: string }[]) {
+    const p = await this.prisma.product.findFirst({ where: { id: productId, companyId } });
+    if (!p) throw new NotFoundException('المنتج غير موجود');
+    await this.checkItems(companyId, lines.map((l) => l.itemId));
+    const clean = lines.filter((l) => Fx.of(l.quantity).isPos());
+    await this.prisma.$transaction([
+      this.prisma.recipeLine.deleteMany({ where: { productId } }),
+      this.prisma.recipeLine.createMany({
+        data: clean.map((l) => ({ productId, itemId: l.itemId, quantity: Fx.of(l.quantity).toFixed(4) })),
+      }),
+    ]);
+    return this.recipeWithCost(companyId, productId);
+  }
+
+  /** الوصفة مع تكلفتها الحالية (بمتوسط تكلفة الفرع أو متوسط كل الفروع) ونسبة التكلفة من سعر البيع */
+  async recipeWithCost(companyId: string, productId: string, branchId?: string) {
+    const p = await this.prisma.product.findFirst({ where: { id: productId, companyId }, include: { recipe: { include: { item: true } } } });
+    if (!p) throw new NotFoundException();
+    const levels = await this.prisma.stockLevel.findMany({
+      where: { itemId: { in: p.recipe.map((r) => r.itemId) }, ...(branchId ? { branchId } : {}) },
+    });
+    const lines = p.recipe.map((r) => {
+      const ls = levels.filter((l) => l.itemId === r.itemId);
+      const qty = ls.reduce((s, l) => s.add(l.quantity), Fx.ZERO);
+      const val = ls.reduce((s, l) => s.add(l.value), Fx.ZERO);
+      const last = ls.reduce((m, l) => m.max(Fx.of(l.lastCost)), Fx.ZERO);
+      const unit = qty.isPos() ? val.div(qty) : last;
+      return { itemId: r.itemId, name: r.item.name, baseUnit: r.item.baseUnit, quantity: r.quantity.toString(), unitCost: unit.toFixed(6), cost: unit.mul(r.quantity).round() };
+    });
+    const cost = lines.reduce((s, l) => s + l.cost, 0);
+    const netPrice = Math.round((p.price * 10000) / (10000 + p.taxRateBp)); // سعر البيع قبل الضريبة
+    return { productId, name: p.name, price: p.price, netPrice, lines, cost, costPercent: netPrice ? Math.round((cost / netPrice) * 1000) / 10 : null };
+  }
+
+  async setProductionRecipe(companyId: string, outputItemId: string, outputQty: string, lines: { itemId: string; quantity: string }[]) {
+    const item = await this.prisma.inventoryItem.findFirst({ where: { id: outputItemId, companyId } });
+    if (!item) throw new NotFoundException();
+    if (item.type !== 'PREPARED') throw new BadRequestException('وصفة التصنيع للأصناف المُحضّرة فقط');
+    if (!Fx.of(outputQty).isPos()) throw new BadRequestException('كمية الناتج يجب أن تكون موجبة');
+    if (lines.some((l) => l.itemId === outputItemId)) throw new BadRequestException('لا يكون الصنف مكوّنًا لنفسه');
+    await this.checkItems(companyId, lines.map((l) => l.itemId));
+    return this.prisma.$transaction(async (tx) => {
+      await tx.productionRecipe.deleteMany({ where: { outputItemId } });
+      return tx.productionRecipe.create({
+        data: {
+          outputItemId,
+          outputQty: Fx.of(outputQty).toFixed(4),
+          lines: { create: lines.filter((l) => Fx.of(l.quantity).isPos()).map((l) => ({ itemId: l.itemId, quantity: Fx.of(l.quantity).toFixed(4) })) },
+        },
+        include: { lines: true },
+      });
+    });
+  }
+
+  private async checkItems(companyId: string, ids: string[]) {
+    const n = await this.prisma.inventoryItem.count({ where: { companyId, id: { in: ids } } });
+    if (n !== new Set(ids).size) throw new BadRequestException('صنف مخزون غير موجود');
+  }
+
+  // ═════════════ مستندات المخزون ═════════════
+
+  async createDoc(companyId: string, userId: string, input: StockDocInput) {
+    const branch = await this.prisma.branch.findFirst({ where: { id: input.branchId, companyId } });
+    if (!branch) throw new BadRequestException('الفرع غير موجود');
+    if (input.type === 'TRANSFER') {
+      if (!input.toBranchId || input.toBranchId === input.branchId) throw new BadRequestException('اختر فرعًا مستلمًا مختلفًا');
+      const to = await this.prisma.branch.findFirst({ where: { id: input.toBranchId, companyId } });
+      if (!to) throw new BadRequestException('الفرع المستلم غير موجود');
+    }
+    if (input.type === 'PRODUCTION') {
+      if (!input.outputItemId || !Fx.of(input.outputQty ?? 0).isPos()) throw new BadRequestException('حدد الصنف الناتج وكميته');
+      await this.checkItems(companyId, [input.outputItemId]);
+    }
+    if (input.type === 'OPENING' && input.lines.some((l) => !Fx.of(l.unitCost ?? 0).isPos())) {
+      throw new BadRequestException('الرصيد الافتتاحي يحتاج تكلفة وحدة موجبة لكل صنف');
+    }
+    const lines = input.lines.filter((l) => input.type === 'COUNT' ? !Fx.of(l.quantity).isNeg() : Fx.of(l.quantity).isPos());
+    if (!lines.length) throw new BadRequestException('أضف صنفًا واحدًا على الأقل');
+    await this.checkItems(companyId, lines.map((l) => l.itemId));
+
+    return this.prisma.$transaction(async (tx) => {
+      const number = await nextNumber(tx, companyId, `STOCK_${input.type}`, PREFIX[input.type]);
+      return tx.stockDocument.create({
+        data: {
+          companyId, number, type: input.type, branchId: input.branchId, toBranchId: input.toBranchId,
+          date: new Date(input.date), reason: input.reason, createdById: userId,
+          outputItemId: input.outputItemId, outputQty: input.outputQty ? Fx.of(input.outputQty).toFixed(4) : undefined,
+          extraCost: input.extraCost ?? 0,
+          lines: {
+            create: lines.map((l) => ({
+              itemId: l.itemId,
+              quantity: Fx.of(l.quantity).toFixed(4),
+              unitCost: l.unitCost ? Fx.of(l.unitCost).toFixed(6) : undefined,
+            })),
+          },
+        },
+        include: { lines: true },
+      });
+    }, TX);
+  }
+
+  async deleteDocDraft(companyId: string, id: string) {
+    const d = await this.prisma.stockDocument.findFirst({ where: { id, companyId } });
+    if (!d) throw new NotFoundException();
+    if (d.status !== 'DRAFT') throw new BadRequestException('المستند المرحّل لا يُحذف');
+    await this.prisma.stockDocument.delete({ where: { id } });
+    return { deleted: true };
+  }
+
+  /** ترحيل مستند مخزون: حركات + قيد متوازن */
+  async postDoc(companyId: string, userId: string, id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status::text FROM "StockDocument" WHERE id = ${id}::uuid AND "companyId" = ${companyId}::uuid FOR UPDATE`;
+      if (!locked) throw new NotFoundException();
+      if (locked.status !== 'DRAFT') throw new BadRequestException('المستند مرحّل مسبقًا');
+      const doc = await tx.stockDocument.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const base = { companyId, refType: doc.type, refId: doc.id, userId };
+      const jl: JLine[] = [];
+      let total = 0;
+
+      for (const l of doc.lines) {
+        const m = { ...base, branchId: doc.branchId, itemId: l.itemId, refLineId: l.id };
+        const qty = Fx.of(l.quantity);
+        let value = 0;
+        if (doc.type === 'OPENING') {
+          const exact = qty.mul(l.unitCost!).round();
+          const p = (await move(tx, { ...m, type: 'OPENING' }, { kind: 'receive', qty, unitCost: Fx.of(l.unitCost!), exactCounterpart: exact }))!;
+          jl.push({ account: '1300', amount: p.inventory, branchId: doc.branchId, itemId: l.itemId });
+          jl.push({ account: '5400', amount: p.variance, branchId: doc.branchId });
+          jl.push({ account: '3900', amount: -p.counterpart, branchId: doc.branchId });
+          value = p.counterpart;
+        } else if (doc.type === 'WASTE') {
+          const p = (await move(tx, { ...m, type: 'WASTE', note: doc.reason ?? undefined }, { kind: 'issueAvg', qty }))!;
+          jl.push({ account: '1300', amount: p.inventory, branchId: doc.branchId, itemId: l.itemId });
+          jl.push({ account: '5200', amount: -p.counterpart, branchId: doc.branchId });
+          jl.push({ account: '5400', amount: p.variance, branchId: doc.branchId });
+          value = -p.inventory;
+        } else if (doc.type === 'COUNT') {
+          const level = await tx.stockLevel.findUnique({ where: { itemId_branchId: { itemId: l.itemId, branchId: doc.branchId } } });
+          await tx.stockDocumentLine.update({ where: { id: l.id }, data: { systemQty: level?.quantity ?? 0 } });
+          const p = await move(tx, { ...m, type: 'COUNT_ADJUST' }, { kind: 'adjustTo', counted: qty });
+          if (p) {
+            jl.push({ account: '1300', amount: p.inventory, branchId: doc.branchId, itemId: l.itemId });
+            jl.push({ account: '5300', amount: -p.counterpart, branchId: doc.branchId });
+            jl.push({ account: '5400', amount: p.variance, branchId: doc.branchId });
+            value = p.inventory;
+          }
+        } else if (doc.type === 'TRANSFER') {
+          // يخرج من المرسل بمتوسطه، ويدخل للمستلم بنفس القيمة تمامًا (لا ربح ولا خسارة)
+          const out = (await move(tx, { ...m, type: 'TRANSFER_OUT' }, { kind: 'issueAvg', qty }))!;
+          const amount = -out.inventory;
+          const inn = (await move(
+            tx,
+            { ...m, branchId: doc.toBranchId!, type: 'TRANSFER_IN' },
+            { kind: 'receive', qty, unitCost: Fx.of(amount).div(qty), exactCounterpart: amount },
+          ))!;
+          jl.push({ account: '1300', amount: out.inventory, branchId: doc.branchId, itemId: l.itemId });
+          jl.push({ account: '1300', amount: inn.inventory, branchId: doc.toBranchId!, itemId: l.itemId });
+          jl.push({ account: '5400', amount: inn.variance, branchId: doc.toBranchId! });
+          value = amount;
+        } else if (doc.type === 'PRODUCTION') {
+          // مكوّن قياسي لم يُستهلك فعليًا (كمية صفر) يبقى للمقارنة بدون حركة
+          if (qty.isPos()) {
+            const p = (await move(tx, { ...m, type: 'PRODUCTION_OUT' }, { kind: 'issueAvg', qty }))!;
+            jl.push({ account: '1300', amount: p.inventory, branchId: doc.branchId, itemId: l.itemId });
+            value = -p.inventory;
+          }
+        }
+        await tx.stockDocumentLine.update({ where: { id: l.id }, data: { value } });
+        total += value;
+      }
+
+      if (doc.type === 'PRODUCTION') {
+        // تكلفة الناتج = تكلفة المكونات المستهلكة + التكاليف الإضافية
+        const outputValue = total + doc.extraCost;
+        const outQty = Fx.of(doc.outputQty!);
+        const p = (await move(
+          tx,
+          { ...base, branchId: doc.branchId, itemId: doc.outputItemId!, type: 'PRODUCTION_IN' },
+          { kind: 'receive', qty: outQty, unitCost: Fx.of(outputValue).div(outQty), exactCounterpart: outputValue },
+        ))!;
+        jl.push({ account: '1300', amount: p.inventory, branchId: doc.branchId, itemId: doc.outputItemId! });
+        jl.push({ account: '5400', amount: p.variance, branchId: doc.branchId });
+        jl.push({ account: '5500', amount: -doc.extraCost, branchId: doc.branchId });
+        total = outputValue;
+
+        // التكلفة القياسية للكمية الفعلية: كميات الوصفة (مُعدّلة للناتج الفعلي) × تكلفة الوحدة وقت الإنتاج
+        if (doc.plannedQty && Fx.of(doc.plannedQty).isPos()) {
+          const ratio = outQty.div(doc.plannedQty);
+          const fresh = await tx.stockDocumentLine.findMany({ where: { documentId: doc.id } });
+          let standard = Fx.of(doc.extraCost);
+          for (const l of fresh) {
+            if (!l.standardQty) continue;
+            let unit = Fx.of(l.quantity).isPos() ? Fx.of(l.value).div(l.quantity) : null;
+            if (!unit) {
+              const lv = await tx.stockLevel.findUnique({ where: { itemId_branchId: { itemId: l.itemId, branchId: doc.branchId } } });
+              unit = lv && Fx.of(lv.quantity).isPos() ? Fx.of(lv.value).div(lv.quantity) : Fx.of(lv?.lastCost ?? 0);
+            }
+            standard = standard.add(unit.mul(l.standardQty).mul(ratio));
+          }
+          await tx.stockDocument.update({ where: { id: doc.id }, data: { standardCost: standard.round() } });
+        }
+      }
+
+      const labels: Record<StockDocType, string> = { PRODUCTION: 'أمر تصنيع', TRANSFER: 'تحويل مخزون', COUNT: 'جرد', WASTE: 'هالك', OPENING: 'رصيد افتتاحي' };
+      await journal(tx, {
+        companyId, branchId: doc.branchId, date: doc.date, refType: doc.type, refId: doc.id,
+        memo: `${labels[doc.type]} ${doc.number}${doc.reason ? ` — ${doc.reason}` : ''}`,
+        lines: jl,
+      });
+      return tx.stockDocument.update({
+        where: { id },
+        data: { status: 'POSTED', postedAt: new Date(), postedById: userId, totalValue: total },
+        include: { lines: true },
+      });
+    }, TX);
+  }
+
+  // ═════════════ استهلاك المبيعات (من الكاشير) ═════════════
+
+  /** يُستدعى بعد مزامنة طلب: يخصم مكونات الوصفات عند الدفع، ويعيدها بنفس تكلفتها عند الإلغاء. لا يرمي أخطاء. */
+  async onOrderSynced(orderId: string) {
+    try {
+      const order = await this.prisma.order.findUnique({ where: { id: orderId }, include: { items: true } });
+      if (!order) return;
+      const consumed = await this.prisma.stockMovement.findMany({ where: { refType: 'ORDER', refId: orderId } });
+      const hasSale = consumed.some((m) => m.type === 'SALE');
+      const hasReversal = consumed.some((m) => m.type === 'SALE_REVERSAL');
+
+      if (order.status === 'PAID' && !hasSale) await this.consume(order);
+      if (order.status === 'VOIDED' && hasSale && !hasReversal) await this.reverse(order.id, order.companyId, order.branchId, consumed);
+    } catch (e) {
+      this.log.warn(`order ${orderId}: ${(e as Error).message}`);
+    }
+  }
+
+  private async consume(order: { id: string; companyId: string; branchId: string; createdAt: Date; orderNumber: number; items: { productId: string; quantity: number }[] }) {
+    const recipes = await this.prisma.recipeLine.findMany({ where: { productId: { in: order.items.map((i) => i.productId) } } });
+    if (!recipes.length) return;
+    // تجميع الاستهلاك لكل صنف مخزون
+    const need = new Map<string, Fx>();
+    for (const i of order.items) {
+      for (const r of recipes.filter((x) => x.productId === i.productId)) {
+        need.set(r.itemId, (need.get(r.itemId) ?? Fx.ZERO).add(Fx.of(r.quantity).mul(i.quantity)));
+      }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const jl: JLine[] = [];
+      for (const [itemId, qty] of need) {
+        const p = (await move(
+          tx,
+          { companyId: order.companyId, branchId: order.branchId, itemId, type: 'SALE', refType: 'ORDER', refId: order.id },
+          { kind: 'issueAvg', qty },
+        ))!;
+        jl.push({ account: '1300', amount: p.inventory, branchId: order.branchId, itemId });
+        jl.push({ account: '5100', amount: -p.counterpart, branchId: order.branchId });
+      }
+      await journal(tx, {
+        companyId: order.companyId, branchId: order.branchId, date: order.createdAt, refType: 'ORDER', refId: order.id,
+        memo: `تكلفة مبيعات الطلب ${order.orderNumber}`, lines: jl,
+      });
+    }, TX);
+  }
+
+  private async reverse(orderId: string, companyId: string, branchId: string, consumed: { itemId: string; quantity: Prisma.Decimal; value: Prisma.Decimal; type: string }[]) {
+    await this.prisma.$transaction(async (tx) => {
+      const jl: JLine[] = [];
+      for (const m of consumed.filter((x) => x.type === 'SALE')) {
+        const qty = Fx.of(m.quantity).abs();
+        const amount = Fx.of(m.value).abs().round();
+        const p = (await move(
+          tx,
+          { companyId, branchId, itemId: m.itemId, type: 'SALE_REVERSAL', refType: 'ORDER', refId: orderId },
+          { kind: 'receive', qty, unitCost: Fx.of(amount).div(qty), exactCounterpart: amount },
+        ))!;
+        jl.push({ account: '1300', amount: p.inventory, branchId, itemId: m.itemId });
+        jl.push({ account: '5400', amount: p.variance, branchId });
+        jl.push({ account: '5100', amount: -amount, branchId });
+      }
+      await journal(tx, { companyId, branchId, date: new Date(), refType: 'ORDER', refId: orderId, memo: 'إلغاء طلب: إعادة المكونات', lines: jl });
+    }, TX);
+  }
+
+  /** طلبات مدفوعة لم يُخصم مخزونها (تعثّر سابق) — يُستدعى دوريًا */
+  async backfillConsumption() {
+    const orders = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT o.id FROM "Order" o
+      WHERE o.status IN ('PAID', 'VOIDED')
+        AND EXISTS (SELECT 1 FROM "OrderItem" oi JOIN "RecipeLine" r ON r."productId" = oi."productId" WHERE oi."orderId" = o.id)
+        AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
+        AND o.status = 'PAID'
+      ORDER BY o."createdAt" LIMIT 200`;
+    for (const o of orders) await this.onOrderSynced(o.id);
+  }
+
+  // ═════════════ التقارير ═════════════
+
+  /** تقييم المخزون: الكمية والمتوسط والقيمة لكل صنف في كل فرع */
+  async valuation(companyId: string, branchId?: string) {
+    const levels = await this.prisma.stockLevel.findMany({
+      where: { item: { companyId }, ...(branchId ? { branchId } : {}) },
+      include: { item: true, branch: { select: { name: true } } },
+      orderBy: [{ item: { name: 'asc' } }],
+    });
+    const rows = levels.map((l) => {
+      const q = Fx.of(l.quantity);
+      return {
+        itemId: l.itemId, item: l.item.name, group: l.item.group, baseUnit: l.item.baseUnit, branchId: l.branchId, branch: l.branch.name,
+        quantity: q.toFixed(4), avgCost: (q.isPos() ? Fx.of(l.value).div(q) : Fx.of(l.lastCost)).toFixed(6),
+        value: Fx.of(l.value).round(),
+        belowReorder: l.item.reorderLevel != null && q.cmp(l.item.reorderLevel) < 0,
+      };
+    });
+    return { rows, total: rows.reduce((s, r) => s + r.value, 0) };
+  }
+
+  /** كرت الصنف: كل الحركات مع الرصيد بعد كل حركة */
+  async itemCard(companyId: string, itemId: string, branchId: string, from?: string, to?: string) {
+    const item = await this.prisma.inventoryItem.findFirst({ where: { id: itemId, companyId } });
+    if (!item) throw new NotFoundException();
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        itemId, branchId,
+        ...(from || to ? { createdAt: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lt: new Date(new Date(to).getTime() + 86400_000) } : {}) } } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 2000,
+    });
+    return {
+      item: { id: item.id, name: item.name, baseUnit: item.baseUnit },
+      movements: movements.map((m) => ({
+        id: m.id, date: m.createdAt, type: m.type, refType: m.refType, refId: m.refId, note: m.note,
+        quantity: m.quantity.toString(), unitCost: m.unitCost.toString(), value: Fx.of(m.value).round(),
+        qtyAfter: m.qtyAfter.toString(), valueAfter: Fx.of(m.valueAfter).round(),
+        avgAfter: Fx.of(m.qtyAfter).isPos() ? Fx.of(m.valueAfter).div(m.qtyAfter).toFixed(6) : null,
+      })),
+    };
+  }
+
+  /** ميزان المراجعة لحسابات المخزون والمشتريات خلال فترة */
+  async trialBalance(companyId: string, from?: string, to?: string, branchId?: string) {
+    const rows = await this.prisma.journalLine.groupBy({
+      by: ['account'],
+      where: {
+        entry: {
+          companyId,
+          ...(from || to ? { date: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lt: new Date(new Date(to).getTime() + 86400_000) } : {}) } } : {}),
+        },
+        ...(branchId ? { branchId } : {}),
+      },
+      _sum: { debit: true, credit: true },
+      orderBy: { account: 'asc' },
+    });
+    const out = rows.map((r) => {
+      const d = Fx.of(r._sum.debit ?? 0).round();
+      const c = Fx.of(r._sum.credit ?? 0).round();
+      return { account: r.account, name: ACCOUNTS[r.account] ?? r.account, debit: d, credit: c, balance: d - c };
+    });
+    return { rows: out, totalDebit: out.reduce((s, r) => s + r.debit, 0), totalCredit: out.reduce((s, r) => s + r.credit, 0) };
+  }
+
+  /** دفتر اليومية */
+  async journalList(companyId: string, page = 1) {
+    const take = 50;
+    const [total, rows] = await Promise.all([
+      this.prisma.journalEntry.count({ where: { companyId } }),
+      this.prisma.journalEntry.findMany({
+        where: { companyId }, orderBy: { date: 'desc' }, skip: (page - 1) * take, take, include: { lines: true },
+      }),
+    ]);
+    return {
+      total,
+      rows: rows.map((e) => ({
+        ...e,
+        lines: e.lines.map((l) => ({ ...l, name: ACCOUNTS[l.account] ?? l.account, debit: Fx.of(l.debit).round(), credit: Fx.of(l.credit).round() })),
+      })),
+    };
+  }
+}

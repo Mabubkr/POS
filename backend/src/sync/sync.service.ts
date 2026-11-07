@@ -1,0 +1,300 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { ZatcaService } from '../zatca/zatca.service';
+import { StockService } from '../inventory/stock.service';
+import { DeviceContext } from '../auth/device-auth.guard';
+import { SyncOrderDto, SyncPushDto } from './sync.dto';
+
+export type OrderSyncResult =
+  | { id: string; result: 'accepted' | 'duplicate' }
+  | { id: string; result: 'rejected'; reason: string };
+
+@Injectable()
+export class SyncService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly zatca: ZatcaService,
+    private readonly stock: StockService,
+  ) {}
+
+  /**
+   * المنيو الكامل للفرع: السحابة هي المرجع للمنيو والأسعار.
+   * سعر الفرع (BranchPrice) يتقدّم على السعر الافتراضي.
+   */
+  async getMenu(device: DeviceContext) {
+    const [branch, categories, products, modifierGroups, tables, users] =
+      await Promise.all([
+        this.prisma.branch.findUniqueOrThrow({
+          where: { id: device.branchId },
+          include: { company: true },
+        }),
+        this.prisma.category.findMany({
+          where: { companyId: device.companyId, isActive: true },
+          orderBy: { sortOrder: 'asc' },
+        }),
+        this.prisma.product.findMany({
+          where: { companyId: device.companyId, isActive: true },
+          include: {
+            branchPrices: { where: { branchId: device.branchId } },
+            modifierGroups: { orderBy: { sortOrder: 'asc' } },
+            channelPrices: true,
+          },
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        }),
+        this.prisma.modifierGroup.findMany({
+          where: { companyId: device.companyId },
+          include: { modifiers: { where: { isActive: true } } },
+        }),
+        this.prisma.diningTable.findMany({
+          where: { branchId: device.branchId },
+        }),
+        this.prisma.user.findMany({
+          where: {
+            companyId: device.companyId,
+            isActive: true,
+            branches: { some: { branchId: device.branchId } },
+          },
+          select: {
+            id: true,
+            name: true,
+            pinHash: true,
+            role: { select: { name: true, permissions: true } },
+          },
+        }),
+      ]);
+
+    return {
+      serverTime: new Date().toISOString(),
+      store: {
+        companyName: branch.company.name,
+        logoUrl: branch.company.logoUrl,
+        vatNumber: branch.company.vatNumber,
+        crNumber: branch.company.crNumber,
+        branchName: branch.name,
+        branchAddress: branch.address,
+      },
+      categories,
+      products: products
+        .map(({ branchPrices, modifierGroups: links, channelPrices, ...p }) => {
+          const override = branchPrices[0];
+          return {
+            ...p,
+            price: override?.price ?? p.price,
+            isAvailable: override?.isAvailable ?? true,
+            modifierGroupIds: links.map((l) => l.groupId),
+            // أسعار حسب نوع الطلب ومزود التوصيل
+            channelPrices: channelPrices.map((c) => ({ orderType: c.orderType, providerId: c.providerId, price: c.price })),
+          };
+        })
+        .filter((p) => p.isAvailable),
+      modifierGroups,
+      tables,
+      users,
+      deliveryProviders: await this.prisma.deliveryProvider.findMany({
+        where: { companyId: device.companyId, isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true, name: true, markupBp: true },
+      }),
+    };
+  }
+
+  /**
+   * استقبال ما سجّله الجهاز أثناء عمله (متصلًا أو بدون إنترنت).
+   * العملية Idempotent: إعادة إرسال نفس الطلب (نفس UUID) لا تُنشئ نسخة ثانية،
+   * فيستطيع الجهاز إعادة المحاولة بأمان عند انقطاع الاتصال.
+   */
+  async push(device: DeviceContext, dto: SyncPushDto) {
+    for (const s of dto.shifts) {
+      const owner = await this.prisma.shift.findUnique({
+        where: { id: s.id },
+        select: { deviceId: true },
+      });
+      // لا نسمح لجهاز بتعديل وردية جهاز آخر
+      if (owner && owner.deviceId !== device.deviceId) continue;
+
+      const data = {
+        closedAt: s.closedAt ? new Date(s.closedAt) : null,
+        closingCash: s.closingCash ?? null,
+        expectedCash: s.expectedCash ?? null,
+      };
+      await this.prisma.shift.upsert({
+        where: { id: s.id },
+        create: {
+          id: s.id,
+          branchId: device.branchId,
+          deviceId: device.deviceId,
+          userId: s.userId,
+          openedAt: new Date(s.openedAt),
+          openingCash: s.openingCash,
+          ...data,
+        },
+        update: data,
+      });
+    }
+
+    const orders: OrderSyncResult[] = [];
+    for (const o of dto.orders) {
+      orders.push(await this.pushOrder(device, o));
+    }
+
+    // حالة مزامنة الجهاز: ما بقي عليه بعد هذه الدفعة (يظهر في لوحة التحكم وعند إقفال الفترة)
+    if (dto.pendingTotal !== undefined) {
+      const settled = orders.filter((r) => r.result !== 'rejected').length;
+      const remaining = Math.max(0, dto.pendingTotal - settled);
+      await this.prisma.device.update({
+        where: { id: device.deviceId },
+        data: {
+          lastSyncAt: new Date(),
+          pendingCount: remaining,
+          oldestPendingAt: remaining && dto.oldestOutsideBatch ? new Date(dto.oldestOutsideBatch) : null,
+        },
+      });
+    }
+    return { serverTime: new Date().toISOString(), orders };
+  }
+
+  /** هل يقع هذا الوقت داخل فترة مقفلة لهذا الفرع؟ */
+  private async inClosedPeriod(branchId: string, at: Date) {
+    const c = await this.prisma.periodClose.findFirst({
+      where: { branchId, periodStart: { lte: at }, periodEnd: { gt: at } },
+      select: { id: true },
+    });
+    return !!c;
+  }
+
+  private async pushOrder(
+    device: DeviceContext,
+    o: SyncOrderDto,
+  ): Promise<OrderSyncResult> {
+    const existing = await this.prisma.order.findUnique({
+      where: { id: o.id },
+      select: { id: true, deviceId: true, status: true },
+    });
+
+    if (existing) {
+      if (existing.deviceId !== device.deviceId) {
+        return { id: o.id, result: 'rejected', reason: 'id belongs to another device' };
+      }
+      // الطلب موجود: نسمح فقط بتحديث الحالة (مثلًا OPEN → PAID أو VOIDED)
+      if (existing.status !== o.status) {
+        const lateSync = await this.inClosedPeriod(device.branchId, new Date(o.createdAt));
+        await this.prisma.$transaction([
+          this.prisma.payment.deleteMany({ where: { orderId: o.id } }),
+          this.prisma.order.update({
+            where: { id: o.id },
+            data: {
+              status: o.status,
+              paidAt: o.paidAt ? new Date(o.paidAt) : null,
+              invoiceCounter: o.invoiceCounter,
+              invoiceHash: o.invoiceHash,
+              previousInvoiceHash: o.previousInvoiceHash,
+              qrCode: o.qrCode,
+              voidedById: o.voidedById,
+              voidReason: o.voidReason,
+              voidedAt: o.voidedAt ? new Date(o.voidedAt) : undefined,
+              ...(lateSync ? { lateSync: true } : {}),
+              payments: { create: o.payments.map(toPayment) },
+            },
+          }),
+        ]);
+        await this.zatca.onOrderSynced(o.id); // إشعار دائن عند الإلغاء
+        await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
+        return { id: o.id, result: 'accepted' };
+      }
+      return { id: o.id, result: 'duplicate' };
+    }
+
+    const problem = validateTotals(o);
+    if (problem) return { id: o.id, result: 'rejected', reason: problem };
+
+    const lateSync = await this.inClosedPeriod(device.branchId, new Date(o.createdAt));
+    try {
+      await this.prisma.order.create({
+        data: {
+          id: o.id,
+          companyId: device.companyId,
+          branchId: device.branchId,
+          deviceId: device.deviceId,
+          shiftId: o.shiftId,
+          userId: o.userId,
+          tableId: o.tableId,
+          customerId: o.customerId,
+          orderNumber: o.orderNumber,
+          type: o.type,
+          status: o.status,
+          subtotal: o.subtotal,
+          discount: o.discount,
+          discountById: o.discountById,
+          vatAmount: o.vatAmount,
+          voidedById: o.voidedById,
+          voidReason: o.voidReason,
+          voidedAt: o.voidedAt ? new Date(o.voidedAt) : null,
+          total: o.total,
+          notes: o.notes,
+          createdAt: new Date(o.createdAt),
+          paidAt: o.paidAt ? new Date(o.paidAt) : null,
+          invoiceCounter: o.invoiceCounter,
+          invoiceHash: o.invoiceHash,
+          previousInvoiceHash: o.previousInvoiceHash,
+          qrCode: o.qrCode,
+          refundOfId: o.refundOfId,
+          deliveryProviderId: o.deliveryProviderId,
+          lateSync,
+          items: {
+            create: o.items.map((i) => ({
+              id: i.id,
+              productId: i.productId,
+              nameSnapshot: i.nameSnapshot,
+              quantity: i.quantity,
+              unitPrice: i.unitPrice,
+              taxRateBp: i.taxRateBp,
+              lineTotal: i.lineTotal,
+              modifiers: i.modifiers ?? Prisma.JsonNull,
+              notes: i.notes,
+            })),
+          },
+          payments: { create: o.payments.map(toPayment) },
+        },
+      });
+      await this.zatca.onOrderSynced(o.id); // إصدار الفاتورة الإلكترونية
+      await this.stock.onOrderSynced(o.id); // خصم مكونات الوصفات من المخزون
+      return { id: o.id, result: 'accepted' };
+    } catch (e) {
+      // جهازان أو طلبان متزامنان بنفس المعرّف: الأول فاز، والثاني تكرار
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        return { id: o.id, result: 'duplicate' };
+      }
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
+        return { id: o.id, result: 'rejected', reason: `unknown reference: ${e.meta?.field_name ?? ''}` };
+      }
+      throw e;
+    }
+  }
+}
+
+function toPayment(p: SyncOrderDto['payments'][number]) {
+  return {
+    id: p.id,
+    method: p.method,
+    amount: p.amount,
+    reference: p.reference,
+    createdAt: new Date(p.createdAt),
+  };
+}
+
+/** فحص سلامة الأرقام القادمة من الجهاز قبل حفظها */
+function validateTotals(o: SyncOrderDto): string | null {
+  const itemsSum = o.items.reduce((s, i) => s + i.lineTotal, 0);
+  if (itemsSum - o.discount !== o.subtotal) {
+    return `subtotal mismatch: items ${itemsSum} - discount ${o.discount} != ${o.subtotal}`;
+  }
+  if (o.subtotal + o.vatAmount !== o.total) {
+    return `total mismatch: ${o.subtotal} + ${o.vatAmount} != ${o.total}`;
+  }
+  if (o.status === 'PAID') {
+    const paid = o.payments.reduce((s, p) => s + p.amount, 0);
+    if (paid < o.total) return `underpaid: ${paid} < ${o.total}`;
+  }
+  return null;
+}

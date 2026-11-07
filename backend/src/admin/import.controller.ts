@@ -1,0 +1,360 @@
+import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
+import { PrismaService } from '../prisma/prisma.service';
+import { AdminAuthGuard, AlsoRequire, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+import { hashPassword, hashPin } from '../auth/crypto';
+import { PERMISSIONS, normalizePermissions } from '../auth/permissions';
+
+/**
+ * استيراد دفعة واحدة من ملف Excel (تحوّله لوحة التحكم إلى صفوف JSON بمفاتيح ثابتة).
+ * كل صف يُعالَج مستقلًا: الصفوف الصحيحة تُحفظ، والخاطئة تُرجع مع سببها ورقم سطرها.
+ * إن وُجد سجل بنفس المفتاح (الاسم أو SKU أو البريد) يُحدَّث بدل تكراره.
+ */
+
+type Row = Record<string, unknown>;
+interface RowResult { row: number; status: 'created' | 'updated' | 'error'; message?: string }
+
+class ImportDto {
+  @IsArray() @ArrayMaxSize(5000) @IsObject({ each: true }) rows: Row[];
+}
+
+class RowError extends Error {}
+
+// ───── تحويل القيم ─────
+const str = (v: unknown) => (v == null ? '' : String(v).trim());
+const opt = (v: unknown) => str(v) || undefined;
+const req = (v: unknown, label: string) => {
+  const s = str(v);
+  if (!s) throw new RowError(`${label} مطلوب`);
+  return s;
+};
+const bool = (v: unknown, dflt = true) => {
+  const s = str(v).toLowerCase();
+  if (!s) return dflt;
+  if (['نعم', 'yes', 'y', '1', 'true', 'نشط', 'متاح'].includes(s)) return true;
+  if (['لا', 'no', 'n', '0', 'false', 'موقوف'].includes(s)) return false;
+  throw new RowError(`قيمة غير مفهومة "${str(v)}" — استخدم نعم أو لا`);
+};
+const int = (v: unknown, label: string, dflt?: number) => {
+  const s = str(v);
+  if (!s) {
+    if (dflt === undefined) throw new RowError(`${label} مطلوب`);
+    return dflt;
+  }
+  const n = Number(s);
+  if (!Number.isInteger(n)) throw new RowError(`${label} يجب أن يكون رقمًا صحيحًا`);
+  return n;
+};
+/** ريال → هللة */
+const money = (v: unknown, label: string, required = true) => {
+  const s = str(v).replace(/,/g, '');
+  if (!s) {
+    if (required) throw new RowError(`${label} مطلوب`);
+    return 0;
+  }
+  const n = Number(s);
+  if (!isFinite(n) || n < 0) throw new RowError(`${label} غير صحيح`);
+  return Math.round(n * 100);
+};
+const list = (v: unknown) => str(v).split(/[|،,]/).map((x) => x.trim()).filter(Boolean);
+const digits = (v: unknown, len: number, label: string) => {
+  const s = str(v);
+  if (s && !new RegExp(`^\\d{${len}}$`).test(s)) throw new RowError(`${label} يجب أن يكون ${len} أرقام`);
+  return s || undefined;
+};
+
+@Controller('admin/import')
+@UseGuards(AdminAuthGuard)
+@AlsoRequire('import.data')
+export class ImportController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** ينفّذ الدالة لكل صف ويجمع النتائج. رقم السطر = رقمه في Excel (العناوين في السطر 1) */
+  private async each(rows: Row[], fn: (r: Row) => Promise<'created' | 'updated'>) {
+    const results: RowResult[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      try {
+        results.push({ row: i + 2, status: await fn(rows[i]) });
+      } catch (e) {
+        const msg = e instanceof RowError ? e.message : `خطأ غير متوقع: ${(e as Error).message}`;
+        results.push({ row: i + 2, status: 'error', message: msg });
+      }
+    }
+    return {
+      created: results.filter((r) => r.status === 'created').length,
+      updated: results.filter((r) => r.status === 'updated').length,
+      errors: results.filter((r) => r.status === 'error'),
+    };
+  }
+
+  // ───────────── الفروع ─────────────
+  @Post('branches')
+  @RequirePermission('org.branches')
+  branches(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم الفرع');
+      const data = {
+        nameEn: opt(r.nameEn), city: opt(r.city), district: opt(r.district), street: opt(r.street),
+        buildingNumber: digits(r.buildingNumber, 4, 'رقم المبنى'), postalCode: digits(r.postalCode, 5, 'الرمز البريدي'),
+        address: opt(r.address), isActive: bool(r.isActive),
+      };
+      const existing = await this.prisma.branch.findFirst({ where: { companyId: a.companyId, name } });
+      if (existing) {
+        await this.prisma.branch.update({ where: { id: existing.id }, data });
+        return 'updated';
+      }
+      await this.prisma.branch.create({ data: { ...data, name, companyId: a.companyId } });
+      return 'created';
+    });
+  }
+
+  // ───────────── التصنيفات ─────────────
+  @Post('categories')
+  @RequirePermission('menu.categories')
+  categories(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم التصنيف');
+      const color = opt(r.color);
+      if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) throw new RowError('اللون بصيغة #RRGGBB مثل #0F766E');
+      const data = { nameEn: opt(r.nameEn), sortOrder: int(r.sortOrder, 'الترتيب', 0), color, isActive: bool(r.isActive) };
+      const existing = await this.prisma.category.findFirst({ where: { companyId: a.companyId, name } });
+      if (existing) {
+        await this.prisma.category.update({ where: { id: existing.id }, data });
+        return 'updated';
+      }
+      await this.prisma.category.create({ data: { ...data, name, companyId: a.companyId } });
+      return 'created';
+    });
+  }
+
+  // ───────────── الإضافات: كل سطر = خيار واحد داخل مجموعة ─────────────
+  @Post('modifiers')
+  @RequirePermission('menu.modifiers')
+  modifiers(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const groupName = req(r.group, 'اسم المجموعة');
+      const optionName = req(r.option, 'اسم الخيار');
+      const min = int(r.minSelect, 'أقل اختيار', 0);
+      const max = int(r.maxSelect, 'أكثر اختيار', 1);
+      if (max < 1 || min > max) throw new RowError('أقل/أكثر عدد اختيارات غير منطقي');
+      let group = await this.prisma.modifierGroup.findFirst({ where: { companyId: a.companyId, name: groupName } });
+      if (!group) {
+        group = await this.prisma.modifierGroup.create({
+          data: { companyId: a.companyId, name: groupName, nameEn: opt(r.groupEn), minSelect: min, maxSelect: max },
+        });
+      } else if (str(r.minSelect) || str(r.maxSelect)) {
+        await this.prisma.modifierGroup.update({ where: { id: group.id }, data: { minSelect: min, maxSelect: max } });
+      }
+      const data = { nameEn: opt(r.optionEn), price: money(r.price, 'السعر', false), isActive: bool(r.isActive) };
+      const existing = await this.prisma.modifier.findFirst({ where: { groupId: group.id, name: optionName } });
+      if (existing) {
+        await this.prisma.modifier.update({ where: { id: existing.id }, data });
+        return 'updated';
+      }
+      await this.prisma.modifier.create({ data: { ...data, name: optionName, groupId: group.id } });
+      return 'created';
+    });
+  }
+
+  // ───────────── المنتجات ─────────────
+  @Post('products')
+  @RequirePermission('menu.products')
+  products(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    const categoryCache = new Map<string, string>();
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم المنتج');
+      const catName = req(r.category, 'التصنيف');
+      const price = money(r.price, 'السعر');
+      const sku = opt(r.sku);
+
+      // التصنيف غير الموجود يُنشأ تلقائيًا
+      let categoryId = categoryCache.get(catName);
+      if (!categoryId) {
+        const cat = (await this.prisma.category.findFirst({ where: { companyId: a.companyId, name: catName } }))
+          ?? (await this.prisma.category.create({ data: { companyId: a.companyId, name: catName } }));
+        categoryId = cat.id;
+        categoryCache.set(catName, categoryId);
+      }
+
+      const groupNames = list(r.modifierGroups);
+      const groups = groupNames.length
+        ? await this.prisma.modifierGroup.findMany({ where: { companyId: a.companyId, name: { in: groupNames } } })
+        : [];
+      const missing = groupNames.filter((g) => !groups.some((x) => x.name === g));
+      if (missing.length) throw new RowError(`مجموعات إضافات غير موجودة: ${missing.join('، ')} — استوردها أولًا`);
+      const groupIds = groupNames.map((g) => groups.find((x) => x.name === g)!.id);
+
+      const data = {
+        categoryId, name, price, sku: sku ?? null,
+        nameEn: opt(r.nameEn), description: opt(r.description), kitchenStation: opt(r.kitchenStation),
+        sortOrder: int(r.sortOrder, 'الترتيب', 0), isActive: bool(r.isActive),
+      };
+      const existing = await this.prisma.product.findFirst({
+        where: { companyId: a.companyId, ...(sku ? { sku } : { name }) },
+      });
+      if (existing) {
+        await this.prisma.$transaction([
+          this.prisma.product.update({ where: { id: existing.id }, data }),
+          ...(str(r.modifierGroups)
+            ? [
+                this.prisma.productModifierGroup.deleteMany({ where: { productId: existing.id } }),
+                this.prisma.productModifierGroup.createMany({
+                  data: groupIds.map((groupId, i) => ({ productId: existing.id, groupId, sortOrder: i })),
+                }),
+              ]
+            : []),
+        ]);
+        return 'updated';
+      }
+      await this.prisma.product.create({
+        data: {
+          ...data,
+          companyId: a.companyId,
+          modifierGroups: { create: groupIds.map((groupId, i) => ({ groupId, sortOrder: i })) },
+        },
+      });
+      return 'created';
+    });
+  }
+
+  // ───────────── أصناف المخزون ─────────────
+  @Post('inventoryItems')
+  @RequirePermission('inventory.items')
+  inventoryItems(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم الصنف');
+      const baseUnit = req(r.baseUnit, 'الوحدة الأساسية');
+      const t = str(r.type);
+      const type = !t || ['خام', 'raw', 'RAW'].includes(t) ? 'RAW' : ['مُحضّر', 'محضر', 'prepared', 'PREPARED'].includes(t) ? 'PREPARED' : null;
+      if (!type) throw new RowError('النوع: خام أو مُحضّر');
+      const purchaseUnit = opt(r.purchaseUnit);
+      const factor = str(r.purchaseFactor);
+      if (purchaseUnit && !(Number(factor) > 0)) throw new RowError('معامل التحويل مطلوب مع وحدة الشراء');
+      const reorder = str(r.reorderLevel);
+      if (reorder && !(Number(reorder) >= 0)) throw new RowError('حد إعادة الطلب غير صحيح');
+      const sku = opt(r.sku);
+      const data = {
+        name, nameEn: opt(r.nameEn), sku: sku ?? null, type: type as 'RAW' | 'PREPARED', group: opt(r.group), baseUnit,
+        purchaseUnit: purchaseUnit ?? null, purchaseFactor: purchaseUnit ? factor : '1',
+        reorderLevel: reorder || null, isActive: bool(r.isActive),
+      };
+      const existing = await this.prisma.inventoryItem.findFirst({ where: { companyId: a.companyId, ...(sku ? { sku } : { name }) } });
+      if (existing) {
+        if (existing.baseUnit !== baseUnit && (await this.prisma.stockMovement.count({ where: { itemId: existing.id } }))) {
+          throw new RowError('لا يمكن تغيير الوحدة الأساسية لصنف له حركات');
+        }
+        await this.prisma.inventoryItem.update({ where: { id: existing.id }, data });
+        return 'updated';
+      }
+      await this.prisma.inventoryItem.create({ data: { ...data, companyId: a.companyId } });
+      return 'created';
+    });
+  }
+
+  // ───────────── الموردون ─────────────
+  @Post('suppliers')
+  @RequirePermission('inventory.suppliers')
+  suppliers(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم المورد');
+      const data = {
+        vatNumber: opt(r.vatNumber), crNumber: opt(r.crNumber), phone: opt(r.phone), email: opt(r.email),
+        address: opt(r.address), paymentTermsDays: int(r.paymentTermsDays, 'مدة السداد', 0), isActive: bool(r.isActive),
+      };
+      const existing = await this.prisma.supplier.findFirst({ where: { companyId: a.companyId, name } });
+      if (existing) {
+        await this.prisma.supplier.update({ where: { id: existing.id }, data });
+        return 'updated';
+      }
+      await this.prisma.supplier.create({ data: { ...data, name, companyId: a.companyId } });
+      return 'created';
+    });
+  }
+
+  // ───────────── الأدوار ─────────────
+  @Post('roles')
+  @RequirePermission('org.users')
+  roles(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    // تُقبل الصلاحية بمفتاحها (orders.void) أو اسمها العربي (إلغاء طلب) أو "الكل"
+    const byLabel = new Map(Object.entries(PERMISSIONS).map(([k, v]) => [v, k]));
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم الدور');
+      const permissions = list(r.permissions).map((p) => {
+        if (p === '*' || p === 'الكل' || p === 'كل الصلاحيات') return '*';
+        if (p in PERMISSIONS) return p;
+        const k = byLabel.get(p);
+        if (!k) throw new RowError(`صلاحية غير معروفة: ${p}`);
+        return k;
+      });
+      const perms = normalizePermissions(permissions);
+      const existing = await this.prisma.role.findFirst({ where: { companyId: a.companyId, name } });
+      if (existing) {
+        await this.prisma.role.update({ where: { id: existing.id }, data: { permissions: perms } });
+        return 'updated';
+      }
+      await this.prisma.role.create({ data: { companyId: a.companyId, name, permissions: perms } });
+      return 'created';
+    });
+  }
+
+  // ───────────── الموظفون ─────────────
+  @Post('users')
+  @RequirePermission('org.users')
+  users(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const name = req(r.name, 'اسم الموظف');
+      const roleName = req(r.role, 'الدور');
+      const role = await this.prisma.role.findFirst({ where: { companyId: a.companyId, name: roleName } });
+      if (!role) throw new RowError(`الدور "${roleName}" غير موجود — استورد الأدوار أولًا`);
+
+      const branchNames = list(r.branches);
+      const allBranches = await this.prisma.branch.findMany({ where: { companyId: a.companyId } });
+      const branchIds = branchNames.includes('الكل')
+        ? allBranches.map((b) => b.id)
+        : branchNames.map((n) => {
+            const b = allBranches.find((x) => x.name === n);
+            if (!b) throw new RowError(`الفرع "${n}" غير موجود`);
+            return b.id;
+          });
+      if (!branchIds.length) throw new RowError('الفروع مطلوبة (أو اكتب: الكل)');
+
+      const pin = str(r.pin);
+      if (pin && !/^\d{4,6}$/.test(pin)) throw new RowError('PIN من 4 إلى 6 أرقام');
+      const email = opt(r.email)?.toLowerCase();
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new RowError('البريد غير صحيح');
+      const password = str(r.password);
+      if (password && password.length < 6) throw new RowError('كلمة المرور 6 أحرف على الأقل');
+      if (password && !email) throw new RowError('كلمة المرور تحتاج بريدًا إلكترونيًا');
+
+      const existing = await this.prisma.user.findFirst({
+        where: { companyId: a.companyId, ...(email ? { email } : { name }) },
+      });
+      if (pin) {
+        const clash = await this.prisma.user.findFirst({
+          where: { companyId: a.companyId, pinHash: hashPin(pin), ...(existing ? { id: { not: existing.id } } : {}) },
+        });
+        if (clash) throw new RowError(`رمز PIN مستخدم للموظف ${clash.name}`);
+      }
+      const data = {
+        name, roleId: role.id, email: email ?? null, isActive: bool(r.isActive),
+        ...(pin ? { pinHash: hashPin(pin) } : {}),
+        ...(password ? { passwordHash: hashPassword(password) } : {}),
+      };
+      if (existing) {
+        await this.prisma.$transaction([
+          this.prisma.userBranch.deleteMany({ where: { userId: existing.id } }),
+          this.prisma.user.update({
+            where: { id: existing.id },
+            data: { ...data, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
+          }),
+        ]);
+        return 'updated';
+      }
+      if (!pin && !password) throw new RowError('أدخل PIN للكاشير أو كلمة مرور للوحة التحكم');
+      await this.prisma.user.create({
+        data: { ...data, companyId: a.companyId, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
+      });
+      return 'created';
+    });
+  }
+}

@@ -1,0 +1,921 @@
+// نموذج بيانات نظام نقاط البيع — متعدد المستأجرين (Multi-tenant)
+// كل جدول تشغيلي يحمل companyId لعزل بيانات كل شركة.
+// المبالغ تُخزَّن بالهللة (Int) لتجنب أخطاء الكسور العشرية: 12.50 ريال = 1250.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── الشركات والفروع ─────────────────────────
+
+model Company {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String
+  nameEn     String?
+  vatNumber  String?  // الرقم الضريبي (15 رقمًا)
+  crNumber   String?  // السجل التجاري
+  logoUrl    String?  // /uploads/company/<file>
+  pricesIncludeVat Boolean @default(true)
+  // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
+  zatcaMode  String   @default("SIMULATION")
+  // بيئة الربط المباشر: SANDBOX (بوابة المطورين) | SIMULATION (محاكاة فاتورة) | PRODUCTION
+  zatcaEnv   String   @default("SANDBOX")
+  zatcaProviderUrl String?
+  zatcaProviderKey String? // مشفّر
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  branches   Branch[]
+  users      User[]
+  roles      Role[]
+  categories Category[]
+  products   Product[]
+  modifierGroups ModifierGroup[]
+  customers  Customer[]
+  inventoryItems InventoryItem[]
+  inventoryCategories InventoryCategory[]
+  suppliers  Supplier[]
+}
+
+model Branch {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  nameEn    String?
+  address   String?
+  city      String?
+  // عنوان البائع المطلوب في فاتورة ZATCA
+  district       String?
+  street         String?
+  buildingNumber String?  // 4 أرقام
+  postalCode     String?  // 5 أرقام
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company   Company  @relation(fields: [companyId], references: [id])
+  devices   Device[]
+  tables    DiningTable[]
+  prices    BranchPrice[]
+  orders    Order[]
+  shifts    Shift[]
+  userBranches UserBranch[]
+  zatcaDocuments ZatcaDocument[]
+  stockLevels StockLevel[]
+
+  @@index([companyId])
+}
+
+// ───────────────────────── المستخدمون والصلاحيات ─────────────────────────
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  name        String   // مثل: كاشير، مشرف، مدير فرع
+  permissions String[] // مثل: ["orders.void", "orders.discount", "shift.close"]
+
+  company     Company  @relation(fields: [companyId], references: [id])
+  users       User[]
+
+  @@unique([companyId, name])
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  roleId       String   @db.Uuid
+  name         String
+  email        String?
+  passwordHash String?  // لدخول لوحة التحكم
+  pinHash      String?  // رمز PIN لدخول الكاشير السريع
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  company      Company  @relation(fields: [companyId], references: [id])
+  role         Role     @relation(fields: [roleId], references: [id])
+  branches     UserBranch[]
+  orders       Order[]
+  shifts       Shift[]
+
+  @@unique([companyId, email])
+  @@index([companyId])
+}
+
+model UserBranch {
+  userId   String @db.Uuid
+  branchId String @db.Uuid
+
+  user     User   @relation(fields: [userId], references: [id])
+  branch   Branch @relation(fields: [branchId], references: [id])
+
+  @@id([userId, branchId])
+}
+
+// ───────────────────────── الأجهزة (كاشير / KDS) ─────────────────────────
+
+enum DeviceType {
+  CASHIER
+  KDS
+}
+
+model Device {
+  id          String     @id @default(uuid()) @db.Uuid
+  branchId    String     @db.Uuid
+  type        DeviceType
+  name        String
+  apiTokenHash String?   // رمز مصادقة الجهاز مع السحابة
+  // ZATCA: لكل جهاز شهادة وعدّاد وسلسلة تجزئة مستقلة
+  zatcaCsid         String?  // (قديم — غير مستخدم)
+  zatcaCsidExpires  DateTime? // تاريخ انتهاء شهادة الإنتاج
+  zatcaStatus       String   @default("NONE") // NONE | COMPLIANCE | ACTIVE | FAILED
+  zatcaEnv          String?  // البيئة التي رُبط بها الجهاز
+  zatcaPrivateKey   String?  // مشفّر (secret-box)
+  zatcaComplianceToken String?
+  zatcaComplianceSecret String? // مشفّر
+  zatcaComplianceRequestId String?
+  zatcaToken        String?  // binarySecurityToken لشهادة الإنتاج
+  zatcaSecret       String?  // مشفّر
+  zatcaOnboardedAt  DateTime?
+  zatcaLog          Json?    // نتيجة آخر محاولة ربط (للعرض في لوحة التحكم)
+  invoiceCounter    Int      @default(0)
+  lastInvoiceHash   String?
+  lastSeenAt  DateTime?
+  // حالة المزامنة كما أبلغ عنها الجهاز في آخر اتصال
+  lastSyncAt      DateTime?
+  pendingCount    Int       @default(0) // طلبات على الجهاز لم تصل للخادم بعد
+  oldestPendingAt DateTime?             // وقت أقدم طلب معلّق
+  createdAt   DateTime   @default(now())
+
+  branch      Branch     @relation(fields: [branchId], references: [id])
+  orders      Order[]
+  zatcaDocuments ZatcaDocument[]
+
+  @@index([branchId])
+}
+
+// ───────────────────────── المنيو ─────────────────────────
+
+model Category {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  nameEn    String?
+  sortOrder Int      @default(0)
+  color     String?  // لون زر التصنيف في الكاشير، مثل #F59E0B
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  company   Company  @relation(fields: [companyId], references: [id])
+  products  Product[]
+
+  @@index([companyId, updatedAt])
+}
+
+model Product {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  categoryId  String   @db.Uuid
+  name        String
+  nameEn      String?
+  sku         String?
+  description String?
+  imageUrl    String?  // مسار نسبي: /uploads/products/<file>
+  sortOrder   Int      @default(0)
+  price       Int      // السعر الافتراضي بالهللة
+  taxRateBp   Int      @default(1500) // نسبة الضريبة بنقاط الأساس: 1500 = 15%
+  kitchenStation String? // قسم المطبخ لتوجيه الطباعة/KDS (مثل: مشويات، مشروبات)
+  isActive    Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id])
+  category    Category @relation(fields: [categoryId], references: [id])
+  branchPrices BranchPrice[]
+  modifierGroups ProductModifierGroup[]
+  comboItems  ComboItem[] @relation("ComboParent")
+  inCombos    ComboItem[] @relation("ComboChild")
+  recipe      RecipeLine[]
+  channelPrices ProductChannelPrice[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, updatedAt])
+}
+
+// سعر مختلف للصنف في فرع معيّن (اختياري)
+model BranchPrice {
+  branchId  String  @db.Uuid
+  productId String  @db.Uuid
+  price     Int
+  isAvailable Boolean @default(true)
+
+  branch    Branch  @relation(fields: [branchId], references: [id])
+  product   Product @relation(fields: [productId], references: [id])
+
+  @@id([branchId, productId])
+}
+
+model ComboItem {
+  comboId   String  @db.Uuid
+  productId String  @db.Uuid
+  quantity  Int     @default(1)
+
+  combo     Product @relation("ComboParent", fields: [comboId], references: [id])
+  product   Product @relation("ComboChild", fields: [productId], references: [id])
+
+  @@id([comboId, productId])
+}
+
+// مجموعة إضافات مثل: "الحجم"، "الصوص"، "إزالة مكونات"
+model ModifierGroup {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  nameEn    String?
+  minSelect Int      @default(0)
+  maxSelect Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  company   Company  @relation(fields: [companyId], references: [id])
+  modifiers Modifier[]
+  products  ProductModifierGroup[]
+
+  @@index([companyId])
+}
+
+model Modifier {
+  id        String  @id @default(uuid()) @db.Uuid
+  groupId   String  @db.Uuid
+  name      String
+  nameEn    String?
+  price     Int     @default(0)
+  isActive  Boolean @default(true)
+
+  group     ModifierGroup @relation(fields: [groupId], references: [id])
+}
+
+model ProductModifierGroup {
+  productId String @db.Uuid
+  groupId   String @db.Uuid
+  sortOrder Int    @default(0)
+
+  product   Product       @relation(fields: [productId], references: [id])
+  group     ModifierGroup @relation(fields: [groupId], references: [id])
+
+  @@id([productId, groupId])
+}
+
+// ───────────────────────── الطاولات ─────────────────────────
+
+model DiningTable {
+  id       String  @id @default(uuid()) @db.Uuid
+  branchId String  @db.Uuid
+  name     String  // مثل: T1
+  area     String? // مثل: الصالة، العائلات
+  seats    Int     @default(4)
+  posX     Int     @default(0) // موضعه على خريطة الطاولات
+  posY     Int     @default(0)
+
+  branch   Branch  @relation(fields: [branchId], references: [id])
+  orders   Order[]
+
+  @@unique([branchId, name])
+}
+
+// ───────────────────────── العملاء ─────────────────────────
+
+model Customer {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String?
+  phone     String
+  loyaltyPoints Int  @default(0)
+  createdAt DateTime @default(now())
+
+  company   Company  @relation(fields: [companyId], references: [id])
+  orders    Order[]
+
+  @@unique([companyId, phone])
+}
+
+// ───────────────────────── الورديات ─────────────────────────
+
+model Shift {
+  id           String    @id @db.Uuid // يُولَّد على الجهاز (Offline)
+  branchId     String    @db.Uuid
+  deviceId     String    @db.Uuid
+  userId       String    @db.Uuid
+  openedAt     DateTime
+  closedAt     DateTime?
+  openingCash  Int
+  closingCash  Int?      // النقد المعدود فعليًا عند الإغلاق
+  expectedCash Int?      // المحسوب من المبيعات النقدية
+
+  branch       Branch    @relation(fields: [branchId], references: [id])
+  user         User      @relation(fields: [userId], references: [id])
+  orders       Order[]
+
+  @@index([branchId, openedAt])
+}
+
+// ───────────────────────── الطلبات والفواتير ─────────────────────────
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+  DELIVERY
+}
+
+enum OrderStatus {
+  OPEN
+  PAID
+  VOIDED
+  REFUNDED
+}
+
+enum ZatcaStatus {
+  PENDING   // لم يُرسل بعد
+  REPORTED  // فاتورة مبسّطة أُبلغ عنها
+  CLEARED   // فاتورة ضريبية معتمدة
+  REJECTED
+}
+
+model Order {
+  // المعرّف يُولَّد على جهاز الكاشير (UUID) — هذا ما يمنع التكرار عند إعادة المزامنة
+  id          String      @id @db.Uuid
+  companyId   String      @db.Uuid
+  branchId    String      @db.Uuid
+  deviceId    String      @db.Uuid
+  shiftId     String?     @db.Uuid
+  userId      String      @db.Uuid
+  tableId     String?     @db.Uuid
+  customerId  String?     @db.Uuid
+  orderNumber Int         // رقم الطلب الظاهر للعميل (يبدأ من جديد يوميًا لكل جهاز)
+  type        OrderType
+  status      OrderStatus @default(OPEN)
+  subtotal    Int         // قبل الضريبة وبعد الخصم
+  discount    Int         @default(0) // صافي قبل الضريبة
+  discountById String?    @db.Uuid    // من وافق على الخصم
+  vatAmount   Int
+  total       Int
+  notes       String?
+  createdAt   DateTime    // وقت الإنشاء على الجهاز
+  paidAt      DateTime?
+  syncedAt    DateTime    @default(now())
+
+  // الإلغاء (بموافقة مشرف)
+  voidedById  String?     @db.Uuid
+  voidReason  String?
+  voidedAt    DateTime?
+
+  // ZATCA
+  invoiceCounter Int?     // عدّاد الفاتورة على الجهاز (ICV)
+  invoiceHash    String?
+  previousInvoiceHash String?
+  qrCode         String?
+  zatcaStatus    ZatcaStatus @default(PENDING)
+  zatcaResponse  Json?
+  refundOfId     String?  @db.Uuid // للإشعار الدائن: الطلب الأصلي
+  // وصل بعد إقفال الفترة التي يتبع لها (يظهر كتسوية متأخرة ولا يغيّر أرقام الفترة المقفلة)
+  lateSync       Boolean  @default(false)
+  deliveryProviderId String? @db.Uuid
+
+  branch      Branch      @relation(fields: [branchId], references: [id])
+  device      Device      @relation(fields: [deviceId], references: [id])
+  shift       Shift?      @relation(fields: [shiftId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  table       DiningTable? @relation(fields: [tableId], references: [id])
+  customer    Customer?   @relation(fields: [customerId], references: [id])
+  items       OrderItem[]
+  payments    Payment[]
+  zatcaDocuments ZatcaDocument[]
+
+  @@index([companyId, branchId, createdAt])
+  @@index([zatcaStatus])
+  @@index([companyId, lateSync])
+}
+
+model OrderItem {
+  id          String  @id @db.Uuid
+  orderId     String  @db.Uuid
+  productId   String  @db.Uuid
+  nameSnapshot String // اسم الصنف وقت البيع (لا يتأثر بتعديل المنيو لاحقًا)
+  quantity    Int
+  unitPrice   Int     // شامل سعر الإضافات
+  taxRateBp   Int
+  lineTotal   Int
+  modifiers   Json?   // [{ id, name, price }]
+  notes       String?
+
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  ONLINE
+  OTHER
+}
+
+model Payment {
+  id        String        @id @db.Uuid
+  orderId   String        @db.Uuid
+  method    PaymentMethod
+  amount    Int
+  reference String?       // رقم العملية من جهاز الدفع
+  createdAt DateTime
+
+  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+// ───────────────────────── الفوترة الإلكترونية (ZATCA) ─────────────────────────
+
+enum ZatcaDocType {
+  INVOICE      // فاتورة مبسّطة 388
+  CREDIT_NOTE  // إشعار دائن 381 (عند إلغاء طلب مدفوع)
+  DEBIT_NOTE   // إشعار مدين 383
+}
+
+enum ZatcaDocStatus {
+  PENDING    // بانتظار الإرسال
+  REPORTED   // أُبلغ عنها (مقبولة)
+  WARNING    // مقبولة مع تحذيرات
+  REJECTED   // مرفوضة — تحتاج مراجعة
+  FAILED     // تعذّر الإرسال بعد عدة محاولات
+}
+
+/// كل مستند ضريبي صادر. التسلسل (icv) وسلسلة التجزئة (previousHash) مستقلان لكل جهاز.
+model ZatcaDocument {
+  id           String         @id @default(uuid()) @db.Uuid // = UUID المستند في XML
+  companyId    String         @db.Uuid
+  branchId     String         @db.Uuid
+  deviceId     String         @db.Uuid
+  orderId      String         @db.Uuid
+  type         ZatcaDocType
+  number       String         // رقم المستند الظاهر
+  icv          Int            // Invoice Counter Value
+  hash         String         // Base64(SHA-256) للمستند
+  previousHash String         // PIH
+  xml          String
+  qrCode       String?
+  total        Int
+  vatAmount    Int
+  status       ZatcaDocStatus @default(PENDING)
+  attempts     Int            @default(0)
+  nextAttemptAt DateTime      @default(now())
+  lastError    String?
+  response     Json?
+  issuedAt     DateTime
+  submittedAt  DateTime?
+  createdAt    DateTime       @default(now())
+
+  branch       Branch         @relation(fields: [branchId], references: [id])
+  device       Device         @relation(fields: [deviceId], references: [id])
+  order        Order          @relation(fields: [orderId], references: [id])
+
+  @@unique([orderId, type])
+  @@unique([deviceId, icv])
+  @@index([companyId, status])
+  @@index([status, nextAttemptAt])
+}
+
+// ═════════════════════════ المخزون والمشتريات ═════════════════════════
+//
+// قواعد التكلفة (المتوسط المرجّح المتحرك لكل صنف في كل فرع):
+// - الكميات بالوحدة الأساسية (جم، مل، حبة) بدقة 4 خانات.
+// - القيم بالهللة بدقة 6 خانات (Decimal) لتفادي أخطاء التقريب؛ المستندات تُقرّب للهللة.
+// - كل حركة تُسجَّل في StockMovement (لا تُعدَّل ولا تُحذف) مع رصيد الكمية والقيمة بعدها،
+//   ويُنشأ لكل مستند مُرحّل قيد محاسبي متوازن في JournalEntry.
+
+enum InventoryItemType {
+  RAW       // مادة خام تُشترى
+  PREPARED  // صنف مُحضّر يُصنَّع (صوص، عجين)
+}
+
+model InventoryItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @db.Uuid
+  name           String
+  nameEn         String?
+  sku            String?
+  type           InventoryItemType @default(RAW)
+  group          String?  // قديم: نص حر — يُنقل تلقائيًا إلى categoryId
+  categoryId     String?  @db.Uuid
+  baseUnit       String   // الوحدة الأساسية للتخزين والوصفات: جم، مل، حبة
+  purchaseUnit   String?  // وحدة الشراء: كرتون، كيس
+  purchaseFactor Decimal  @default(1) @db.Decimal(18, 4) // كم وحدة أساسية في وحدة الشراء
+  reorderLevel   Decimal? @db.Decimal(18, 4)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company        Company  @relation(fields: [companyId], references: [id])
+  category       InventoryCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  levels         StockLevel[]
+  movements      StockMovement[]
+  recipeUses     RecipeLine[]
+  productionOutputs ProductionRecipe[] @relation("ProductionOutput")
+  productionInputs  ProductionRecipeLine[]
+
+  @@unique([companyId, sku])
+  @@unique([companyId, name])
+}
+
+/// تصنيفات المواد الخام والأصناف المحضّرة: لحوم، خضار، ألبان، مشروبات…
+model InventoryCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  company   Company  @relation(fields: [companyId], references: [id])
+  items     InventoryItem[]
+
+  @@unique([companyId, name])
+}
+
+/// الرصيد الحالي لكل صنف في كل فرع. متوسط التكلفة = value / quantity
+model StockLevel {
+  itemId    String  @db.Uuid
+  branchId  String  @db.Uuid
+  quantity  Decimal @default(0) @db.Decimal(18, 4)
+  value     Decimal @default(0) @db.Decimal(24, 6) // بالهللة
+  lastCost  Decimal @default(0) @db.Decimal(24, 6) // آخر تكلفة وحدة واردة (احتياط عند نفاد الرصيد)
+  updatedAt DateTime @updatedAt
+
+  item      InventoryItem @relation(fields: [itemId], references: [id])
+  branch    Branch        @relation(fields: [branchId], references: [id])
+
+  @@id([itemId, branchId])
+}
+
+enum MovementType {
+  OPENING          // رصيد افتتاحي
+  PURCHASE         // استلام فاتورة مشتريات
+  PURCHASE_RETURN  // مرتجع مشتريات
+  SALE             // استهلاك وصفة عند البيع
+  SALE_REVERSAL    // إلغاء طلب: إعادة المكونات بنفس تكلفتها
+  PRODUCTION_IN    // ناتج التصنيع
+  PRODUCTION_OUT   // مكونات مستهلكة في التصنيع
+  TRANSFER_OUT
+  TRANSFER_IN
+  COUNT_ADJUST     // فرق الجرد
+  WASTE            // هالك
+  COST_VARIANCE    // تسوية قيمة فقط (كمية 0)
+}
+
+/// سجل الحركات — دفتر أستاذ المخزون الفرعي
+model StockMovement {
+  id          String       @id @default(uuid()) @db.Uuid
+  companyId   String       @db.Uuid
+  branchId    String       @db.Uuid
+  itemId      String       @db.Uuid
+  type        MovementType
+  quantity    Decimal      @db.Decimal(18, 4)  // موجب وارد، سالب صادر
+  unitCost    Decimal      @db.Decimal(24, 6)
+  value       Decimal      @db.Decimal(24, 6)  // بالهللة، بإشارة الكمية
+  qtyAfter    Decimal      @db.Decimal(18, 4)
+  valueAfter  Decimal      @db.Decimal(24, 6)
+  refType     String       // PURCHASE_INVOICE, PURCHASE_RETURN, ORDER, PRODUCTION, TRANSFER, COUNT, WASTE
+  refId       String       @db.Uuid
+  refLineId   String?      @db.Uuid
+  note        String?
+  userId      String?      @db.Uuid
+  createdAt   DateTime     @default(now())
+
+  item        InventoryItem @relation(fields: [itemId], references: [id])
+
+  @@index([itemId, branchId, createdAt])
+  @@index([refType, refId])
+  @@index([companyId, createdAt])
+}
+
+// ───────────── القيود المحاسبية ─────────────
+
+model JournalEntry {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  branchId  String?  @db.Uuid
+  date      DateTime
+  refType   String
+  refId     String   @db.Uuid
+  memo      String
+  createdAt DateTime @default(now())
+  lines     JournalLine[]
+
+  @@index([companyId, date])
+  @@index([refType, refId])
+}
+
+model JournalLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  entryId   String  @db.Uuid
+  account   String  // رمز الحساب (انظر inventory/accounts.ts)
+  debit     Decimal @default(0) @db.Decimal(24, 2) // بالهللة
+  credit    Decimal @default(0) @db.Decimal(24, 2)
+  supplierId String? @db.Uuid
+  branchId  String? @db.Uuid // بُعد الفرع لكل سطر (للتحويلات وتقارير الفروع)
+  itemId    String? @db.Uuid
+
+  entry     JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([account])
+  @@index([supplierId])
+}
+
+/// تسلسل أرقام المستندات لكل منشأة
+model DocSequence {
+  companyId String @db.Uuid
+  docType   String
+  next      Int    @default(1)
+
+  @@id([companyId, docType])
+}
+
+// ───────────── الموردون ─────────────
+
+model Supplier {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  name        String
+  vatNumber   String?
+  crNumber    String?
+  phone       String?
+  email       String?
+  address     String?
+  paymentTermsDays Int @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  company     Company  @relation(fields: [companyId], references: [id])
+  invoices    PurchaseInvoice[]
+  returns     PurchaseReturn[]
+  payments    SupplierPayment[]
+
+  @@unique([companyId, name])
+}
+
+model SupplierPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  supplierId  String   @db.Uuid
+  number      String
+  date        DateTime
+  amount      Int      // بالهللة
+  method      String   // CASH | BANK
+  reference   String?
+  notes       String?
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+}
+
+// ───────────── فواتير المشتريات (استلام + فاتورة) ─────────────
+
+enum DocStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+model PurchaseInvoice {
+  id                String    @id @default(uuid()) @db.Uuid
+  companyId         String    @db.Uuid
+  branchId          String    @db.Uuid
+  supplierId        String    @db.Uuid
+  number            String    // رقمنا الداخلي PI-000001
+  supplierInvoiceNo String?   // رقم فاتورة المورد
+  date              DateTime
+  status            DocStatus @default(DRAFT)
+  discount          Int       @default(0) // خصم على مستوى الفاتورة قبل الضريبة (هللة)
+  otherCharges      Int       @default(0) // مصاريف إضافية تُحمّل على التكلفة (شحن…) قبل الضريبة
+  chargesVat        Int       @default(0) // ضريبة المصاريف الإضافية
+  subtotal          Int       @default(0) // مجموع صافي الأسطر بعد خصوماتها
+  vatAmount         Int       @default(0)
+  total             Int       @default(0) // المستحق للمورد
+  notes             String?
+  postedAt          DateTime?
+  postedById        String?   @db.Uuid
+  createdById       String?   @db.Uuid
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  supplier          Supplier  @relation(fields: [supplierId], references: [id])
+  lines             PurchaseInvoiceLine[]
+  returns           PurchaseReturn[]
+
+  @@unique([companyId, number])
+  @@index([companyId, date])
+}
+
+model PurchaseInvoiceLine {
+  id               String  @id @default(uuid()) @db.Uuid
+  invoiceId        String  @db.Uuid
+  itemId           String  @db.Uuid
+  quantity         Decimal @db.Decimal(18, 4) // بالوحدة المُدخلة
+  unit             String  // اسم الوحدة المُدخلة
+  factor           Decimal @db.Decimal(18, 4) // تحويل للوحدة الأساسية
+  baseQty          Decimal @db.Decimal(18, 4)
+  unitPrice        Decimal @db.Decimal(24, 6) // سعر الوحدة المُدخلة قبل الضريبة (هللة)
+  lineDiscount     Int     @default(0)
+  taxRateBp        Int     @default(1500)
+  lineNet          Int     // الكمية × السعر − خصم السطر
+  allocDiscount    Int     @default(0) // نصيب السطر من خصم الفاتورة
+  allocCharges     Int     @default(0) // نصيب السطر من المصاريف الإضافية
+  vatAmount        Int     // ضريبة السطر (بعد خصم الفاتورة)
+  landedCost       Int     // التكلفة الداخلة للمخزون = lineNet − allocDiscount + allocCharges
+  unitCost         Decimal @db.Decimal(24, 6) // landedCost / baseQty (لكل وحدة أساسية)
+  returnedBaseQty  Decimal @default(0) @db.Decimal(18, 4)
+
+  invoice          PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  returnLines      PurchaseReturnLine[]
+}
+
+// ───────────── مرتجع المشتريات (مرتبط بفاتورة) ─────────────
+
+model PurchaseReturn {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  branchId     String    @db.Uuid
+  supplierId   String    @db.Uuid
+  invoiceId    String    @db.Uuid
+  number       String
+  date         DateTime
+  status       DocStatus @default(DRAFT)
+  reason       String?
+  subtotal     Int       @default(0) // المبلغ المسترد من المورد قبل الضريبة
+  vatAmount    Int       @default(0)
+  total        Int       @default(0)
+  inventoryCredit Int    @default(0) // القيمة المخصومة من المخزون
+  variance     Int       @default(0) // الفرق المرحّل لحساب فروق الأسعار
+  postedAt     DateTime?
+  postedById   String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+
+  supplier     Supplier        @relation(fields: [supplierId], references: [id])
+  invoice      PurchaseInvoice @relation(fields: [invoiceId], references: [id])
+  lines        PurchaseReturnLine[]
+
+  @@unique([companyId, number])
+}
+
+model PurchaseReturnLine {
+  id             String  @id @default(uuid()) @db.Uuid
+  returnId       String  @db.Uuid
+  invoiceLineId  String  @db.Uuid
+  itemId         String  @db.Uuid
+  baseQty        Decimal @db.Decimal(18, 4)
+  supplierAmount Int     // ما يرده المورد قبل الضريبة (بسعر الفاتورة بعد الخصومات)
+  vatAmount      Int
+  costValue      Int     // التكلفة الأصلية للكمية (بتكلفة سطر الفاتورة)
+  inventoryCredit Int    // ما خُصم فعليًا من المخزون (قد يختلف لحماية المتوسط)
+
+  ret            PurchaseReturn      @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  invoiceLine    PurchaseInvoiceLine @relation(fields: [invoiceLineId], references: [id])
+}
+
+// ───────────── الوصفات ─────────────
+
+/// مكونات صنف المنيو: تُخصم تلقائيًا عند البيع
+model RecipeLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  productId String  @db.Uuid
+  itemId    String  @db.Uuid
+  quantity  Decimal @db.Decimal(18, 4) // بالوحدة الأساسية لكل صنف مباع
+
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  item      InventoryItem @relation(fields: [itemId], references: [id])
+
+  @@unique([productId, itemId])
+}
+
+/// وصفة التصنيع لصنف مُحضّر: الناتج القياسي ومكوناته
+model ProductionRecipe {
+  id           String  @id @default(uuid()) @db.Uuid
+  outputItemId String  @unique @db.Uuid
+  outputQty    Decimal @db.Decimal(18, 4) // كمية الناتج القياسية
+  outputItem   InventoryItem @relation("ProductionOutput", fields: [outputItemId], references: [id])
+  lines        ProductionRecipeLine[]
+}
+
+model ProductionRecipeLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  recipeId  String  @db.Uuid
+  itemId    String  @db.Uuid
+  quantity  Decimal @db.Decimal(18, 4)
+
+  recipe    ProductionRecipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  item      InventoryItem    @relation(fields: [itemId], references: [id])
+}
+
+// ───────────── مستندات المخزون العامة: تصنيع، تحويل، جرد، هالك، رصيد افتتاحي ─────────────
+
+enum StockDocType {
+  PRODUCTION
+  TRANSFER
+  COUNT
+  WASTE
+  OPENING
+}
+
+model StockDocument {
+  id           String       @id @default(uuid()) @db.Uuid
+  companyId    String       @db.Uuid
+  type         StockDocType
+  number       String
+  branchId     String       @db.Uuid   // الفرع (أو المرسل في التحويل)
+  toBranchId   String?      @db.Uuid   // المستلم في التحويل
+  date         DateTime
+  status       DocStatus    @default(DRAFT)
+  outputItemId String?      @db.Uuid   // التصنيع: الصنف الناتج
+  outputQty    Decimal?     @db.Decimal(18, 4) // التصنيع: الكمية الفعلية المنتجة
+  plannedQty   Decimal?     @db.Decimal(18, 4) // التصنيع: الكمية المخططة
+  standardCost Int?                            // التصنيع: التكلفة القياسية للكمية الفعلية (لحساب الانحراف)
+  parentId     String?      @db.Uuid           // التصنيع: أمر رئيسي (لمكوّن محضّر ناقص)
+  extraCost    Int          @default(0) // التصنيع: تكاليف إضافية (عمالة، تشغيل)
+  totalValue   Int          @default(0)
+  reason       String?
+  postedAt     DateTime?
+  postedById   String?      @db.Uuid
+  createdById  String?      @db.Uuid
+  createdAt    DateTime     @default(now())
+
+  lines        StockDocumentLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, type, date])
+}
+
+model StockDocumentLine {
+  id          String  @id @default(uuid()) @db.Uuid
+  documentId  String  @db.Uuid
+  itemId      String  @db.Uuid
+  quantity    Decimal @db.Decimal(18, 4) // الكمية (للجرد: الكمية المعدودة)
+  unitCost    Decimal? @db.Decimal(24, 6) // للرصيد الافتتاحي: التكلفة المُدخلة
+  systemQty   Decimal? @db.Decimal(18, 4) // للجرد: رصيد النظام لحظة الترحيل
+  standardQty Decimal? @db.Decimal(18, 4) // للتصنيع: الكمية القياسية حسب الوصفة للكمية المخططة
+  value       Int     @default(0)        // القيمة المرحّلة
+
+  document    StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+// ═════════════════════════ إقفال الفترات ═════════════════════════
+
+/// إقفال شهر لفرع: تُجمَّد أرقامه، وأي طلب يصل لاحقًا بتاريخ داخله يُسجَّل كتسوية متأخرة
+model PeriodClose {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  branchId    String   @db.Uuid
+  month       String   // YYYY-MM
+  periodStart DateTime
+  periodEnd   DateTime // حصري
+  closedAt    DateTime @default(now())
+  closedById  String   @db.Uuid
+  forced      Boolean  @default(false) // أُقفل رغم وجود أجهزة لم تكتمل مزامنتها
+  snapshot    Json     // أرقام الفترة لحظة الإقفال
+  notes       String?
+
+  @@unique([branchId, month])
+  @@index([companyId, month])
+}
+
+// ═════════════════════════ قنوات البيع والتوصيل ═════════════════════════
+
+/// مزود توصيل (هنقرستيشن، جاهز، مرسول…) أو توصيل خاص
+model DeliveryProvider {
+  id           String  @id @default(uuid()) @db.Uuid
+  companyId    String  @db.Uuid
+  name         String
+  markupBp     Int     @default(0) // زيادة تلقائية على سعر التوصيل للأصناف بلا سعر خاص (نقاط أساس: 1500 = 15%)
+  commissionBp Int     @default(0) // عمولة المزود (للتقارير والربحية)
+  isActive     Boolean @default(true)
+  sortOrder    Int     @default(0)
+  prices       ProductChannelPrice[]
+
+  @@unique([companyId, name])
+}
+
+/// سعر المنتج حسب نوع الطلب، ولمزود توصيل معيّن (يتقدّم على السعر الأساسي)
+model ProductChannelPrice {
+  id         String    @id @default(uuid()) @db.Uuid
+  productId  String    @db.Uuid
+  orderType  OrderType
+  providerId String?   @db.Uuid // فارغ = لكل طلبات هذا النوع
+  price      Int       // شامل الضريبة، بالهللة
+
+  product    Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  provider   DeliveryProvider? @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, orderType, providerId])
+}

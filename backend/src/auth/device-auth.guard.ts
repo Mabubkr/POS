@@ -1,0 +1,70 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  UnauthorizedException,
+  createParamDecorator,
+} from '@nestjs/common';
+import { createHash, timingSafeEqual } from 'crypto';
+import { PrismaService } from '../prisma/prisma.service';
+
+export interface DeviceContext {
+  deviceId: string;
+  branchId: string;
+  companyId: string;
+}
+
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * مصادقة جهاز الكاشير/KDS.
+ * الترويسات المطلوبة:  x-device-id: <uuid>   و   Authorization: Bearer <token>
+ * الفرع والشركة يُستخرجان من الجهاز المسجّل، ولا نثق بأي قيمة يرسلها العميل عنهما.
+ */
+@Injectable()
+export class DeviceAuthGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest();
+    const deviceId = req.headers['x-device-id'];
+    const auth: string | undefined = req.headers['authorization'];
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+    if (typeof deviceId !== 'string' || !token) {
+      throw new UnauthorizedException('Missing device credentials');
+    }
+
+    const device = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      include: { branch: true },
+    });
+    if (!device?.apiTokenHash || !device.branch.isActive) {
+      throw new UnauthorizedException('Unknown device');
+    }
+
+    const given = Buffer.from(hashToken(token), 'hex');
+    const stored = Buffer.from(device.apiTokenHash, 'hex');
+    if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
+      throw new UnauthorizedException('Invalid device token');
+    }
+
+    req.device = {
+      deviceId: device.id,
+      branchId: device.branchId,
+      companyId: device.branch.companyId,
+    } satisfies DeviceContext;
+
+    await this.prisma.device.update({
+      where: { id: device.id },
+      data: { lastSeenAt: new Date() },
+    });
+    return true;
+  }
+}
+
+export const CurrentDevice = createParamDecorator(
+  (_: unknown, ctx: ExecutionContext): DeviceContext =>
+    ctx.switchToHttp().getRequest().device,
+);

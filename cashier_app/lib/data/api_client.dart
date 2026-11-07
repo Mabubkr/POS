@@ -1,0 +1,68 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+class DeviceConfig {
+  final String serverUrl; // مثل: http://192.168.1.10:3000/api/v1
+  final String deviceId;
+  final String token;
+  DeviceConfig(this.serverUrl, this.deviceId, this.token);
+
+  Map<String, dynamic> toJson() =>
+      {'serverUrl': serverUrl, 'deviceId': deviceId, 'token': token};
+  factory DeviceConfig.fromJson(Map<String, dynamic> j) =>
+      DeviceConfig(j['serverUrl'], j['deviceId'], j['token']);
+}
+
+class ApiException implements Exception {
+  final int status;
+  final String body;
+  ApiException(this.status, this.body);
+  @override
+  String toString() => 'API $status: $body';
+}
+
+class ApiClient {
+  ApiClient(this.config);
+  final DeviceConfig config;
+  static const _timeout = Duration(seconds: 10);
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        'x-device-id': config.deviceId,
+        'Authorization': 'Bearer ${config.token}',
+      };
+
+  Uri _u(String path) => Uri.parse('${config.serverUrl}$path');
+
+  /// رابط كامل لملف من الخادم (مثل صور المنتجات): /uploads/... → http://host:3000/uploads/...
+  String fileUrl(String path) {
+    final u = Uri.parse(config.serverUrl);
+    return '${u.scheme}://${u.host}${u.hasPort ? ':${u.port}' : ''}$path';
+  }
+
+  Future<Map<String, dynamic>> getMenu() async {
+    final r = await http.get(_u('/sync/menu'), headers: _headers).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  Future<Map<String, dynamic>> push({
+    required List<Map<String, dynamic>> shifts,
+    required List<Map<String, dynamic>> orders,
+    int? pendingTotal,
+    String? oldestOutsideBatch,
+  }) async {
+    final r = await http
+        .post(_u('/sync/push'),
+            headers: _headers,
+            body: jsonEncode({
+              'shifts': shifts,
+              'orders': orders,
+              if (pendingTotal != null) 'pendingTotal': pendingTotal,
+              if (oldestOutsideBatch != null) 'oldestOutsideBatch': oldestOutsideBatch,
+            }))
+        .timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+}

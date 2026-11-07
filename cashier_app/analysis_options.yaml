@@ -1,0 +1,12 @@
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - windows/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # أسماء القيم مطابقة لـ enums في الخادم (DINE_IN, TAKEAWAY...)
+    constant_identifier_names: false

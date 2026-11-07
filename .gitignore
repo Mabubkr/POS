@@ -1,0 +1,30 @@
+node_modules/
+dist/
+.next/
+.env
+*.log
+
+# Flutter
+cashier_app/.dart_tool/
+cashier_app/build/
+cashier_app/.flutter-plugins
+cashier_app/.flutter-plugins-dependencies
+cashier_app/pubspec.lock
+backend/.seeded
+setup-log.txt
+cashier-log.txt
+backend/uploads/
+dashboard-log.txt
+cashier_app/.icon-source
+
+# local only - never upload
+/POS/
+/Notes/
+/Claude outputs/
+git-dry.txt
+*.zip
+*.db
+*.sqlite
+.env.*
+!.env.example
+*.tsbuildinfo 

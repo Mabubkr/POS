@@ -1,0 +1,124 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import '../data/api_client.dart';
+import '../data/local_db.dart';
+import '../models/menu.dart';
+
+enum SyncState { online, offline, syncing }
+
+/// خدمة المزامنة: تعمل في الخلفية ولا توقف البيع أبدًا.
+/// - تدفع الورديات والطلبات المعلّقة كل 15 ثانية (وفورًا بعد كل بيع).
+/// - تسحب المنيو كل 5 دقائق.
+/// انقطاع الإنترنت يغيّر الحالة إلى offline فقط؛ البيع مستمر من قاعدة البيانات المحلية.
+class SyncService extends ChangeNotifier {
+  SyncService(this.db, this.api);
+  final LocalDb db;
+  final ApiClient api;
+
+  SyncState state = SyncState.offline;
+  int pending = 0;
+  DateTime? lastSync;
+  Menu? menu;
+
+  /// شعار المنشأة محفوظ محليًا (يظهر بدون إنترنت، ويُطبع في الفاتورة)
+  Uint8List? logo;
+
+  Timer? _pushTimer;
+  Timer? _menuTimer;
+  bool _busy = false;
+
+  Future<void> start() async {
+    final cached = await db.get('menu');
+    if (cached != null) menu = Menu.fromJson(jsonDecode(cached));
+    final logoB64 = await db.get('logo_bytes');
+    if (logoB64 != null && logoB64.isNotEmpty) logo = base64Decode(logoB64);
+    await pullMenu();
+    await pushNow();
+    _pushTimer = Timer.periodic(const Duration(seconds: 15), (_) => pushNow());
+    _menuTimer = Timer.periodic(const Duration(minutes: 5), (_) => pullMenu());
+  }
+
+  Future<void> pullMenu() async {
+    try {
+      final json = await api.getMenu();
+      await db.set('menu', jsonEncode(json));
+      menu = Menu.fromJson(json);
+      await _syncLogo(menu!.store.logoUrl);
+      state = SyncState.online;
+    } catch (e) {
+      debugPrint('menu pull failed: $e');
+      state = SyncState.offline;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _syncLogo(String? url) async {
+    if (url == await db.get('logo_url')) return;
+    if (url == null) {
+      logo = null;
+      await db.set('logo_bytes', '');
+    } else {
+      try {
+        final r = await http.get(Uri.parse(api.fileUrl(url))).timeout(const Duration(seconds: 10));
+        if (r.statusCode != 200) return;
+        logo = r.bodyBytes;
+        await db.set('logo_bytes', base64Encode(r.bodyBytes));
+      } catch (e) {
+        debugPrint('logo download failed: $e');
+        return;
+      }
+    }
+    await db.set('logo_url', url ?? '');
+  }
+
+  Future<void> pushNow() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final shifts = await db.pendingShifts();
+      final orders = await db.pendingOrders();
+      final status = await db.pendingStatus();
+      if (shifts.isNotEmpty || orders.isNotEmpty) {
+        state = SyncState.syncing;
+        notifyListeners();
+      }
+      // نرسل دائمًا (حتى بدون طلبات): الخادم يعرف بذلك أن الجهاز متصل وأنه لا يحمل مبيعات غير مرسلة.
+      // هذا ما يسمح بإقفال الشهر بثقة.
+      final res = await api.push(
+        shifts: shifts,
+        orders: orders,
+        pendingTotal: status.total,
+        oldestOutsideBatch: status.oldestOutsideBatch,
+      );
+      {
+        await db.markShiftsSynced(shifts.map((s) => s['id'] as String).toList());
+        for (final r in res['orders'] as List) {
+          if (r['result'] == 'rejected') {
+            await db.markOrderRejected(r['id'], r['reason'] ?? '');
+          } else {
+            await db.markOrderSynced(r['id']); // accepted أو duplicate
+          }
+        }
+        lastSync = DateTime.now();
+      }
+      state = SyncState.online;
+    } catch (e) {
+      debugPrint('push failed (will retry): $e');
+      state = SyncState.offline;
+    } finally {
+      pending = await db.pendingCount();
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pushTimer?.cancel();
+    _menuTimer?.cancel();
+    super.dispose();
+  }
+}

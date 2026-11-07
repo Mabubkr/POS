@@ -1,0 +1,169 @@
+// نسخة محلية من المنيو كما تأتي من /sync/menu
+
+class Category {
+  final String id;
+  final String name;
+  final int sortOrder;
+  final String? color; // مثل #F59E0B
+  Category.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'],
+        sortOrder = j['sortOrder'] ?? 0,
+        color = j['color'];
+}
+
+class Product {
+  final String id;
+  final String categoryId;
+  final String name;
+  final int price; // شامل الضريبة، بالهللة
+  final int taxRateBp;
+  final String? kitchenStation;
+  final List<String> modifierGroupIds;
+  final String? imageUrl; // مسار نسبي مثل /uploads/products/x.jpg
+  /// أسعار خاصة: {orderType, providerId?, price}
+  final List<Map<String, dynamic>> channelPrices;
+  Product.fromJson(Map<String, dynamic> j)
+      : imageUrl = j['imageUrl'],
+        channelPrices = List<Map<String, dynamic>>.from(j['channelPrices'] ?? const []),
+        id = j['id'],
+        categoryId = j['categoryId'],
+        name = j['name'],
+        price = j['price'],
+        taxRateBp = j['taxRateBp'] ?? 1500,
+        kitchenStation = j['kitchenStation'],
+        modifierGroupIds = List<String>.from(j['modifierGroupIds'] ?? const []);
+}
+
+class Modifier {
+  final String id;
+  final String name;
+  final int price;
+  Modifier.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'],
+        price = j['price'] ?? 0;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'price': price};
+}
+
+class ModifierGroup {
+  final String id;
+  final String name;
+  final int minSelect;
+  final int maxSelect;
+  final List<Modifier> modifiers;
+  ModifierGroup.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'],
+        minSelect = j['minSelect'] ?? 0,
+        maxSelect = j['maxSelect'] ?? 1,
+        modifiers = (j['modifiers'] as List? ?? const [])
+            .map((m) => Modifier.fromJson(m))
+            .toList();
+}
+
+class DiningTable {
+  final String id;
+  final String name;
+  DiningTable.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'];
+
+  // المقارنة بالمعرّف: تبقى الطاولة المختارة صالحة بعد إعادة تحميل المنيو
+  @override
+  bool operator ==(Object other) => other is DiningTable && other.id == id;
+  @override
+  int get hashCode => id.hashCode;
+}
+
+class StaffUser {
+  final String id;
+  final String name;
+  final String? pinHash;
+  final List<String> permissions;
+  StaffUser.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'],
+        pinHash = j['pinHash'],
+        permissions = List<String>.from(j['role']?['permissions'] ?? const []);
+
+  bool can(String permission) =>
+      permissions.contains('*') || permissions.contains(permission);
+}
+
+/// بيانات المنشأة والفرع للفاتورة ورمز ZATCA
+class StoreInfo {
+  final String companyName;
+  final String? logoUrl;
+  final String? vatNumber;
+  final String? crNumber;
+  final String branchName;
+  final String? branchAddress;
+  StoreInfo.fromJson(Map<String, dynamic>? j)
+      : companyName = j?['companyName'] ?? '',
+        logoUrl = j?['logoUrl'],
+        vatNumber = j?['vatNumber'],
+        crNumber = j?['crNumber'],
+        branchName = j?['branchName'] ?? '',
+        branchAddress = j?['branchAddress'];
+}
+
+/// مزود توصيل (هنقرستيشن، جاهز…)
+class DeliveryProvider {
+  final String id;
+  final String name;
+  final int markupBp; // زيادة تلقائية للأصناف بلا سعر خاص (1500 = 15%)
+  DeliveryProvider.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'],
+        markupBp = j['markupBp'] ?? 0;
+
+  @override
+  bool operator ==(Object other) => other is DeliveryProvider && other.id == id;
+  @override
+  int get hashCode => id.hashCode;
+}
+
+/// سعر الصنف حسب القناة:
+/// 1) سعر خاص لهذا المزود  2) سعر خاص لنوع الطلب  3) السعر الأساسي (+ نسبة زيادة المزود)
+int channelPrice(Product p, String orderType, DeliveryProvider? provider) {
+  int? find(String? providerId) {
+    for (final c in p.channelPrices) {
+      if (c['orderType'] == orderType && c['providerId'] == providerId) return c['price'] as int;
+    }
+    return null;
+  }
+  if (provider != null) {
+    final exact = find(provider.id);
+    if (exact != null) return exact;
+  }
+  final byType = find(null);
+  if (byType != null) return byType;
+  if (provider != null && provider.markupBp > 0) {
+    return (p.price * (10000 + provider.markupBp) / 10000).round();
+  }
+  return p.price;
+}
+
+class Menu {
+  final StoreInfo store;
+  final List<Category> categories;
+  final List<Product> products;
+  final Map<String, ModifierGroup> modifierGroups;
+  final List<DiningTable> tables;
+  final List<DeliveryProvider> deliveryProviders;
+  final List<StaffUser> users;
+
+  Menu.fromJson(Map<String, dynamic> j)
+      : store = StoreInfo.fromJson(j['store']),
+        categories = (j['categories'] as List).map((e) => Category.fromJson(e)).toList()
+          ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder)),
+        products = (j['products'] as List).map((e) => Product.fromJson(e)).toList(),
+        modifierGroups = {
+          for (final g in (j['modifierGroups'] as List))
+            g['id'] as String: ModifierGroup.fromJson(g)
+        },
+        tables = (j['tables'] as List).map((e) => DiningTable.fromJson(e)).toList(),
+        deliveryProviders = (j['deliveryProviders'] as List? ?? const []).map((e) => DeliveryProvider.fromJson(e)).toList(),
+        users = (j['users'] as List).map((e) => StaffUser.fromJson(e)).toList();
+}

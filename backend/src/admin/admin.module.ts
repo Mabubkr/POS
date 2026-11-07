@@ -1,0 +1,14 @@
+import { Module } from '@nestjs/common';
+import { AdminBootstrap, AuthController } from '../auth/auth.controller';
+import { MenuAdminController } from './menu.controller';
+import { OrgAdminController } from './org.controller';
+import { ReportsController } from './reports.controller';
+import { ImportController } from './import.controller';
+import { PeriodsController } from './periods.controller';
+import { ChannelsController } from './channels.controller';
+
+@Module({
+  controllers: [AuthController, MenuAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, ChannelsController],
+  providers: [AdminBootstrap],
+})
+export class AdminModule {}

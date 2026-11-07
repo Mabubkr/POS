@@ -1,0 +1,92 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { OrderStatus, OrderType, PaymentMethod } from '@prisma/client';
+
+export class SyncOrderItemDto {
+  @IsUUID() id: string;
+  @IsUUID() productId: string;
+  @IsString() nameSnapshot: string;
+  @IsInt() @Min(1) quantity: number;
+  @IsInt() @Min(0) unitPrice: number;
+  @IsInt() @Min(0) taxRateBp: number;
+  @IsInt() @Min(0) lineTotal: number;
+  @IsOptional() @IsArray() modifiers?: { id: string; name: string; price: number }[];
+  @IsOptional() @IsString() notes?: string;
+}
+
+export class SyncPaymentDto {
+  @IsUUID() id: string;
+  @IsEnum(PaymentMethod) method: PaymentMethod;
+  @IsInt() @Min(0) amount: number;
+  @IsOptional() @IsString() reference?: string;
+  @IsDateString() createdAt: string;
+}
+
+export class SyncOrderDto {
+  @IsUUID() id: string;
+  @IsOptional() @IsUUID() shiftId?: string;
+  @IsUUID() userId: string;
+  @IsOptional() @IsUUID() tableId?: string;
+  @IsOptional() @IsUUID() customerId?: string;
+  @IsInt() orderNumber: number;
+  @IsEnum(OrderType) type: OrderType;
+  @IsEnum(OrderStatus) status: OrderStatus;
+  @IsInt() @Min(0) subtotal: number;
+  @IsInt() @Min(0) discount: number;
+  @IsInt() @Min(0) vatAmount: number;
+  @IsInt() @Min(0) total: number;
+  @IsOptional() @IsString() notes?: string;
+  @IsDateString() createdAt: string;
+  @IsOptional() @IsDateString() paidAt?: string;
+  @IsOptional() @IsInt() invoiceCounter?: number;
+  @IsOptional() @IsString() invoiceHash?: string;
+  @IsOptional() @IsString() previousInvoiceHash?: string;
+  @IsOptional() @IsString() qrCode?: string;
+  @IsOptional() @IsUUID() refundOfId?: string;
+  @IsOptional() @IsUUID() deliveryProviderId?: string;
+  @IsOptional() @IsUUID() discountById?: string;
+  @IsOptional() @IsUUID() voidedById?: string;
+  @IsOptional() @IsString() voidReason?: string;
+  @IsOptional() @IsDateString() voidedAt?: string;
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => SyncOrderItemDto)
+  items: SyncOrderItemDto[];
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => SyncPaymentDto)
+  payments: SyncPaymentDto[];
+}
+
+export class SyncShiftDto {
+  @IsUUID() id: string;
+  @IsUUID() userId: string;
+  @IsDateString() openedAt: string;
+  @IsOptional() @IsDateString() closedAt?: string;
+  @IsInt() @Min(0) openingCash: number;
+  @IsOptional() @IsInt() closingCash?: number;
+  @IsOptional() @IsInt() expectedCash?: number;
+}
+
+/** دفعة مزامنة واحدة من الجهاز: الورديات أولًا ثم الطلبات */
+export class SyncPushDto {
+  @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => SyncShiftDto)
+  shifts: SyncShiftDto[];
+
+  @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => SyncOrderDto)
+  orders: SyncOrderDto[];
+
+  /** حالة الجهاز: كل الطلبات غير المرسلة (بما فيها هذه الدفعة) */
+  @IsOptional() @IsInt() @Min(0) pendingTotal?: number;
+  /** أقدم طلب معلّق خارج هذه الدفعة (إن وُجد) */
+  @IsOptional() @IsDateString() oldestOutsideBatch?: string;
+}

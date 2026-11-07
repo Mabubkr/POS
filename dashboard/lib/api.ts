@@ -1,0 +1,194 @@
+// عميل واجهة الخادم للوحة التحكم
+export const API_ORIGIN = process.env.NEXT_PUBLIC_API_ORIGIN ?? 'http://localhost:3000';
+const API = `${API_ORIGIN}/api/v1`;
+
+const TOKEN_KEY = 'pos_admin_token';
+const USER_KEY = 'pos_admin_user';
+
+export interface Session {
+  user: { id: string; name: string; email: string; role: string; permissions: string[] };
+  company: { id: string; name: string; logoUrl?: string | null };
+}
+
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function getSession(): Session | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as Session) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(token: string, session: Session) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(USER_KEY, JSON.stringify(session));
+  } catch {
+    /* التخزين غير متاح */
+  }
+}
+
+export function logout() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  } catch {
+    /* ignore */
+  }
+  window.location.href = '/login';
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError(0, 'تعذّر الاتصال بالخادم — تأكد أن run-backend.bat يعمل');
+  }
+  if (res.status === 401 && !path.startsWith('/auth/login')) {
+    logout();
+    throw new ApiError(401, 'انتهت الجلسة');
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const msg = Array.isArray(data?.message) ? data.message.join('، ') : data?.message ?? `خطأ ${res.status}`;
+    throw new ApiError(res.status, msg);
+  }
+  return data as T;
+}
+
+export const post = <T>(path: string, body: unknown) => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
+export const put = <T>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
+
+// ───── المبالغ: الخادم يتعامل بالهللة ─────
+export const sar = (halalas: number) =>
+  `${(halalas / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ر.س`;
+export const toHalalas = (riyals: string) => Math.round((parseFloat(riyals) || 0) * 100);
+export const toRiyals = (halalas: number) => (halalas / 100).toFixed(2);
+
+export const imageSrc = (url?: string | null) => (url ? `${API_ORIGIN}${url}` : null);
+
+// ───── أنواع البيانات ─────
+export interface Category {
+  id: string;
+  name: string;
+  nameEn: string | null;
+  sortOrder: number;
+  color: string | null;
+  isActive: boolean;
+  _count?: { products: number };
+}
+
+export interface Product {
+  id: string;
+  categoryId: string;
+  name: string;
+  nameEn: string | null;
+  description: string | null;
+  sku: string | null;
+  price: number;
+  taxRateBp: number;
+  kitchenStation: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  imageUrl: string | null;
+  modifierGroupIds: string[];
+  branchPrices: { branchId: string; price: number; isAvailable: boolean }[];
+}
+
+export interface Modifier {
+  id?: string;
+  name: string;
+  nameEn?: string | null;
+  price: number;
+  isActive?: boolean;
+}
+
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  nameEn: string | null;
+  minSelect: number;
+  maxSelect: number;
+  modifiers: Modifier[];
+  _count?: { products: number };
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  type: 'CASHIER' | 'KDS';
+  lastSeenAt: string | null;
+  active: boolean;
+}
+
+export interface Branch {
+  id: string;
+  name: string;
+  nameEn: string | null;
+  address: string | null;
+  city: string | null;
+  district: string | null;
+  street: string | null;
+  buildingNumber: string | null;
+  postalCode: string | null;
+  isActive: boolean;
+  devices: Device[];
+  tables: { id: string; name: string; area: string | null; seats: number }[];
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  permissions: string[];
+  _count?: { users: number };
+}
+
+export interface User {
+  id: string;
+  name: string;
+  email: string | null;
+  roleId: string;
+  role: Role;
+  isActive: boolean;
+  hasPassword: boolean;
+  hasPin: boolean;
+  branchIds: string[];
+}
+
+// ───── الصلاحيات ─────
+export interface PermissionGroup { group: string; items: { key: string; label: string }[] }
+
+export async function loadPermissions() {
+  const groups = await api<PermissionGroup[]>('/admin/permissions');
+  const labels: Record<string, string> = Object.fromEntries(groups.flatMap((g) => g.items.map((i) => [i.key, i.label])));
+  return { groups, labels };
+}
+
+/** هل يملك المستخدم الحالي أيًّا من الصلاحيات؟ */
+export function canAny(session: Session | null, anyOf?: string[]) {
+  if (!anyOf?.length) return true;
+  const p = session?.user.permissions ?? [];
+  return p.includes('*') || anyOf.some((x) => p.includes(x));
+}

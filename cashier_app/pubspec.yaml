@@ -1,0 +1,28 @@
+name: pos_cashier
+description: تطبيق الكاشير — يعمل بدون إنترنت ويزامن مع السحابة
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  sqflite: ^2.3.3
+  sqflite_common_ffi: ^2.3.3   # SQLite على Windows/Linux
+  path: ^1.9.0
+  http: ^1.2.2
+  uuid: ^4.5.1
+  crypto: ^3.0.5
+  qr_flutter: ^4.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

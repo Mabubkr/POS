@@ -1,0 +1,350 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { promises as fs } from 'fs';
+import { join } from 'path';
+import { UPLOAD_DIR } from './menu.controller';
+import { DeviceType } from '@prisma/client';
+import {
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Min,
+  MinLength,
+} from 'class-validator';
+import { randomBytes } from 'crypto';
+import { PrismaService } from '../prisma/prisma.service';
+import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+import { hashPassword, hashPin } from '../auth/crypto';
+import { PERMISSION_GROUPS, normalizePermissions } from '../auth/permissions';
+import { hashToken } from '../auth/device-auth.guard';
+
+export { PERMISSIONS } from '../auth/permissions';
+
+class CompanyDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() nameEn?: string;
+  @IsOptional() @Matches(/^3\d{13}3$/, { message: 'الرقم الضريبي 15 رقمًا يبدأ وينتهي بـ 3' }) vatNumber?: string;
+  @IsOptional() @IsString() crNumber?: string;
+}
+
+class BranchDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() nameEn?: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsString() city?: string;
+  @IsOptional() @IsString() district?: string;
+  @IsOptional() @IsString() street?: string;
+  @IsOptional() @Matches(/^\d{4}$/, { message: 'رقم المبنى 4 أرقام' }) buildingNumber?: string;
+  @IsOptional() @Matches(/^\d{5}$/, { message: 'الرمز البريدي 5 أرقام' }) postalCode?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+class DeviceDto {
+  @IsUUID() branchId: string;
+  @IsEnum(DeviceType) type: DeviceType;
+  @IsString() @MinLength(1) name: string;
+}
+
+class TableDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() area?: string;
+  @IsOptional() @IsInt() @Min(1) seats?: number;
+}
+
+class RoleDto {
+  @IsString() @MinLength(1) name: string;
+  @IsArray() @IsString({ each: true }) permissions: string[];
+}
+
+class UserDto {
+  @IsString() @MinLength(1) name: string;
+  @IsUUID() roleId: string;
+  @IsOptional() @IsEmail() email?: string;
+  @IsOptional() @IsString() @MinLength(6) password?: string; // للوحة التحكم
+  @IsOptional() @Matches(/^\d{4,6}$/, { message: 'PIN من 4 إلى 6 أرقام' }) pin?: string;
+  @IsArray() @IsUUID('all', { each: true }) branchIds: string[];
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+@Controller('admin')
+@UseGuards(AdminAuthGuard)
+@RequirePermission('org.settings')
+export class OrgAdminController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ───────────── المنشأة ─────────────
+
+  @Get('company')
+  company(@CurrentAdmin() a: AdminContext) {
+    return this.prisma.company.findUnique({ where: { id: a.companyId } });
+  }
+
+  @Put('company')
+  updateCompany(@CurrentAdmin() a: AdminContext, @Body() dto: CompanyDto) {
+    return this.prisma.company.update({ where: { id: a.companyId }, data: dto });
+  }
+
+  /** شعار المنشأة: PNG أو JPG حتى 1 ميجابايت (يفضّل مربعًا بخلفية شفافة) */
+  @Post('company/logo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1024 * 1024 } }))
+  async uploadLogo(
+    @CurrentAdmin() a: AdminContext,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string } | undefined,
+  ) {
+    if (!file) throw new BadRequestException('لم يُرسل ملف');
+    const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg' } as Record<string, string>)[file.mimetype];
+    if (!ext) throw new BadRequestException('الصيغ المسموحة: PNG, JPG');
+    const dir = join(UPLOAD_DIR, 'company');
+    await fs.mkdir(dir, { recursive: true });
+    const name = `${a.companyId}-${randomBytes(4).toString('hex')}.${ext}`;
+    await fs.writeFile(join(dir, name), file.buffer);
+    const old = await this.prisma.company.findUnique({ where: { id: a.companyId }, select: { logoUrl: true } });
+    await this.removeLogoFile(old?.logoUrl);
+    return this.prisma.company.update({ where: { id: a.companyId }, data: { logoUrl: `/uploads/company/${name}` } });
+  }
+
+  @Delete('company/logo')
+  async deleteLogo(@CurrentAdmin() a: AdminContext) {
+    const c = await this.prisma.company.findUnique({ where: { id: a.companyId }, select: { logoUrl: true } });
+    await this.removeLogoFile(c?.logoUrl);
+    return this.prisma.company.update({ where: { id: a.companyId }, data: { logoUrl: null } });
+  }
+
+  private async removeLogoFile(url?: string | null) {
+    if (!url?.startsWith('/uploads/company/')) return;
+    await fs.unlink(join(UPLOAD_DIR, 'company', url.split('/').pop()!)).catch(() => undefined);
+  }
+
+  // ───────────── الفروع ─────────────
+
+  @RequirePermission() // أسماء الفروع تحتاجها كل الصفحات
+  @Get('branches')
+  branches(@CurrentAdmin() a: AdminContext) {
+    return this.prisma.branch.findMany({
+      where: { companyId: a.companyId },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        devices: {
+          select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true },
+          orderBy: { createdAt: 'asc' },
+        },
+        tables: { orderBy: { name: 'asc' } },
+      },
+    }).then((list) =>
+      list.map((b) => ({
+        ...b,
+        devices: b.devices.map(({ apiTokenHash, ...d }) => ({ ...d, active: !!apiTokenHash })),
+      })),
+    );
+  }
+
+  @RequirePermission('org.branches')
+  @Post('branches')
+  createBranch(@CurrentAdmin() a: AdminContext, @Body() dto: BranchDto) {
+    return this.prisma.branch.create({ data: { ...dto, companyId: a.companyId } });
+  }
+
+  @RequirePermission('org.branches')
+  @Put('branches/:id')
+  async updateBranch(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BranchDto) {
+    await this.ownBranch(a, id);
+    return this.prisma.branch.update({ where: { id }, data: dto });
+  }
+
+  // ───────────── الطاولات ─────────────
+
+  @RequirePermission('org.branches')
+  @Post('branches/:id/tables')
+  async addTable(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TableDto) {
+    await this.ownBranch(a, id);
+    return this.prisma.diningTable.create({ data: { ...dto, branchId: id } });
+  }
+
+  @RequirePermission('org.branches')
+  @Delete('tables/:id')
+  async deleteTable(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const t = await this.prisma.diningTable.findFirst({ where: { id, branch: { companyId: a.companyId } } });
+    if (!t) throw new NotFoundException();
+    const used = await this.prisma.order.count({ where: { tableId: id } });
+    if (used) throw new BadRequestException('لا يمكن حذف طاولة لها طلبات سابقة');
+    return this.prisma.diningTable.delete({ where: { id } });
+  }
+
+  // ───────────── الأجهزة ─────────────
+
+  /** ينشئ جهازًا ويُرجع رمزه مرة واحدة فقط — يُدخل في شاشة إعداد الكاشير */
+  @RequirePermission('org.branches')
+  @Post('devices')
+  async createDevice(@CurrentAdmin() a: AdminContext, @Body() dto: DeviceDto) {
+    await this.ownBranch(a, dto.branchId);
+    const token = randomBytes(24).toString('hex');
+    const device = await this.prisma.device.create({ data: { ...dto, apiTokenHash: hashToken(token) } });
+    return { id: device.id, name: device.name, token };
+  }
+
+  /** رمز جديد للجهاز (الرمز القديم يتوقف فورًا) */
+  @RequirePermission('org.branches')
+  @Post('devices/:id/token')
+  async resetToken(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownDevice(a, id);
+    const token = randomBytes(24).toString('hex');
+    await this.prisma.device.update({ where: { id }, data: { apiTokenHash: hashToken(token) } });
+    return { id, token };
+  }
+
+  /** إيقاف الجهاز: يُلغى رمزه، وتبقى طلباته السابقة */
+  @RequirePermission('org.branches')
+  @Delete('devices/:id')
+  async disableDevice(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownDevice(a, id);
+    await this.prisma.device.update({ where: { id }, data: { apiTokenHash: null } });
+    return { id, active: false };
+  }
+
+  // ───────────── الأدوار ─────────────
+
+  @RequirePermission('org.users', 'import.data')
+  @Get('permissions')
+  permissions() {
+    return PERMISSION_GROUPS.map((g) => ({ group: g.group, items: g.items.map(([key, label]) => ({ key, label })) }));
+  }
+
+  @RequirePermission('org.users')
+  @Get('roles')
+  roles(@CurrentAdmin() a: AdminContext) {
+    return this.prisma.role.findMany({
+      where: { companyId: a.companyId },
+      orderBy: { name: 'asc' },
+      include: { _count: { select: { users: true } } },
+    });
+  }
+
+  @RequirePermission('org.users')
+  @Post('roles')
+  createRole(@CurrentAdmin() a: AdminContext, @Body() dto: RoleDto) {
+    return this.prisma.role.create({ data: { name: dto.name, permissions: normalizePermissions(dto.permissions), companyId: a.companyId } });
+  }
+
+  @RequirePermission('org.users')
+  @Put('roles/:id')
+  async updateRole(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RoleDto) {
+    const r = await this.prisma.role.findFirst({ where: { id, companyId: a.companyId } });
+    if (!r) throw new NotFoundException();
+    return this.prisma.role.update({ where: { id }, data: { name: dto.name, permissions: normalizePermissions(dto.permissions) } });
+  }
+
+  // ───────────── الموظفون ─────────────
+
+  @RequirePermission('org.users')
+  @Get('users')
+  async users(@CurrentAdmin() a: AdminContext) {
+    const list = await this.prisma.user.findMany({
+      where: { companyId: a.companyId },
+      orderBy: { name: 'asc' },
+      include: { role: true, branches: true },
+    });
+    return list.map(({ passwordHash, pinHash, branches, ...u }) => ({
+      ...u,
+      hasPassword: !!passwordHash,
+      hasPin: !!pinHash,
+      branchIds: branches.map((b) => b.branchId),
+    }));
+  }
+
+  @RequirePermission('org.users')
+  @Post('users')
+  async createUser(@CurrentAdmin() a: AdminContext, @Body() dto: UserDto) {
+    await this.checkUserRefs(a, dto);
+    await this.checkPinUnique(a, dto.pin);
+    const user = await this.prisma.user.create({
+      data: {
+        companyId: a.companyId,
+        roleId: dto.roleId,
+        name: dto.name,
+        email: dto.email?.toLowerCase() || null,
+        passwordHash: dto.password ? hashPassword(dto.password) : null,
+        pinHash: dto.pin ? hashPin(dto.pin) : null,
+        isActive: dto.isActive ?? true,
+        branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
+      },
+    });
+    return { id: user.id };
+  }
+
+  /** password و pin اختياريان: إن لم يُرسلا يبقى القديم */
+  @RequirePermission('org.users')
+  @Put('users/:id')
+  async updateUser(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UserDto) {
+    const existing = await this.prisma.user.findFirst({ where: { id, companyId: a.companyId } });
+    if (!existing) throw new NotFoundException();
+    await this.checkUserRefs(a, dto);
+    await this.checkPinUnique(a, dto.pin, id);
+    if (id === a.userId && dto.isActive === false) throw new BadRequestException('لا يمكنك إيقاف حسابك');
+    await this.prisma.$transaction([
+      this.prisma.userBranch.deleteMany({ where: { userId: id } }),
+      this.prisma.user.update({
+        where: { id },
+        data: {
+          roleId: dto.roleId,
+          name: dto.name,
+          email: dto.email?.toLowerCase() || null,
+          isActive: dto.isActive ?? true,
+          ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
+          ...(dto.pin ? { pinHash: hashPin(dto.pin) } : {}),
+          branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
+        },
+      }),
+    ]);
+    return { id };
+  }
+
+  // ───────────── أدوات ─────────────
+
+  private async ownBranch(a: AdminContext, id: string) {
+    const b = await this.prisma.branch.findFirst({ where: { id, companyId: a.companyId } });
+    if (!b) throw new NotFoundException('الفرع غير موجود');
+    return b;
+  }
+
+  private async ownDevice(a: AdminContext, id: string) {
+    const d = await this.prisma.device.findFirst({ where: { id, branch: { companyId: a.companyId } } });
+    if (!d) throw new NotFoundException('الجهاز غير موجود');
+    return d;
+  }
+
+  private async checkUserRefs(a: AdminContext, dto: UserDto) {
+    const role = await this.prisma.role.findFirst({ where: { id: dto.roleId, companyId: a.companyId } });
+    if (!role) throw new BadRequestException('الدور غير موجود');
+    const n = await this.prisma.branch.count({ where: { id: { in: dto.branchIds }, companyId: a.companyId } });
+    if (n !== new Set(dto.branchIds).size) throw new BadRequestException('فرع غير صحيح');
+  }
+
+  /** رمز PIN يجب أن يكون فريدًا داخل المنشأة، لأن الكاشير يتعرّف على الموظف من رمزه فقط */
+  private async checkPinUnique(a: AdminContext, pin?: string, exceptId?: string) {
+    if (!pin) return;
+    const clash = await this.prisma.user.findFirst({
+      where: { companyId: a.companyId, pinHash: hashPin(pin), ...(exceptId ? { id: { not: exceptId } } : {}) },
+    });
+    if (clash) throw new BadRequestException('رمز PIN مستخدم لموظف آخر');
+  }
+}

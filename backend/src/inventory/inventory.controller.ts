@@ -1,0 +1,540 @@
+import {
+  BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards,
+} from '@nestjs/common';
+import { InventoryItemType, StockDocType } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested,
+} from 'class-validator';
+import { PrismaService } from '../prisma/prisma.service';
+import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+import { Fx } from './fx';
+import { ProductionService } from './production.service';
+import { PurchasesService } from './purchases.service';
+import { StockService } from './stock.service';
+
+// ───── DTOs (الكميات والأسعار نصوص عشرية لتفادي أخطاء الكسور) ─────
+class ItemDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() nameEn?: string;
+  @IsOptional() @IsString() sku?: string;
+  @IsEnum(InventoryItemType) type: InventoryItemType;
+  @IsOptional() @IsString() group?: string;
+  @IsOptional() @IsUUID() categoryId?: string | null;
+  @IsString() @MinLength(1) baseUnit: string;
+  @IsOptional() @IsString() purchaseUnit?: string;
+  @IsOptional() @IsNumberString() purchaseFactor?: string;
+  @IsOptional() @IsNumberString() reorderLevel?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+class SupplierDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() vatNumber?: string;
+  @IsOptional() @IsString() crNumber?: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsEmail() email?: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsInt() @Min(0) paymentTermsDays?: number;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+class InvoiceLineDto {
+  @IsUUID() itemId: string;
+  @IsNumberString() quantity: string;
+  @IsIn(['BASE', 'PURCHASE']) unit: 'BASE' | 'PURCHASE';
+  @IsNumberString() unitPrice: string; // هللة لكل وحدة مُدخلة، قبل الضريبة
+  @IsOptional() @IsInt() @Min(0) lineDiscount?: number;
+  @IsOptional() @IsInt() @Min(0) taxRateBp?: number;
+}
+
+class InvoiceDto {
+  @IsUUID() branchId: string;
+  @IsUUID() supplierId: string;
+  @IsOptional() @IsString() supplierInvoiceNo?: string;
+  @IsDateString() date: string;
+  @IsOptional() @IsInt() @Min(0) discount?: number;
+  @IsOptional() @IsInt() @Min(0) otherCharges?: number;
+  @IsOptional() @IsInt() @Min(0) chargesVat?: number;
+  @IsOptional() @IsString() notes?: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => InvoiceLineDto) lines: InvoiceLineDto[];
+}
+
+class ReturnLineDto {
+  @IsUUID() invoiceLineId: string;
+  @IsNumberString() baseQty: string;
+}
+
+class ReturnDto {
+  @IsDateString() date: string;
+  @IsOptional() @IsString() reason?: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => ReturnLineDto) lines: ReturnLineDto[];
+}
+
+class PaymentDto {
+  @IsUUID() supplierId: string;
+  @IsDateString() date: string;
+  @IsInt() @Min(1) amount: number;
+  @IsIn(['CASH', 'BANK']) method: 'CASH' | 'BANK';
+  @IsOptional() @IsString() reference?: string;
+  @IsOptional() @IsString() notes?: string;
+}
+
+class QtyLineDto {
+  @IsUUID() itemId: string;
+  @IsNumberString() quantity: string;
+  @IsOptional() @IsNumberString() unitCost?: string;
+}
+
+class StockDocDto {
+  @IsEnum(StockDocType) type: StockDocType;
+  @IsUUID() branchId: string;
+  @IsOptional() @IsUUID() toBranchId?: string;
+  @IsDateString() date: string;
+  @IsOptional() @IsString() reason?: string;
+  @IsOptional() @IsUUID() outputItemId?: string;
+  @IsOptional() @IsNumberString() outputQty?: string;
+  @IsOptional() @IsInt() @Min(0) extraCost?: number;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => QtyLineDto) lines: QtyLineDto[];
+}
+
+class CategoryDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsInt() sortOrder?: number;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+class ProductionOrderDto {
+  @IsUUID() branchId: string;
+  @IsDateString() date: string;
+  @IsUUID() outputItemId: string;
+  @IsNumberString() plannedQty: string;
+  @IsOptional() @IsString() reason?: string;
+}
+
+class CompleteLineDto {
+  @IsUUID() itemId: string;
+  @IsNumberString() quantity: string;
+}
+
+class CompleteDto {
+  @IsNumberString() outputQty: string;
+  @IsOptional() @IsInt() @Min(0) extraCost?: number;
+  @IsOptional() @IsString() reason?: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => CompleteLineDto) lines: CompleteLineDto[];
+}
+
+class RecipeDto {
+  @IsArray() @ValidateNested({ each: true }) @Type(() => QtyLineDto) lines: QtyLineDto[];
+}
+
+class ProductionRecipeDto {
+  @IsNumberString() outputQty: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => QtyLineDto) lines: QtyLineDto[];
+}
+
+@Controller('admin/inventory')
+@UseGuards(AdminAuthGuard)
+@RequirePermission('inventory.items')
+export class InventoryController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly purchases: PurchasesService,
+    private readonly stock: StockService,
+    private readonly production: ProductionService,
+  ) {}
+
+  // ───────────── تصنيفات المخزون ─────────────
+
+  /** ينقل نصوص "المجموعة" القديمة إلى تصنيفات حقيقية (مرة واحدة لكل صنف) */
+  private async migrateGroups(companyId: string) {
+    const legacy = await this.prisma.inventoryItem.findMany({
+      where: { companyId, categoryId: null, group: { not: null } },
+      select: { id: true, group: true },
+    });
+    for (const it of legacy) {
+      const name = it.group!.trim();
+      if (!name) continue;
+      const cat = await this.prisma.inventoryCategory.upsert({
+        where: { companyId_name: { companyId, name } }, update: {}, create: { companyId, name },
+      });
+      await this.prisma.inventoryItem.update({ where: { id: it.id }, data: { categoryId: cat.id } });
+    }
+  }
+
+  @RequirePermission('inventory.items', 'inventory.purchases', 'inventory.stock', 'inventory.production', 'recipes.manage', 'inventory.reports')
+  @Get('categories')
+  async categories(@CurrentAdmin() a: AdminContext) {
+    await this.migrateGroups(a.companyId);
+    const list = await this.prisma.inventoryCategory.findMany({
+      where: { companyId: a.companyId },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: { _count: { select: { items: true } } },
+    });
+    return list.map(({ _count, ...c }) => ({ ...c, itemCount: _count.items }));
+  }
+
+  @Post('categories')
+  createCategory(@CurrentAdmin() a: AdminContext, @Body() dto: CategoryDto) {
+    return this.prisma.inventoryCategory.create({ data: { companyId: a.companyId, name: dto.name.trim(), sortOrder: dto.sortOrder ?? 0, isActive: dto.isActive ?? true } })
+      .catch(() => { throw new BadRequestException('يوجد تصنيف بنفس الاسم'); });
+  }
+
+  @Put('categories/:id')
+  async updateCategory(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CategoryDto) {
+    const c = await this.prisma.inventoryCategory.findFirst({ where: { id, companyId: a.companyId } });
+    if (!c) throw new NotFoundException();
+    const name = dto.name.trim();
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.inventoryCategory.update({ where: { id }, data: { name, sortOrder: dto.sortOrder ?? c.sortOrder, isActive: dto.isActive ?? c.isActive } }),
+      this.prisma.inventoryItem.updateMany({ where: { categoryId: id }, data: { group: name } }),
+    ]).catch(() => { throw new BadRequestException('يوجد تصنيف بنفس الاسم'); });
+    return updated;
+  }
+
+  @Delete('categories/:id')
+  async deleteCategory(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const c = await this.prisma.inventoryCategory.findFirst({ where: { id, companyId: a.companyId } });
+    if (!c) throw new NotFoundException();
+    await this.prisma.$transaction([
+      this.prisma.inventoryItem.updateMany({ where: { categoryId: id }, data: { categoryId: null, group: null } }),
+      this.prisma.inventoryCategory.delete({ where: { id } }),
+    ]);
+    return { deleted: true };
+  }
+
+  private async categoryFor(companyId: string, categoryId?: string | null) {
+    if (!categoryId) return null;
+    const c = await this.prisma.inventoryCategory.findFirst({ where: { id: categoryId, companyId } });
+    if (!c) throw new BadRequestException('التصنيف غير موجود');
+    return c;
+  }
+
+  // ───────────── الأصناف ─────────────
+
+  @RequirePermission('inventory.items', 'inventory.purchases', 'inventory.stock', 'recipes.manage', 'inventory.reports')
+  @Get('items')
+  async items(@CurrentAdmin() a: AdminContext) {
+    await this.migrateGroups(a.companyId);
+    const items = await this.prisma.inventoryItem.findMany({
+      where: { companyId: a.companyId },
+      orderBy: [{ group: 'asc' }, { name: 'asc' }],
+      include: { levels: true, productionOutputs: { include: { lines: true } }, category: { select: { id: true, name: true } } },
+    });
+    return items.map(({ levels, productionOutputs, category, ...i }) => {
+      const qty = levels.reduce((s, l) => s.add(l.quantity), Fx.ZERO);
+      const value = levels.reduce((s, l) => s.add(l.value), Fx.ZERO);
+      return {
+        ...i,
+        category: category?.name ?? null,
+        purchaseFactor: i.purchaseFactor.toString(),
+        reorderLevel: i.reorderLevel?.toString() ?? null,
+        totalQty: qty.toFixed(4),
+        totalValue: value.round(),
+        avgCost: (qty.isPos() ? value.div(qty) : levels.reduce((m, l) => m.max(Fx.of(l.lastCost)), Fx.ZERO)).toFixed(6),
+        levels: levels.map((l) => ({ branchId: l.branchId, quantity: l.quantity.toString(), value: Fx.of(l.value).round() })),
+        productionRecipe: productionOutputs[0]
+          ? { outputQty: productionOutputs[0].outputQty.toString(), lines: productionOutputs[0].lines.map((x) => ({ itemId: x.itemId, quantity: x.quantity.toString() })) }
+          : null,
+      };
+    });
+  }
+
+  @Post('items')
+  async createItem(@CurrentAdmin() a: AdminContext, @Body() dto: ItemDto) {
+    const cat = await this.categoryFor(a.companyId, dto.categoryId);
+    return this.prisma.inventoryItem.create({ data: { ...this.itemData(dto, a.companyId), categoryId: cat?.id ?? null, group: cat?.name ?? null } });
+  }
+
+  @Put('items/:id')
+  async updateItem(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ItemDto) {
+    const item = await this.prisma.inventoryItem.findFirst({ where: { id, companyId: a.companyId } });
+    if (!item) throw new NotFoundException();
+    // تغيير الوحدة الأساسية بعد وجود حركات يفسد الكميات التاريخية
+    if (item.baseUnit !== dto.baseUnit && (await this.prisma.stockMovement.count({ where: { itemId: id } }))) {
+      throw new BadRequestException('لا يمكن تغيير الوحدة الأساسية لصنف له حركات');
+    }
+    const cat = await this.categoryFor(a.companyId, dto.categoryId);
+    const { companyId: _c, ...data } = this.itemData(dto, a.companyId);
+    return this.prisma.inventoryItem.update({ where: { id }, data: { ...data, categoryId: cat?.id ?? null, group: cat?.name ?? null } });
+  }
+
+  private itemData(dto: ItemDto, companyId: string) {
+    if (dto.purchaseUnit && !Fx.of(dto.purchaseFactor ?? 0).isPos()) {
+      throw new BadRequestException('أدخل كم وحدة أساسية في وحدة الشراء');
+    }
+    return {
+      companyId,
+      name: dto.name.trim(), nameEn: dto.nameEn, sku: dto.sku || null, type: dto.type, group: dto.group,
+      baseUnit: dto.baseUnit.trim(), purchaseUnit: dto.purchaseUnit || null,
+      purchaseFactor: dto.purchaseUnit ? Fx.of(dto.purchaseFactor!).toFixed(4) : '1',
+      reorderLevel: dto.reorderLevel ? Fx.of(dto.reorderLevel).toFixed(4) : null,
+      isActive: dto.isActive ?? true,
+    };
+  }
+
+  @Put('items/:id/production-recipe')
+  productionRecipe(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionRecipeDto) {
+    return this.stock.setProductionRecipe(a.companyId, id, dto.outputQty, dto.lines);
+  }
+
+  // ───────────── وصفات المنيو ─────────────
+
+  @RequirePermission('recipes.manage')
+  @Get('recipes')
+  async recipes(@CurrentAdmin() a: AdminContext) {
+    const products = await this.prisma.product.findMany({
+      where: { companyId: a.companyId, isActive: true },
+      select: { id: true },
+      orderBy: { name: 'asc' },
+    });
+    return Promise.all(products.map((p) => this.stock.recipeWithCost(a.companyId, p.id)));
+  }
+
+  @RequirePermission('recipes.manage')
+  @Put('recipes/:productId')
+  setRecipe(@CurrentAdmin() a: AdminContext, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: RecipeDto) {
+    return this.stock.setRecipe(a.companyId, productId, dto.lines);
+  }
+
+  // ───────────── الموردون ─────────────
+
+  @RequirePermission('inventory.suppliers', 'inventory.purchases', 'inventory.payments')
+  @Get('suppliers')
+  async suppliers(@CurrentAdmin() a: AdminContext) {
+    const list = await this.prisma.supplier.findMany({ where: { companyId: a.companyId }, orderBy: { name: 'asc' } });
+    const balances = await this.prisma.journalLine.groupBy({
+      by: ['supplierId'],
+      where: { account: '2100', entry: { companyId: a.companyId }, supplierId: { not: null } },
+      _sum: { debit: true, credit: true },
+    });
+    return list.map((s) => {
+      const b = balances.find((x) => x.supplierId === s.id);
+      return { ...s, balance: b ? Fx.of(b._sum.credit ?? 0).sub(b._sum.debit ?? 0).round() : 0 };
+    });
+  }
+
+  @RequirePermission('inventory.suppliers')
+  @Post('suppliers')
+  createSupplier(@CurrentAdmin() a: AdminContext, @Body() dto: SupplierDto) {
+    return this.prisma.supplier.create({ data: { ...dto, companyId: a.companyId } });
+  }
+
+  @RequirePermission('inventory.suppliers')
+  @Put('suppliers/:id')
+  async updateSupplier(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SupplierDto) {
+    const s = await this.prisma.supplier.findFirst({ where: { id, companyId: a.companyId } });
+    if (!s) throw new NotFoundException();
+    return this.prisma.supplier.update({ where: { id }, data: dto });
+  }
+
+  @RequirePermission('inventory.suppliers', 'inventory.payments')
+  @Get('suppliers/:id/statement')
+  statement(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.purchases.statement(a.companyId, id);
+  }
+
+  @RequirePermission('inventory.payments')
+  @Post('supplier-payments')
+  pay(@CurrentAdmin() a: AdminContext, @Body() dto: PaymentDto) {
+    return this.purchases.addPayment(a.companyId, a.userId, dto);
+  }
+
+  // ───────────── فواتير المشتريات ─────────────
+
+  @RequirePermission('inventory.purchases', 'inventory.post')
+  @Get('purchase-invoices')
+  invoices(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('supplierId') supplierId?: string) {
+    return this.prisma.purchaseInvoice.findMany({
+      where: {
+        companyId: a.companyId,
+        ...(status ? { status: status as 'DRAFT' | 'POSTED' } : {}),
+        ...(supplierId ? { supplierId } : {}),
+      },
+      orderBy: [{ date: 'desc' }, { number: 'desc' }],
+      take: 300,
+      include: { supplier: { select: { name: true } }, _count: { select: { lines: true, returns: true } } },
+    });
+  }
+
+  @RequirePermission('inventory.purchases', 'inventory.post')
+  @Get('purchase-invoices/:id')
+  async invoice(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const inv = await this.prisma.purchaseInvoice.findFirst({
+      where: { id, companyId: a.companyId },
+      include: { lines: true, supplier: true, returns: { select: { id: true, number: true, status: true, total: true, date: true } } },
+    });
+    if (!inv) throw new NotFoundException();
+    return inv;
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-invoices')
+  createInvoice(@CurrentAdmin() a: AdminContext, @Body() dto: InvoiceDto) {
+    return this.purchases.createInvoice(a.companyId, a.userId, dto);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Put('purchase-invoices/:id')
+  updateInvoice(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InvoiceDto) {
+    return this.purchases.updateInvoice(a.companyId, id, dto);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Delete('purchase-invoices/:id')
+  deleteInvoice(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.purchases.deleteDraft(a.companyId, id);
+  }
+
+  @RequirePermission('inventory.post')
+  @Post('purchase-invoices/:id/post')
+  postInvoice(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.purchases.postInvoice(a.companyId, a.userId, id);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Get('purchase-invoices/:id/returnable')
+  returnable(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.purchases.returnable(a.companyId, id);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-invoices/:id/returns')
+  createReturn(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReturnDto) {
+    return this.purchases.createReturn(a.companyId, a.userId, id, dto);
+  }
+
+  // ───────────── مرتجعات المشتريات ─────────────
+
+  @RequirePermission('inventory.purchases', 'inventory.post')
+  @Get('purchase-returns')
+  returns(@CurrentAdmin() a: AdminContext) {
+    return this.prisma.purchaseReturn.findMany({
+      where: { companyId: a.companyId },
+      orderBy: [{ date: 'desc' }, { number: 'desc' }],
+      take: 300,
+      include: { supplier: { select: { name: true } }, invoice: { select: { number: true } }, lines: true },
+    });
+  }
+
+  @RequirePermission('inventory.post')
+  @Post('purchase-returns/:id/post')
+  postReturn(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.purchases.postReturn(a.companyId, a.userId, id);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Delete('purchase-returns/:id')
+  deleteReturn(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.purchases.deleteReturnDraft(a.companyId, id);
+  }
+
+  // ───────────── مستندات المخزون (تصنيع، تحويل، جرد، هالك، افتتاحي) ─────────────
+
+  @RequirePermission('inventory.stock', 'inventory.post')
+  @Get('documents')
+  docs(@CurrentAdmin() a: AdminContext, @Query('type') type?: string) {
+    if (type && !(type in StockDocType)) throw new BadRequestException('نوع غير صحيح');
+    return this.prisma.stockDocument.findMany({
+      where: { companyId: a.companyId, ...(type ? { type: type as StockDocType } : {}) },
+      orderBy: [{ date: 'desc' }, { number: 'desc' }],
+      take: 300,
+      include: { lines: true },
+    });
+  }
+
+  @RequirePermission('inventory.stock')
+  @Post('documents')
+  createDoc(@CurrentAdmin() a: AdminContext, @Body() dto: StockDocDto) {
+    return this.stock.createDoc(a.companyId, a.userId, dto);
+  }
+
+  @RequirePermission('inventory.post')
+  @Post('documents/:id/post')
+  postDoc(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.stock.postDoc(a.companyId, a.userId, id);
+  }
+
+  @RequirePermission('inventory.stock')
+  @Delete('documents/:id')
+  deleteDoc(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.stock.deleteDocDraft(a.companyId, id);
+  }
+
+  // ───────────── التصنيع ─────────────
+
+  @RequirePermission('inventory.production', 'inventory.reports')
+  @Get('production/orders')
+  productionOrders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.production.list(a.companyId, { status, branchId: branchId || undefined, from, to });
+  }
+
+  @RequirePermission('inventory.production')
+  @Post('production/orders')
+  createProductionOrder(@CurrentAdmin() a: AdminContext, @Body() dto: ProductionOrderDto) {
+    return this.production.create(a.companyId, a.userId, dto);
+  }
+
+  @RequirePermission('inventory.production')
+  @Get('production/orders/:id/availability')
+  productionAvailability(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.production.availability(a.companyId, id);
+  }
+
+  @RequirePermission('inventory.production')
+  @Post('production/orders/:id/sub-order/:itemId')
+  productionSubOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Param('itemId', ParseUUIDPipe) itemId: string) {
+    return this.production.createSubOrder(a.companyId, a.userId, id, itemId);
+  }
+
+  @RequirePermission('inventory.production')
+  @Post('production/orders/:id/complete')
+  completeProduction(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompleteDto) {
+    return this.production.complete(a.companyId, a.userId, id, dto);
+  }
+
+  @RequirePermission('inventory.production')
+  @Delete('production/orders/:id')
+  deleteProductionOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.stock.deleteDocDraft(a.companyId, id);
+  }
+
+  @RequirePermission('inventory.production', 'inventory.reports')
+  @Get('reports/production')
+  productionReport(@CurrentAdmin() a: AdminContext, @Query('from') from: string, @Query('to') to: string, @Query('branchId') branchId?: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? '')) throw new BadRequestException('حدد الفترة YYYY-MM-DD');
+    return this.production.report(a.companyId, from, to, branchId || undefined);
+  }
+
+  // ───────────── التقارير ─────────────
+
+  @Get('reports/valuation')
+  @RequirePermission('inventory.reports')
+  valuation(@CurrentAdmin() a: AdminContext, @Query('branchId') branchId?: string) {
+    return this.stock.valuation(a.companyId, branchId || undefined);
+  }
+
+  @Get('reports/item-card')
+  @RequirePermission('inventory.reports')
+  itemCard(
+    @CurrentAdmin() a: AdminContext,
+    @Query('itemId', ParseUUIDPipe) itemId: string,
+    @Query('branchId', ParseUUIDPipe) branchId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.stock.itemCard(a.companyId, itemId, branchId, from, to);
+  }
+
+  @Get('reports/trial-balance')
+  @RequirePermission('inventory.reports')
+  trialBalance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    return this.stock.trialBalance(a.companyId, from, to, branchId || undefined);
+  }
+
+  @Get('reports/journal')
+  @RequirePermission('inventory.reports')
+  journal(@CurrentAdmin() a: AdminContext, @Query('page') page = '1') {
+    return this.stock.journalList(a.companyId, Math.max(1, parseInt(page) || 1));
+  }
+}
