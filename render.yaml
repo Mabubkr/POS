@@ -16,8 +16,8 @@ services:
     region: frankfurt
     plan: free            # المجاني ينام بعد 15 دقيقة خمول. للتشغيل الفعلي: starter
     buildCommand: >-
-      cd dashboard && npm ci && STATIC_EXPORT=1 NEXT_PUBLIC_SAME_ORIGIN=1 npm run build:export &&
-      cd ../backend && npm ci && npx prisma generate && npm run build
+      cd dashboard && npm ci --include=dev && STATIC_EXPORT=1 NEXT_PUBLIC_SAME_ORIGIN=1 npm run build:export &&
+      cd ../backend && npm ci --include=dev && npx prisma generate && npm run build
     startCommand: cd backend && npx prisma migrate deploy && node dist/main
     healthCheckPath: /api/v1/health
     envVars:
