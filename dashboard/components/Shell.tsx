@@ -38,8 +38,19 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
   const path = usePathname();
   const { session, groups, openMenu } = useFrame();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [hasTables, setHasTables] = useState(false);
 
   useEffect(() => applyBranding(session, title), [session, title]);
+  // زر التصدير يظهر فقط حين تحتوي الشاشة جداول
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const check = () => setHasTables(!!el.querySelector('table'));
+    check();
+    const mo = new MutationObserver(check);
+    mo.observe(el, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [session]);
   if (!session) return null;
 
   const current = ALL_ITEMS.find((n) => n.href === path);
@@ -57,7 +68,7 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
         </div>
         <div className="actions">
           {actions}
-          {allowed && !noExport && <ExportMenu getRoot={() => bodyRef.current} title={title} info={exportInfo} session={session} />}
+          {allowed && !noExport && hasTables && <ExportMenu getRoot={() => bodyRef.current} title={title} info={exportInfo} session={session} />}
         </div>
       </header>
       {activeGroup && activeGroup.items.length > 1 && (

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Shell, { ErrorBox } from '../components/Shell';
+import SetupGuide from '../components/SetupGuide';
 import {
   ColumnChart, Delta, KpiTile, RankBars, Segment, StackBar, TrendChart, TrendPoint,
 } from '../components/charts';
@@ -153,6 +154,7 @@ export default function DashboardPage() {
 
   return (
     <Shell title="لوحة القيادة" exportInfo={`الفترة ${rangeText} · ${branchName}`}>
+      <SetupGuide />
       <div className="toolbar">
         <div className="seg" role="group" aria-label="الفترة">
           {ps.map((p) => (
@@ -202,7 +204,7 @@ export default function DashboardPage() {
               <KpiTile label="ضريبة القيمة المضافة" value={sar(cur.totals.vat)} cur={cur.totals.vat} prev={prev.totals.vat} />
             )}
             <KpiTile label="الخصومات" value={sar(cur.totals.discount)} cur={cur.totals.discount} prev={prev.totals.discount} invert />
-            <KpiTile label="الطلبات الملغاة" value={num(cur.totals.voidedOrders)} unit={sar(cur.totals.voidedTotal)}
+            <KpiTile label="الطلبات الملغاة" value={num(cur.totals.voidedOrders)} unit={cur.totals.voidedOrders ? `بقيمة ${sar(cur.totals.voidedTotal)}` : undefined}
               cur={cur.totals.voidedOrders} prev={prev.totals.voidedOrders} invert warn={cur.totals.voidedOrders > 0} />
           </section>
 

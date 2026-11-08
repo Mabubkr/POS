@@ -432,7 +432,7 @@ td.r, th.r { text-align: end; }
 @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } .product-img.large { width: 100%; } }
 
 /* ═════════════ مؤشرات الأداء ═════════════ */
-.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
 .kpi {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px 12px;
   box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px; min-width: 0;
@@ -606,3 +606,42 @@ input.own-price { border-color: var(--accent); font-weight: 600; }
   .page-body { padding: 0; }
   .card { box-shadow: none; break-inside: avoid; }
 }
+
+/* ═════════════ توحيد: تبويبات داخل الصفحة = مفتاح مقسّم (تبويبات القسم أعلى الصفحة خطّية) ═════════════ */
+.tabs:not(.underline) { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-3); border-radius: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+.tabs:not(.underline) .tab { border: 0; background: transparent; color: var(--muted); border-radius: 8px; padding: 6px 14px; height: 32px; }
+.tabs:not(.underline) .tab:hover { color: var(--text); }
+.tabs:not(.underline) .tab.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 600; }
+.tabs:not(.underline) .tab.on .tab-n { background: var(--accent); color: var(--accent-text); }
+
+/* الحالات الفارغة: توجيه لا فراغ */
+.empty { border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--muted); padding: 32px 16px; }
+td.empty, .card .empty { border: 0; background: none; }
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 40px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.empty-state .icon { color: var(--faint); }
+.empty-state strong { font-size: 15px; }
+.empty-state p { margin: 0; color: var(--muted); max-width: 420px; }
+
+/* صور المنتجات البديلة: الحرف الأول بدل الرمز */
+.product-img { aspect-ratio: 4 / 3; }
+.product-img .placeholder { font-size: 34px; font-weight: 700; opacity: 1; color: var(--accent); }
+.product-img:has(.placeholder) { background: var(--accent-soft); }
+.product-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+
+/* جداول كثيفة: لا كسر للرموز والتواريخ */
+td code, .nowrap, td.date { white-space: nowrap; }
+.kpi-sub { font-size: 12.5px; color: var(--muted); }
+
+/* دليل البدء */
+.setup { margin-bottom: 18px; }
+.setup-bar { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; margin: 6px 0 12px; }
+.setup-bar span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.setup-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.setup-steps li { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-top: 1px solid var(--border); }
+.setup-steps li:first-child { border-top: 0; }
+.setup-steps .dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border-strong); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.setup-steps li.done .dot { background: var(--ok); border-color: var(--ok); color: #fff; }
+.setup-steps li.next .dot { border-color: var(--accent); }
+.setup-steps .txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.setup-steps .txt span { color: var(--muted); font-size: 13px; }
+.setup-steps li.done strong { color: var(--muted); font-weight: 500; }

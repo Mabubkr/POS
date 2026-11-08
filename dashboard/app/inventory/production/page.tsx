@@ -92,7 +92,7 @@ export default function ProductionPage() {
     <Shell title="التصنيع"
       actions={<button className="btn primary" disabled={!producible.length || !branches.length}
         onClick={() => setPlan({ branchId: branches[0]?.id ?? '', date: today(), outputItemId: '', plannedQty: '', reason: '' })}>+ أمر تصنيع</button>}>
-      <div className="tabs underline" role="tablist">
+      <div className="tabs" role="tablist">
         <button className={`tab ${tab === 'orders' ? 'on' : ''}`} onClick={() => setTab('orders')}>أوامر التصنيع{drafts ? ` (${drafts} قيد التنفيذ)` : ''}</button>
         <button className={`tab ${tab === 'report' ? 'on' : ''}`} onClick={() => setTab('report')}>تقرير الإنتاج والانحرافات</button>
       </div>
@@ -113,22 +113,18 @@ export default function ProductionPage() {
           </div>
           <div className="card">
             <table>
-              <thead><tr><th>الرقم</th><th>التاريخ</th><th>الفرع</th><th>الصنف المنتج</th><th>المخطط</th><th>الفعلي</th><th>الإنتاجية</th><th>التكلفة</th><th>تكلفة الوحدة</th><th>الانحراف عن القياسي</th><th>الحالة</th><th></th></tr></thead>
+              <thead><tr><th>الأمر</th><th>الصنف المنتج</th><th>الناتج: فعلي / مخطط</th><th>الإنتاجية</th><th>التكلفة</th><th>الانحراف عن القياسي</th><th>الحالة</th><th></th></tr></thead>
               <tbody>
                 {orders.map((o) => {
                   const it = item(o.outputItemId);
                   const parent = o.parentId ? orders.find((x) => x.id === o.parentId) : null;
                   return (
                     <tr key={o.id}>
-                      <td dir="ltr"><code>{o.number}</code></td>
-                      <td className="small">{o.date.slice(0, 10)}</td>
-                      <td className="small">{bname(o.branchId)}</td>
+                      <td><code dir="ltr">{o.number}</code><div className="faint small nowrap">{o.date.slice(0, 10)} · {bname(o.branchId)}</div></td>
                       <td><strong>{it?.name}</strong>{parent && <div className="faint small">مكوّن لأمر {parent.number}</div>}{o.reason && !parent && <div className="faint small">{o.reason}</div>}</td>
-                      <td className="small">{qtyLabel(o.plannedQty ?? 0, it?.baseUnit ?? '')}</td>
-                      <td className="small">{o.status === 'POSTED' ? qtyLabel(o.outputQty ?? 0, it?.baseUnit ?? '') : '—'}</td>
+                      <td className="small nowrap">{o.status === 'POSTED' ? <><strong>{qtyLabel(o.outputQty ?? 0, it?.baseUnit ?? '')}</strong> / </> : ''}{qtyLabel(o.plannedQty ?? 0, it?.baseUnit ?? '')}</td>
                       <td><YieldBadge pct={o.yieldPct} /></td>
-                      <td>{o.status === 'POSTED' ? sar(o.totalValue) : '—'}</td>
-                      <td className="small">{o.unitCost ? unitCostLabel(o.unitCost, it?.baseUnit ?? '') : '—'}</td>
+                      <td className="nowrap">{o.status === 'POSTED' ? sar(o.totalValue) : '—'}{o.unitCost && <div className="faint small">{unitCostLabel(o.unitCost, it?.baseUnit ?? '')}</div>}</td>
                       <td><VarianceCell v={o.variance} /></td>
                       <td><span className={`badge ${o.status === 'POSTED' ? 'b-ok' : 'b-wait'}`}>{o.status === 'POSTED' ? 'مكتمل' : 'قيد التنفيذ'}</span></td>
                       <td className="row-actions">
@@ -142,7 +138,7 @@ export default function ProductionPage() {
                     </tr>
                   );
                 })}
-                {!orders.length && <tr><td colSpan={12} className="empty">لا توجد أوامر تصنيع</td></tr>}
+                {!orders.length && <tr><td colSpan={8} className="empty">لا توجد أوامر تصنيع بعد — ابدأ بزر "+ أمر تصنيع"</td></tr>}
               </tbody>
             </table>
           </div>

@@ -96,7 +96,7 @@ export default function ProductsPage() {
         {visible.map((p) => (
           <button key={p.id} className={`product-card ${p.isActive ? '' : 'inactive'}`} onClick={() => edit(p)}>
             <div className="product-img">
-              {p.imageUrl ? <img src={imageSrc(p.imageUrl)!} alt="" /> : <span className="placeholder">🍽️</span>}
+              {p.imageUrl ? <img src={imageSrc(p.imageUrl)!} alt="" /> : <span className="placeholder" aria-hidden>{p.name.trim().charAt(0)}</span>}
             </div>
             <div className="product-info">
               <strong>{p.name}</strong>
@@ -218,7 +218,7 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
       <div className="form-grid">
         <div className="image-field">
           <div className="product-img large">
-            {shownImage ? <img src={shownImage} alt="" /> : <span className="placeholder">🍽️</span>}
+            {shownImage ? <img src={shownImage} alt="" /> : <span className="placeholder" aria-hidden>{(form.name || '؟').trim().charAt(0)}</span>}
           </div>
           <label className="btn small">
             {shownImage ? 'تغيير الصورة' : 'رفع صورة'}

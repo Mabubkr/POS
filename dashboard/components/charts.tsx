@@ -52,6 +52,7 @@ export function pctChange(cur: number, prev: number) {
 
 /** مؤشر التغير مقارنةً بالفترة السابقة. invert: الانخفاض جيد (مثل الإلغاءات) */
 export function Delta({ cur, prev, invert, vs }: { cur: number; prev: number; invert?: boolean; vs?: string }) {
+  if (!cur && !prev) return <span className="delta flat" title="لا توجد قيم في الفترتين">—</span>;
   const p = pctChange(cur, prev);
   if (p === null) return <span className="delta flat">جديد{vs && <span className="vs">{vs}</span>}</span>;
   const flat = Math.abs(p) < 0.0005;
@@ -89,7 +90,9 @@ export function TrendChart({ points, format, axisFormat = compactSar, height = 2
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const hasPrev = points.some((p) => p.prev !== undefined);
-  if (!points.length) return <div className="empty">لا توجد بيانات للفترة</div>;
+  if (!points.length || points.every((p) => !p.value && !p.prev)) {
+    return <div className="empty" style={{ textAlign: 'center' }}>لا توجد مبيعات في هذه الفترة ولا في الفترة السابقة لها</div>;
+  }
 
   const pad = { l: 48, r: 14, t: 14, b: 28 };
   const W = Math.max(width, 200);
@@ -293,7 +296,8 @@ export function KpiTile({ label, value, unit, cur, prev, invert, spark, warn, hi
   return (
     <div className={`kpi ${warn ? 'warn' : ''}`} title={hint}>
       <div className="kpi-label">{label}</div>
-      <div className="kpi-value">{value}{unit && <small>{unit}</small>}</div>
+      <div className="kpi-value">{value}</div>
+      {unit && <div className="kpi-sub">{unit}</div>}
       <div className="kpi-foot">
         {cur !== undefined && prev !== undefined ? <Delta cur={cur} prev={prev} invert={invert} /> : <span />}
         {spark && <Sparkline values={spark} />}
