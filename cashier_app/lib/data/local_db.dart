@@ -11,14 +11,38 @@ class LocalDb {
   LocalDb._(this.db);
   final Database db;
 
+  /// مكان قاعدة البيانات: على Windows في مجلد المستخدم (%LOCALAPPDATA%\POS Cashier)
+  /// لأن مجلد البرنامج المثبّت لا يُكتب فيه. تُنقل النسخة القديمة (من مجلد التطوير) تلقائيًا مرة واحدة.
+  static Future<String> _dbPath() async {
+    final legacy = p.join(await getDatabasesPath(), 'pos_cashier.db');
+    if (!Platform.isWindows) return legacy;
+    final base = Platform.environment['LOCALAPPDATA'] ?? Platform.environment['APPDATA'];
+    if (base == null) return legacy;
+    final dir = Directory(p.join(base, 'POS Cashier'));
+    await dir.create(recursive: true);
+    final path = p.join(dir.path, 'pos_cashier.db');
+    final target = File(path);
+    if (!await target.exists()) {
+      final old = File(legacy);
+      if (await old.exists()) {
+        await old.copy(path);
+        for (final ext in ['-wal', '-shm']) {
+          final f = File('$legacy$ext');
+          if (await f.exists()) await f.copy('$path$ext');
+        }
+      }
+    }
+    return path;
+  }
+
   static Future<LocalDb> open() async {
     if (Platform.isWindows || Platform.isLinux) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
-    final dir = await getDatabasesPath();
+    final path = await _dbPath();
     final db = await openDatabase(
-      p.join(dir, 'pos_cashier.db'),
+      path,
       version: 1,
       onCreate: (db, _) async {
         await db.execute('''

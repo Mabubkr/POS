@@ -17,7 +17,8 @@ class SetupScreen extends StatefulWidget {
 }
 
 class _SetupScreenState extends State<SetupScreen> {
-  final _url = TextEditingController(text: 'http://localhost:3000/api/v1');
+  /// عنوان الخادم الافتراضي يُحدَّد عند بناء نسخة التثبيت (--dart-define=SERVER_URL=...)
+  final _url = TextEditingController(text: const String.fromEnvironment('SERVER_URL', defaultValue: 'http://localhost:3000/api/v1'));
   final _id = TextEditingController();
   final _token = TextEditingController();
   String? _error;
