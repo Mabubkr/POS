@@ -2,11 +2,16 @@ import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { mkdirSync } from 'fs';
 import { AppModule } from './app.module';
-import { UPLOAD_DIR } from './admin/menu.controller';
+import { PrismaService } from './prisma/prisma.service';
+import { syncDiskToDb, uploadsMiddleware } from './storage/files';
+import { dashboardMiddleware } from './storage/dashboard';
 
 async function bootstrap() {
+  // على الخادم الفعلي: لا تشغيل بمفاتيح التطوير الافتراضية
+  if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || !process.env.DATA_KEY)) {
+    throw new Error('JWT_SECRET and DATA_KEY must be set in production');
+  }
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.setGlobalPrefix('api/v1');
   app.enableCors();
@@ -15,9 +20,12 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true }),
   );
-  // صور المنتجات: http://localhost:3000/uploads/products/<file>
-  mkdirSync(UPLOAD_DIR, { recursive: true });
-  app.useStaticAssets(UPLOAD_DIR, { prefix: '/uploads/', maxAge: '7d' });
+  // الشعار وصور المنتجات: /uploads/... من القرص أو من قاعدة البيانات
+  const prisma = app.get(PrismaService);
+  app.use('/uploads', uploadsMiddleware(prisma));
+  await syncDiskToDb(prisma).catch(() => undefined);
+  const dashboard = dashboardMiddleware();
+  if (dashboard) app.use(dashboard);
 
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port, '0.0.0.0');

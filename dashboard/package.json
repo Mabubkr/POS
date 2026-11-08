@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",
-    "start": "next start -p 3001"
+    "start": "next start -p 3001",
+    "build:export": "next build"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

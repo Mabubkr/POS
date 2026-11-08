@@ -14,9 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { promises as fs } from 'fs';
-import { join } from 'path';
-import { UPLOAD_DIR } from './menu.controller';
+import { deleteUpload, saveUpload } from '../storage/files';
 import { DeviceType } from '@prisma/client';
 import {
   IsArray,
@@ -114,25 +112,18 @@ export class OrgAdminController {
     if (!file) throw new BadRequestException('لم يُرسل ملف');
     const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg' } as Record<string, string>)[file.mimetype];
     if (!ext) throw new BadRequestException('الصيغ المسموحة: PNG, JPG');
-    const dir = join(UPLOAD_DIR, 'company');
-    await fs.mkdir(dir, { recursive: true });
-    const name = `${a.companyId}-${randomBytes(4).toString('hex')}.${ext}`;
-    await fs.writeFile(join(dir, name), file.buffer);
+    const url = `/uploads/company/${a.companyId}-${randomBytes(4).toString('hex')}.${ext}`;
+    await saveUpload(this.prisma, url, file.mimetype, file.buffer);
     const old = await this.prisma.company.findUnique({ where: { id: a.companyId }, select: { logoUrl: true } });
-    await this.removeLogoFile(old?.logoUrl);
-    return this.prisma.company.update({ where: { id: a.companyId }, data: { logoUrl: `/uploads/company/${name}` } });
+    await deleteUpload(this.prisma, old?.logoUrl);
+    return this.prisma.company.update({ where: { id: a.companyId }, data: { logoUrl: url } });
   }
 
   @Delete('company/logo')
   async deleteLogo(@CurrentAdmin() a: AdminContext) {
     const c = await this.prisma.company.findUnique({ where: { id: a.companyId }, select: { logoUrl: true } });
-    await this.removeLogoFile(c?.logoUrl);
+    await deleteUpload(this.prisma, c?.logoUrl);
     return this.prisma.company.update({ where: { id: a.companyId }, data: { logoUrl: null } });
-  }
-
-  private async removeLogoFile(url?: string | null) {
-    if (!url?.startsWith('/uploads/company/')) return;
-    await fs.unlink(join(UPLOAD_DIR, 'company', url.split('/').pop()!)).catch(() => undefined);
   }
 
   // ───────────── الفروع ─────────────

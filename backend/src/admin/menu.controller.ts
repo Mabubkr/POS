@@ -15,13 +15,11 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'crypto';
-import { promises as fs } from 'fs';
-import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+import { deleteUpload, saveUpload } from '../storage/files';
 import { BranchPriceDto, CategoryDto, ModifierGroupDto, ProductDto } from './menu.dto';
 
-export const UPLOAD_DIR = join(process.cwd(), 'uploads');
 const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 interface UploadedImage {
@@ -144,18 +142,16 @@ export class MenuAdminController {
     const ext = IMAGE_TYPES[file.mimetype];
     if (!ext) throw new BadRequestException('الصيغ المسموحة: JPG, PNG, WEBP');
 
-    const dir = join(UPLOAD_DIR, 'products');
-    await fs.mkdir(dir, { recursive: true });
-    const name = `${id}-${randomUUID().slice(0, 8)}.${ext}`;
-    await fs.writeFile(join(dir, name), file.buffer);
-    await this.removeImageFile(product.imageUrl);
-    return this.prisma.product.update({ where: { id }, data: { imageUrl: `/uploads/products/${name}` } });
+    const url = `/uploads/products/${id}-${randomUUID().slice(0, 8)}.${ext}`;
+    await saveUpload(this.prisma, url, file.mimetype, file.buffer);
+    await deleteUpload(this.prisma, product.imageUrl);
+    return this.prisma.product.update({ where: { id }, data: { imageUrl: url } });
   }
 
   @Delete('products/:id/image')
   async deleteImage(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
     const product = await this.ownProduct(a, id);
-    await this.removeImageFile(product.imageUrl);
+    await deleteUpload(this.prisma, product.imageUrl);
     return this.prisma.product.update({ where: { id }, data: { imageUrl: null } });
   }
 
@@ -268,10 +264,5 @@ export class MenuAdminController {
     if (!ids?.length) return;
     const n = await this.prisma.modifierGroup.count({ where: { id: { in: ids }, companyId: a.companyId } });
     if (n !== new Set(ids).size) throw new BadRequestException('مجموعة إضافات غير صحيحة');
-  }
-
-  private async removeImageFile(url: string | null) {
-    if (!url?.startsWith('/uploads/products/')) return;
-    await fs.unlink(join(UPLOAD_DIR, 'products', url.split('/').pop()!)).catch(() => undefined);
   }
 }

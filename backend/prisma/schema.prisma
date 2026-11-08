@@ -919,3 +919,13 @@ model ProductChannelPrice {
 
   @@unique([productId, orderType, providerId])
 }
+
+/// الملفات المرفوعة (الشعار وصور المنتجات) داخل قاعدة البيانات،
+/// لأن قرص الخوادم السحابية يُمسح عند كل تحديث. المسار مثل /uploads/products/x.jpg
+model StoredFile {
+  path      String   @id
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+}

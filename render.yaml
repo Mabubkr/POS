@@ -1,0 +1,42 @@
+# نشر نظام نقاط البيع على Render (Blueprint) — خدمة واحدة: الخادم + لوحة التحكم
+# Render → New → Blueprint → اختر مستودع Mabubkr/POS → Apply
+# يُطلب منك عند الإنشاء: INITIAL_ADMIN_EMAIL و INITIAL_ADMIN_PASSWORD (10 أحرف على الأقل)
+
+databases:
+  - name: pos-db
+    databaseName: pos
+    user: pos
+    region: frankfurt
+    plan: free            # للتجربة: تُحذف بعد 30 يومًا. للتشغيل الفعلي: basic-256mb
+
+services:
+  - type: web
+    name: pos
+    runtime: node
+    region: frankfurt
+    plan: free            # المجاني ينام بعد 15 دقيقة خمول. للتشغيل الفعلي: starter
+    buildCommand: >-
+      cd dashboard && npm ci && STATIC_EXPORT=1 NEXT_PUBLIC_SAME_ORIGIN=1 npm run build:export &&
+      cd ../backend && npm ci && npx prisma generate && npm run build
+    startCommand: cd backend && npx prisma migrate deploy && node dist/main
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pos-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      # يشفّر مفاتيح أجهزة الفوترة — لا تغيّره بعد الإنشاء، واحتفظ بنسخة منه
+      - key: DATA_KEY
+        generateValue: true
+      - key: INITIAL_COMPANY_NAME
+        value: "قهوة كيان"
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false

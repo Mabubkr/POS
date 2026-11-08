@@ -28,3 +28,5 @@ git-dry.txt
 .env.*
 !.env.example
 *.tsbuildinfo 
+out/
+dashboard/out/

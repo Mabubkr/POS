@@ -1,5 +1,6 @@
 // عميل واجهة الخادم للوحة التحكم
-export const API_ORIGIN = process.env.NEXT_PUBLIC_API_ORIGIN ?? 'http://localhost:3000';
+// على الخادم السحابي: اللوحة تمرّر /api و/uploads إلى الخادم (نفس الرابط، بدون CORS)
+export const API_ORIGIN = process.env.NEXT_PUBLIC_SAME_ORIGIN === '1' ? '' : (process.env.NEXT_PUBLIC_API_ORIGIN ?? 'http://localhost:3000');
 const API = `${API_ORIGIN}/api/v1`;
 
 const TOKEN_KEY = 'pos_admin_token';

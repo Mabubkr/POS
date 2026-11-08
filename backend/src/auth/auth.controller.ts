@@ -40,6 +40,32 @@ export class AdminBootstrap implements OnModuleInit {
 
     const hasAdmin = await this.prisma.user.count({ where: { passwordHash: { not: null } } });
     if (hasAdmin) return;
+
+    // خادم جديد فارغ (مثل Render): المنشأة الأولى ومديرها من متغيرات البيئة — لا كلمات مرور افتراضية
+    const email = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
+    const password = process.env.INITIAL_ADMIN_PASSWORD;
+    if (email && password) {
+      if (password.length < 10) {
+        this.log.error('INITIAL_ADMIN_PASSWORD must be at least 10 characters — first admin NOT created');
+        return;
+      }
+      let company = await this.prisma.company.findFirst({ orderBy: { createdAt: 'asc' } });
+      company ??= await this.prisma.company.create({ data: { name: process.env.INITIAL_COMPANY_NAME?.trim() || 'المنشأة' } });
+      if (!(await this.prisma.branch.count({ where: { companyId: company.id } }))) {
+        await this.prisma.branch.create({ data: { companyId: company.id, name: 'الفرع الرئيسي' } });
+      }
+      const role = (await this.prisma.role.findFirst({ where: { companyId: company.id, permissions: { has: '*' } } }))
+        ?? (await this.prisma.role.create({ data: { companyId: company.id, name: 'مدير النظام', permissions: ['*'] } }));
+      await this.prisma.user.create({ data: { companyId: company.id, roleId: role.id, name: 'مدير النظام', email, passwordHash: hashPassword(password) } });
+      this.log.warn(`First admin created: ${email} (company: ${company.name})`);
+      return;
+    }
+
+    // التطوير المحلي فقط: تفعيل admin@pos.local / admin123 لأول مدير
+    if (process.env.NODE_ENV === 'production') {
+      this.log.error('No dashboard admin exists. Set INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD, then restart.');
+      return;
+    }
     const owner = await this.prisma.user.findFirst({
       where: { role: { permissions: { has: '*' } } },
       orderBy: { createdAt: 'asc' },
