@@ -72,7 +72,7 @@ export const useFrame = () => useContext(FrameContext);
 export default function AppFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const bare = path === '/login';
+  const bare = path === '/login' || path.startsWith('/platform');
   const [session, setSession] = useState<Session | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rail, setRail] = useState(false);

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   Injectable,
@@ -93,6 +94,7 @@ export class AuthController {
     if (!user || !verifyPassword(dto.password, user.passwordHash)) {
       throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
     }
+    if (user.company.status === 'SUSPENDED') throw new ForbiddenException('حساب المنشأة موقوف — تواصل مع مزوّد النظام');
     const permissions = normalizePermissions(user.role.permissions);
     const token = signJwt({ sub: user.id, companyId: user.companyId, permissions });
     return {

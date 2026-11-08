@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   CanActivate,
   ExecutionContext,
   Injectable,
@@ -6,6 +7,7 @@ import {
   createParamDecorator,
 } from '@nestjs/common';
 import { createHash, timingSafeEqual } from 'crypto';
+import { companySuspended } from './admin-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface DeviceContext {
@@ -42,6 +44,10 @@ export class DeviceAuthGuard implements CanActivate {
     });
     if (!device?.apiTokenHash || !device.branch.isActive) {
       throw new UnauthorizedException('Unknown device');
+    }
+    // الكاشير يستمر في البيع دون اتصال؛ المزامنة تتوقف حتى إعادة تفعيل المنشأة
+    if (await companySuspended(this.prisma, device.branch.companyId)) {
+      throw new ForbiddenException('حساب المنشأة موقوف — تواصل مع مزوّد النظام');
     }
 
     const given = Buffer.from(hashToken(token), 'hex');

@@ -27,6 +27,13 @@ model Company {
   zatcaEnv   String   @default("SANDBOX")
   zatcaProviderUrl String?
   zatcaProviderKey String? // مشفّر
+  // إدارة المنصة (يحددها مالك النظام فقط)
+  status     String   @default("ACTIVE") // ACTIVE | SUSPENDED
+  plan       String?  // اسم الباقة، مثل: أساسية، احترافية
+  maxBranches Int?    // فارغ = بلا حد
+  maxDevices  Int?    // أجهزة الكاشير النشطة
+  subscriptionEndsAt DateTime?
+  platformNotes String?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -928,4 +935,15 @@ model StoredFile {
   size      Int
   data      Bytes
   createdAt DateTime @default(now())
+}
+
+/// مالكو المنصة: يديرون الشركات (العملاء) ولا يدخلون بيانات أي شركة
+model PlatformAdmin {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  email        String   @unique
+  passwordHash String
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
 }

@@ -645,3 +645,16 @@ td code, .nowrap, td.date { white-space: nowrap; }
 .setup-steps .txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .setup-steps .txt span { color: var(--muted); font-size: 13px; }
 .setup-steps li.done strong { color: var(--muted); font-weight: 500; }
+
+/* إدارة المنصة */
+.platform { min-height: 100vh; }
+.platform-head {
+  display: flex; align-items: center; gap: 12px; padding: 12px 28px; background: var(--surface);
+  border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
+}
+.platform-head .actions { margin-inline-start: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.platform-brand { display: flex; align-items: center; gap: 10px; }
+.platform-brand .brand-logo.mark, .platform-mark { background: #1a2233; color: #fff; }
+.platform-mark { width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; }
+.platform-body { padding: 20px 28px 56px; }
+@media (max-width: 860px) { .platform-head, .platform-body { padding-inline: 16px; } }

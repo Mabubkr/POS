@@ -26,6 +26,8 @@ export interface AdminClaims {
   sub: string; // userId
   companyId: string;
   permissions: string[];
+  /** platform = رمز مالك المنصة (لا يصلح للوحة الشركات والعكس) */
+  scope?: 'platform';
   exp: number; // ثوانٍ منذ 1970
 }
 

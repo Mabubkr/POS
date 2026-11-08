@@ -151,7 +151,11 @@ export class OrgAdminController {
 
   @RequirePermission('org.branches')
   @Post('branches')
-  createBranch(@CurrentAdmin() a: AdminContext, @Body() dto: BranchDto) {
+  async createBranch(@CurrentAdmin() a: AdminContext, @Body() dto: BranchDto) {
+    const c = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { maxBranches: true } });
+    if (c.maxBranches != null && (await this.prisma.branch.count({ where: { companyId: a.companyId, isActive: true } })) >= c.maxBranches) {
+      throw new BadRequestException(`وصلت للحد الأقصى من الفروع في باقتك (${c.maxBranches}) — تواصل مع مزوّد النظام للترقية`);
+    }
     return this.prisma.branch.create({ data: { ...dto, companyId: a.companyId } });
   }
 
@@ -188,6 +192,11 @@ export class OrgAdminController {
   @Post('devices')
   async createDevice(@CurrentAdmin() a: AdminContext, @Body() dto: DeviceDto) {
     await this.ownBranch(a, dto.branchId);
+    const c = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { maxDevices: true } });
+    if (c.maxDevices != null && dto.type !== 'KDS') {
+      const active = await this.prisma.device.count({ where: { branch: { companyId: a.companyId }, type: 'CASHIER', apiTokenHash: { not: null } } });
+      if (active >= c.maxDevices) throw new BadRequestException(`وصلت للحد الأقصى من أجهزة الكاشير في باقتك (${c.maxDevices}) — أوقف جهازًا قديمًا أو تواصل مع مزوّد النظام`);
+    }
     const token = randomBytes(24).toString('hex');
     const device = await this.prisma.device.create({ data: { ...dto, apiTokenHash: hashToken(token) } });
     return { id: device.id, name: device.name, token };
