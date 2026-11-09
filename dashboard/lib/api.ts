@@ -7,8 +7,35 @@ const TOKEN_KEY = 'pos_admin_token';
 const USER_KEY = 'pos_admin_user';
 
 export interface Session {
-  user: { id: string; name: string; email: string; role: string; permissions: string[] };
-  company: { id: string; name: string; logoUrl?: string | null };
+  user: {
+    id: string; name: string; email: string; role: string; permissions: string[];
+    locale?: 'ar' | 'en'; lastLoginAt?: string | null;
+  };
+  company: {
+    id: string; name: string; logoUrl?: string | null;
+    /** الخصائص المتاحة في باقة المنشأة */
+    features?: string[]; isDemo?: boolean; plan?: string | null; subscriptionEndsAt?: string | null;
+  };
+}
+
+/** هل الخاصية ضمن باقة المنشأة؟ (الجلسات القديمة بلا قائمة = كل شيء متاح) */
+export function hasFeature(session: Session | null, feature?: string) {
+  if (!feature) return true;
+  const f = session?.company.features;
+  return !f || f.includes(feature);
+}
+
+/** يُبلغ لوحة المنصة بخطأ ظهر في المتصفح (لا يرمي أبدًا) */
+export function reportClientError(e: { message: string; stack?: string; source?: string; app?: 'dashboard' | 'platform'; token?: string | null }) {
+  try {
+    const body = JSON.stringify({ message: e.message, stack: e.stack, source: e.source, page: location.pathname, app: e.app ?? 'dashboard', version: process.env.NEXT_PUBLIC_BUILD ?? null });
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const t = e.token === undefined ? getToken() : e.token;
+    if (t) headers.Authorization = `Bearer ${t}`;
+    fetch(`${API}/client-errors`, { method: 'POST', headers, body, keepalive: true }).catch(() => undefined);
+  } catch {
+    /* تجاهل */
+  }
 }
 
 export function getToken(): string | null {

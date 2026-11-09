@@ -8,14 +8,26 @@ import {
   Logger,
   OnModuleInit,
   Post,
+  Put,
+  BadRequestException,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin } from './admin-auth.guard';
 import { hashPassword, signJwt, verifyPassword } from './crypto';
 import { hasLegacy, normalizePermissions } from './permissions';
+import { FEATURES, companyState, forgetUser } from './access';
+
+class ProfileDto {
+  @IsOptional() @IsString() @MinLength(2) name?: string;
+  @IsOptional() @IsIn(['ar', 'en']) locale?: 'ar' | 'en';
+}
+class PasswordDto {
+  @IsString() current: string;
+  @IsString() @MinLength(8, { message: 'كلمة المرور الجديدة 8 أحرف على الأقل' }) next: string;
+}
 
 class LoginDto {
   @IsEmail() email: string;
@@ -94,26 +106,75 @@ export class AuthController {
     if (!user || !verifyPassword(dto.password, user.passwordHash)) {
       throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
     }
-    if (user.company.status === 'SUSPENDED') throw new ForbiddenException('حساب المنشأة موقوف — تواصل مع مزوّد النظام');
+    const state = await companyState(this.prisma, user.companyId);
+    if (state.suspended) throw new ForbiddenException(state.reason ?? 'حساب المنشأة موقوف');
     const permissions = normalizePermissions(user.role.permissions);
-    const token = signJwt({ sub: user.id, companyId: user.companyId, permissions });
+    const token = signJwt({ sub: user.id, companyId: user.companyId, permissions, tv: user.tokenVersion });
+    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    return { token, ...(await this.sessionOf(user.id)) };
+  }
+
+  /** بيانات الجلسة: المستخدم والمنشأة والخصائص المتاحة في باقتها */
+  private async sessionOf(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { role: true, company: { include: { planRef: true } } } });
+    const state = await companyState(this.prisma, user.companyId);
     return {
-      token,
-      user: { id: user.id, name: user.name, email: user.email, role: user.role.name, permissions: normalizePermissions(user.role.permissions) },
-      company: { id: user.company.id, name: user.company.name, logoUrl: user.company.logoUrl },
+      user: {
+        id: user.id, name: user.name, email: user.email, role: user.role.name, permissions: normalizePermissions(user.role.permissions),
+        locale: user.locale, lastLoginAt: user.lastLoginAt,
+      },
+      company: {
+        id: user.company.id, name: user.company.name, logoUrl: user.company.logoUrl,
+        features: state.features, isDemo: user.company.isDemo,
+        plan: user.company.planRef?.name ?? user.company.plan, subscriptionEndsAt: user.company.subscriptionEndsAt,
+      },
     };
   }
 
   @Get('me')
   @UseGuards(AdminAuthGuard)
   async me(@CurrentAdmin() admin: AdminContext) {
-    const user = await this.prisma.user.findUniqueOrThrow({
+    return this.sessionOf(admin.userId);
+  }
+
+  /** حسابي: الاسم واللغة */
+  @Put('me')
+  @UseGuards(AdminAuthGuard)
+  async updateMe(@CurrentAdmin() admin: AdminContext, @Body() dto: ProfileDto) {
+    await this.prisma.user.update({
       where: { id: admin.userId },
-      include: { role: true, company: true },
+      data: { ...(dto.name ? { name: dto.name.trim() } : {}), ...(dto.locale ? { locale: dto.locale } : {}) },
     });
-    return {
-      user: { id: user.id, name: user.name, email: user.email, role: user.role.name, permissions: normalizePermissions(user.role.permissions) },
-      company: { id: user.company.id, name: user.company.name, logoUrl: user.company.logoUrl },
-    };
+    return this.sessionOf(admin.userId);
+  }
+
+  /** تغيير كلمة المرور: تنتهي الجلسات على الأجهزة الأخرى، ويُعاد رمز جديد لهذا الجهاز */
+  @Put('me/password')
+  @UseGuards(AdminAuthGuard)
+  async changePassword(@CurrentAdmin() admin: AdminContext, @Body() dto: PasswordDto) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: admin.userId } });
+    if (!verifyPassword(dto.current, u.passwordHash)) throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
+    if (dto.current === dto.next) throw new BadRequestException('اختر كلمة مرور مختلفة عن الحالية');
+    return this.revokeAndReissue(admin, { passwordHash: hashPassword(dto.next) });
+  }
+
+  /** الخروج من كل الأجهزة الأخرى */
+  @Post('logout-all')
+  @HttpCode(200)
+  @UseGuards(AdminAuthGuard)
+  async logoutAll(@CurrentAdmin() admin: AdminContext) {
+    return this.revokeAndReissue(admin, {});
+  }
+
+  /** خصائص الباقات (أسماؤها) لعرضها للمستخدم */
+  @Get('features')
+  features() {
+    return FEATURES;
+  }
+
+  private async revokeAndReissue(admin: AdminContext, data: { passwordHash?: string }) {
+    const u = await this.prisma.user.update({ where: { id: admin.userId }, data: { ...data, tokenVersion: { increment: 1 } } });
+    forgetUser(u.id);
+    return { token: signJwt({ sub: u.id, companyId: u.companyId, permissions: admin.permissions, tv: u.tokenVersion }) };
   }
 }

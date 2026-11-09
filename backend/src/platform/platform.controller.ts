@@ -1,9 +1,8 @@
 import {
   BadRequestException,
   Body,
-  CanActivate,
   Controller,
-  ExecutionContext,
+  ForbiddenException,
   Get,
   HttpCode,
   Injectable,
@@ -16,37 +15,21 @@ import {
   Put,
   UnauthorizedException,
   UseGuards,
-  createParamDecorator,
 } from '@nestjs/common';
 import {
   IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateIf,
 } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { forgetCompanyStatus } from '../auth/admin-auth.guard';
-import { hashPassword, signJwt, verifyJwt, verifyPassword } from '../auth/crypto';
+import { forgetCompany } from '../auth/access';
+import { hashPassword, signJwt, verifyPassword } from '../auth/crypto';
+import {
+  CurrentPlatform, PLATFORM_ROLES, PlatformCtx, PlatformGuard, PlatformRole, PlatformRoles, ROLE_ABILITIES, ROLE_LABELS, forgetPlatformAdmin,
+} from './platform.guard';
 
 /**
- * لوحة المنصة: مالك النظام يدير الشركات (العملاء) — إنشاء، إيقاف، حدود الباقة، كلمة مرور المدير.
- * دخولها منفصل تمامًا عن دخول الشركات، ولا تفتح بيانات أي شركة (المبيعات والمنيو…).
+ * لوحة المنصة: فريق مالك النظام يدير الشركات (العملاء) — إنشاء، إيقاف، الباقة والحدود، كلمة مرور المدير، الفريق.
+ * دخولها منفصل تمامًا عن دخول الشركات، ولا تفتح بيانات تشغيل أي شركة.
  */
-
-interface PlatformCtx { adminId: string }
-
-@Injectable()
-export class PlatformGuard implements CanActivate {
-  constructor(private readonly prisma: PrismaService) {}
-  async canActivate(ctx: ExecutionContext) {
-    const req = ctx.switchToHttp().getRequest();
-    const auth: string | undefined = req.headers['authorization'];
-    const claims = auth?.startsWith('Bearer ') ? verifyJwt(auth.slice(7)) : null;
-    if (!claims || claims.scope !== 'platform') throw new UnauthorizedException('Login required');
-    const admin = await this.prisma.platformAdmin.findUnique({ where: { id: claims.sub } });
-    if (!admin?.isActive) throw new UnauthorizedException('Login required');
-    req.platform = { adminId: admin.id } satisfies PlatformCtx;
-    return true;
-  }
-}
-const CurrentPlatform = createParamDecorator((_: unknown, ctx: ExecutionContext): PlatformCtx => ctx.switchToHttp().getRequest().platform);
 
 /**
  * أول مالك للمنصة عند التشغيل إن لم يوجد:
@@ -62,7 +45,7 @@ export class PlatformBootstrap implements OnModuleInit {
     const email = process.env.PLATFORM_ADMIN_EMAIL?.trim().toLowerCase();
     const password = process.env.PLATFORM_ADMIN_PASSWORD;
     if (email && password && password.length >= 10) {
-      await this.prisma.platformAdmin.create({ data: { name: 'مالك المنصة', email, passwordHash: hashPassword(password) } });
+      await this.prisma.platformAdmin.create({ data: { name: 'مالك المنصة', email, passwordHash: hashPassword(password), role: 'OWNER' } });
       this.log.warn(`Platform owner created: ${email}`);
       return;
     }
@@ -72,7 +55,7 @@ export class PlatformBootstrap implements OnModuleInit {
     for (let i = 0; i < 10; i++) {
       const u = await this.prisma.user.findFirst({ where: { email: fromEmail, passwordHash: { not: null } }, orderBy: { createdAt: 'asc' } });
       if (u) {
-        await this.prisma.platformAdmin.create({ data: { name: u.name, email: fromEmail, passwordHash: u.passwordHash! } });
+        await this.prisma.platformAdmin.create({ data: { name: u.name, email: fromEmail, passwordHash: u.passwordHash!, role: 'OWNER' } });
         this.log.warn(`Platform owner created from company admin: ${fromEmail} (same password)`);
         return;
       }
@@ -95,9 +78,10 @@ class CreateCompanyDto {
   @IsEmail() adminEmail: string;
   @IsString() @MinLength(10, { message: 'كلمة مرور المدير 10 أحرف على الأقل' }) adminPassword: string;
   @IsOptional() @IsString() branchName?: string;
-  @IsOptional() @IsString() plan?: string;
+  @IsOptional() @IsString() planCode?: string;
   @IsOptional() @IsInt() @Min(1) @Max(10000) maxBranches?: number;
   @IsOptional() @IsInt() @Min(1) @Max(100000) maxDevices?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) maxUsers?: number;
   @IsOptional() @IsDateString() subscriptionEndsAt?: string;
   @IsOptional() @IsString() platformNotes?: string;
 }
@@ -105,16 +89,18 @@ class CreateCompanyDto {
 class UpdateCompanyDto {
   @IsOptional() @IsString() @MinLength(2) name?: string;
   @IsOptional() @IsIn(['ACTIVE', 'SUSPENDED']) status?: 'ACTIVE' | 'SUSPENDED';
-  @IsOptional() @IsString() plan?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() planCode?: string | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsInt() @Min(1) maxBranches?: number | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsInt() @Min(1) maxDevices?: number | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsInt() @Min(1) maxUsers?: number | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsDateString() subscriptionEndsAt?: string | null;
   @IsOptional() @IsString() platformNotes?: string | null;
+  /** تحويل شركة تجريبية إلى اشتراك فعلي */
+  @IsOptional() @IsBoolean() isDemo?: boolean;
 }
 
 class ResetPasswordDto {
   @IsString() @MinLength(10, { message: 'كلمة المرور 10 أحرف على الأقل' }) password: string;
-  @IsOptional() @IsBoolean() keepEmail?: boolean;
 }
 
 class ChangeOwnPasswordDto {
@@ -122,9 +108,22 @@ class ChangeOwnPasswordDto {
   @IsString() @MinLength(10, { message: 'كلمة المرور 10 أحرف على الأقل' }) next: string;
 }
 
+class MemberDto {
+  @IsString() @MinLength(2) name: string;
+  @IsEmail() email: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsIn(PLATFORM_ROLES as unknown as string[]) role: PlatformRole;
+  @IsOptional() @IsString() @MinLength(10, { message: 'كلمة المرور 10 أحرف على الأقل' }) password?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
+
 @Controller('platform')
 export class PlatformController {
   constructor(private readonly prisma: PrismaService) {}
+
+  // ───────────── الدخول والحساب ─────────────
 
   @Post('auth/login')
   @HttpCode(200)
@@ -132,14 +131,18 @@ export class PlatformController {
     const a = await this.prisma.platformAdmin.findUnique({ where: { email: dto.email.toLowerCase() } });
     if (!a?.isActive || !verifyPassword(dto.password, a.passwordHash)) throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
     await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
-    return { token: signJwt({ sub: a.id, companyId: '', permissions: [], scope: 'platform' }, 8), admin: { name: a.name, email: a.email } };
+    return { token: signJwt({ sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion }, 8), admin: this.meOf(a) };
+  }
+
+  private meOf(a: { name: string; email: string; role: string }) {
+    const role = a.role as PlatformRole;
+    return { name: a.name, email: a.email, role, roleLabel: ROLE_LABELS[role], abilities: ROLE_ABILITIES[role] ?? [] };
   }
 
   @UseGuards(PlatformGuard)
   @Get('me')
   async me(@CurrentPlatform() p: PlatformCtx) {
-    const a = await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } });
-    return { name: a.name, email: a.email };
+    return this.meOf(await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } }));
   }
 
   @UseGuards(PlatformGuard)
@@ -147,55 +150,130 @@ export class PlatformController {
   async changePassword(@CurrentPlatform() p: PlatformCtx, @Body() dto: ChangeOwnPasswordDto) {
     const a = await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } });
     if (!verifyPassword(dto.current, a.passwordHash)) throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
-    await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { passwordHash: hashPassword(dto.next) } });
-    return { ok: true };
+    const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { passwordHash: hashPassword(dto.next), tokenVersion: { increment: 1 } } });
+    forgetPlatformAdmin(a.id);
+    return { token: signJwt({ sub: u.id, companyId: '', permissions: [], scope: 'platform', tv: u.tokenVersion }, 8) };
   }
 
-  /** الشركات مع مؤشرات الاستخدام */
+  // ───────────── الشركات وملخص استخدامها ─────────────
+
   @UseGuards(PlatformGuard)
   @Get('companies')
   async companies() {
-    const since = new Date(Date.now() - 30 * 86400_000);
-    const [companies, branches, devices, users, orders, lastOrders] = await Promise.all([
-      this.prisma.company.findMany({ orderBy: { createdAt: 'desc' } }),
+    const since = daysAgo(30);
+    const dayStart = new Date(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10) + 'T00:00:00+03:00');
+    const [companies, branches, devices, users, orders, ordersToday, lastOrders, rejected, errors, tickets] = await Promise.all([
+      this.prisma.company.findMany({ orderBy: { createdAt: 'desc' }, include: { planRef: { select: { name: true } } } }),
       this.prisma.branch.groupBy({ by: ['companyId'], where: { isActive: true }, _count: true }),
-      this.prisma.$queryRaw<{ companyId: string; total: number; active: number; online: number }[]>`
+      this.prisma.$queryRaw<{ companyId: string; total: number; active: number; online: number; silent: number; pending: number; oldestPending: Date | null; lastSync: Date | null }[]>`
         SELECT b."companyId", COUNT(*)::int AS total,
           COUNT(*) FILTER (WHERE d."apiTokenHash" IS NOT NULL)::int AS active,
-          COUNT(*) FILTER (WHERE d."lastSeenAt" > now() - interval '15 minutes')::int AS online
+          COUNT(*) FILTER (WHERE d."lastSeenAt" > now() - interval '15 minutes')::int AS online,
+          COUNT(*) FILTER (WHERE d."apiTokenHash" IS NOT NULL AND (d."lastSeenAt" IS NULL OR d."lastSeenAt" < now() - interval '24 hours'))::int AS silent,
+          COALESCE(SUM(d."pendingCount"), 0)::int AS pending,
+          MIN(d."oldestPendingAt") AS "oldestPending",
+          MAX(d."lastSyncAt") AS "lastSync"
         FROM "Device" d JOIN "Branch" b ON b.id = d."branchId" WHERE d.type = 'CASHIER' GROUP BY b."companyId"`,
-      this.prisma.user.groupBy({ by: ['companyId'], where: { isActive: true }, _count: true }),
+      // مستخدمو لوحة التحكم (من لديه كلمة مرور) — هم من يُحسبون في حد الباقة
+      this.prisma.user.groupBy({ by: ['companyId'], where: { isActive: true, passwordHash: { not: null } }, _count: true, _max: { lastLoginAt: true } }),
       this.prisma.order.groupBy({ by: ['companyId'], where: { status: 'PAID', createdAt: { gte: since } }, _count: true, _sum: { total: true } }),
+      this.prisma.order.groupBy({ by: ['companyId'], where: { status: 'PAID', createdAt: { gte: dayStart } }, _count: true }),
       this.prisma.order.groupBy({ by: ['companyId'], _max: { createdAt: true } }),
+      this.prisma.zatcaDocument.groupBy({ by: ['companyId'], where: { status: { in: ['REJECTED', 'FAILED'] }, createdAt: { gte: daysAgo(7) } }, _count: true }),
+      this.prisma.errorLog.groupBy({ by: ['companyId'], where: { resolvedAt: null, lastAt: { gte: daysAgo(7) } }, _count: true }),
+      this.prisma.supportTicket.groupBy({ by: ['companyId'], where: { status: { in: ['NEW', 'OPEN', 'WAITING'] } }, _count: true }),
     ]);
     const owners = await this.prisma.user.findMany({
       where: { role: { permissions: { has: '*' } }, passwordHash: { not: null } },
       orderBy: { createdAt: 'asc' }, select: { companyId: true, name: true, email: true },
     });
-    return companies.map((c) => ({
-      id: c.id, name: c.name, nameEn: c.nameEn, vatNumber: c.vatNumber, crNumber: c.crNumber, logoUrl: c.logoUrl,
-      status: c.status, plan: c.plan, maxBranches: c.maxBranches, maxDevices: c.maxDevices,
-      subscriptionEndsAt: c.subscriptionEndsAt, platformNotes: c.platformNotes, zatcaMode: c.zatcaMode, createdAt: c.createdAt,
-      owner: owners.find((o) => o.companyId === c.id) ?? null,
-      branches: branches.find((x) => x.companyId === c.id)?._count ?? 0,
-      devices: devices.find((x) => x.companyId === c.id) ?? { total: 0, active: 0, online: 0 },
-      users: users.find((x) => x.companyId === c.id)?._count ?? 0,
-      orders30: orders.find((x) => x.companyId === c.id)?._count ?? 0,
-      sales30: orders.find((x) => x.companyId === c.id)?._sum.total ?? 0,
-      lastOrderAt: lastOrders.find((x) => x.companyId === c.id)?._max.createdAt ?? null,
-    }));
+    const by = <T extends { companyId: string | null }>(arr: T[], id: string) => arr.find((x) => x.companyId === id);
+    return companies.map((c) => {
+      const dev = by(devices, c.id) ?? { total: 0, active: 0, online: 0, silent: 0, pending: 0, oldestPending: null, lastSync: null };
+      const u = by(users, c.id);
+      const o = by(orders, c.id);
+      const lastOrderAt = by(lastOrders, c.id)?._max.createdAt ?? null;
+      const zatcaRejected7 = by(rejected, c.id)?._count ?? 0;
+      const errors7 = by(errors, c.id)?._count ?? 0;
+      // تنبيهات تستدعي المتابعة
+      const flags: string[] = [];
+      if (dev.silent > 0) flags.push(`${dev.silent} جهاز لم يتصل منذ أكثر من يوم`);
+      if (dev.pending > 0 && dev.oldestPending && Date.now() - +dev.oldestPending > 3600_000) flags.push(`${dev.pending} طلب معلّق على الأجهزة`);
+      if (zatcaRejected7 > 0) flags.push(`${zatcaRejected7} فاتورة مرفوضة أو متعثرة (7 أيام)`);
+      if (errors7 > 0) flags.push(`${errors7} خطأ مرصود (7 أيام)`);
+      if (c.status === 'ACTIVE' && dev.active > 0 && (!lastOrderAt || Date.now() - +lastOrderAt > 3 * 86400_000)) flags.push('لا مبيعات منذ 3 أيام');
+      if (c.subscriptionEndsAt && +c.subscriptionEndsAt - Date.now() < 14 * 86400_000) flags.push(+c.subscriptionEndsAt < Date.now() ? 'الاشتراك منتهٍ' : 'الاشتراك ينتهي قريبًا');
+      return {
+        id: c.id, name: c.name, nameEn: c.nameEn, vatNumber: c.vatNumber, crNumber: c.crNumber, logoUrl: c.logoUrl,
+        status: c.status, isDemo: c.isDemo, plan: c.planRef?.name ?? c.plan, planCode: c.planCode,
+        maxBranches: c.maxBranches, maxDevices: c.maxDevices, maxUsers: c.maxUsers,
+        subscriptionEndsAt: c.subscriptionEndsAt, platformNotes: c.platformNotes, zatcaMode: c.zatcaMode, createdAt: c.createdAt,
+        owner: owners.find((x) => x.companyId === c.id) ?? null,
+        branches: by(branches, c.id)?._count ?? 0,
+        devices: dev,
+        users: u?._count ?? 0,
+        lastLoginAt: u?._max.lastLoginAt ?? null,
+        orders30: o?._count ?? 0,
+        sales30: o?._sum.total ?? 0,
+        ordersToday: by(ordersToday, c.id)?._count ?? 0,
+        lastOrderAt,
+        zatcaRejected7, errors7,
+        openTickets: by(tickets, c.id)?._count ?? 0,
+        flags,
+      };
+    });
+  }
+
+  /** تفاصيل شركة للمتابعة: الفروع والأجهزة وحالة مزامنتها، المستخدمون وآخر دخول، المبيعات اليومية، الأخطاء */
+  @UseGuards(PlatformGuard)
+  @Get('companies/:id')
+  async detail(@Param('id', ParseUUIDPipe) id: string) {
+    const c = await this.prisma.company.findUnique({ where: { id }, include: { planRef: true } });
+    if (!c) throw new NotFoundException();
+    const [branches, users, daily, errors, tickets] = await Promise.all([
+      this.prisma.branch.findMany({
+        where: { companyId: id }, orderBy: { createdAt: 'asc' },
+        select: {
+          id: true, name: true, isActive: true,
+          devices: {
+            where: { type: 'CASHIER' }, orderBy: { createdAt: 'asc' },
+            select: { id: true, name: true, apiTokenHash: true, lastSeenAt: true, lastSyncAt: true, pendingCount: true, oldestPendingAt: true, zatcaStatus: true },
+          },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: { companyId: id }, orderBy: [{ isActive: 'desc' }, { lastLoginAt: 'desc' }],
+        select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true, passwordHash: true, pinHash: true, role: { select: { name: true } } },
+      }),
+      this.prisma.$queryRaw<{ day: string; orders: number; sales: number }[]>`
+        SELECT to_char(("createdAt" AT TIME ZONE 'Asia/Riyadh')::date, 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders, COALESCE(SUM(total), 0)::int AS sales
+        FROM "Order" WHERE "companyId" = ${id}::uuid AND status = 'PAID' AND "createdAt" > now() - interval '14 days'
+        GROUP BY 1 ORDER BY 1`,
+      this.prisma.errorLog.findMany({ where: { companyId: id }, orderBy: { lastAt: 'desc' }, take: 20 }),
+      this.prisma.supportTicket.findMany({ where: { companyId: id }, orderBy: { updatedAt: 'desc' }, take: 10, select: { id: true, number: true, subject: true, status: true, updatedAt: true } }),
+    ]);
+    return {
+      id: c.id, name: c.name, status: c.status, isDemo: c.isDemo, plan: c.planRef?.name ?? c.plan, createdAt: c.createdAt,
+      branches: branches.map((b) => ({ ...b, devices: b.devices.map(({ apiTokenHash, ...d }) => ({ ...d, linked: !!apiTokenHash })) })),
+      users: users.map(({ passwordHash, pinHash, role, ...u }) => ({ ...u, role: role.name, dashboard: !!passwordHash, cashier: !!pinHash })),
+      daily, errors, tickets,
+    };
   }
 
   /** شركة جديدة: المنشأة + الفرع الرئيسي + أدوار جاهزة + مدير بكلمة مرور */
   @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER', 'MANAGER')
   @Post('companies')
   async create(@Body() dto: CreateCompanyDto) {
     const email = dto.adminEmail.trim().toLowerCase();
     if (await this.prisma.user.findFirst({ where: { email } })) throw new BadRequestException('هذا البريد مستخدم في منشأة أخرى');
+    const plan = dto.planCode ? await this.prisma.plan.findUnique({ where: { code: dto.planCode } }) : null;
+    if (dto.planCode && !plan) throw new BadRequestException('الباقة غير موجودة');
     return this.prisma.$transaction(async (tx) => {
       const c = await tx.company.create({ data: {
         name: dto.name.trim(), nameEn: dto.nameEn?.trim() || null, vatNumber: dto.vatNumber || null, crNumber: dto.crNumber || null,
-        zatcaMode: 'OFF', plan: dto.plan?.trim() || null, maxBranches: dto.maxBranches ?? null, maxDevices: dto.maxDevices ?? null,
+        zatcaMode: 'OFF', planCode: plan?.code ?? null, plan: plan?.name ?? null,
+        maxBranches: dto.maxBranches ?? plan?.maxBranches ?? null, maxDevices: dto.maxDevices ?? plan?.maxDevices ?? null, maxUsers: dto.maxUsers ?? plan?.maxUsers ?? null,
         subscriptionEndsAt: dto.subscriptionEndsAt ? new Date(dto.subscriptionEndsAt) : null, platformNotes: dto.platformNotes || null,
       } });
       await tx.branch.create({ data: { companyId: c.id, name: dto.branchName?.trim() || 'الفرع الرئيسي' } });
@@ -207,24 +285,34 @@ export class PlatformController {
   }
 
   @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER', 'MANAGER')
   @Put('companies/:id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCompanyDto) {
     if (!(await this.prisma.company.findUnique({ where: { id } }))) throw new NotFoundException();
+    let planData = {};
+    if (dto.planCode !== undefined) {
+      const plan = dto.planCode ? await this.prisma.plan.findUnique({ where: { code: dto.planCode } }) : null;
+      if (dto.planCode && !plan) throw new BadRequestException('الباقة غير موجودة');
+      planData = { planCode: plan?.code ?? null, plan: plan?.name ?? null };
+    }
     const c = await this.prisma.company.update({ where: { id }, data: {
+      ...planData,
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.status !== undefined ? { status: dto.status } : {}),
-      ...(dto.plan !== undefined ? { plan: dto.plan?.trim() || null } : {}),
       ...(dto.maxBranches !== undefined ? { maxBranches: dto.maxBranches } : {}),
       ...(dto.maxDevices !== undefined ? { maxDevices: dto.maxDevices } : {}),
+      ...(dto.maxUsers !== undefined ? { maxUsers: dto.maxUsers } : {}),
       ...(dto.subscriptionEndsAt !== undefined ? { subscriptionEndsAt: dto.subscriptionEndsAt ? new Date(dto.subscriptionEndsAt) : null } : {}),
       ...(dto.platformNotes !== undefined ? { platformNotes: dto.platformNotes || null } : {}),
+      ...(dto.isDemo !== undefined ? { isDemo: dto.isDemo } : {}),
     } });
-    forgetCompanyStatus(id);
+    forgetCompany(id);
     return { id: c.id, status: c.status };
   }
 
   /** دعم فني: كلمة مرور جديدة لمدير الشركة (أول مستخدم بصلاحية كاملة) */
   @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER', 'MANAGER', 'SUPPORT')
   @Post('companies/:id/reset-owner-password')
   @HttpCode(200)
   async resetOwner(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) {
@@ -232,7 +320,57 @@ export class PlatformController {
       where: { companyId: id, role: { permissions: { has: '*' } }, email: { not: null } }, orderBy: { createdAt: 'asc' },
     });
     if (!owner) throw new NotFoundException('لا يوجد مدير بالبريد لهذه المنشأة');
-    await this.prisma.user.update({ where: { id: owner.id }, data: { passwordHash: hashPassword(dto.password), isActive: true } });
+    await this.prisma.user.update({ where: { id: owner.id }, data: { passwordHash: hashPassword(dto.password), isActive: true, tokenVersion: { increment: 1 } } });
     return { email: owner.email, name: owner.name };
+  }
+
+  // ───────────── فريق المنصة ─────────────
+
+  @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER')
+  @Get('team')
+  async team() {
+    const list = await this.prisma.platformAdmin.findMany({ orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }] });
+    return list.map(({ passwordHash, tokenVersion, ...a }) => ({ ...a, roleLabel: ROLE_LABELS[a.role as PlatformRole] }));
+  }
+
+  @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER')
+  @Post('team')
+  async addMember(@Body() dto: MemberDto) {
+    const email = dto.email.trim().toLowerCase();
+    if (await this.prisma.platformAdmin.findUnique({ where: { email } })) throw new BadRequestException('هذا البريد مسجّل في الفريق');
+    if (!dto.password) throw new BadRequestException('كلمة المرور مطلوبة للعضو الجديد');
+    const a = await this.prisma.platformAdmin.create({
+      data: { name: dto.name.trim(), email, phone: dto.phone?.trim() || null, role: dto.role, passwordHash: hashPassword(dto.password) },
+    });
+    return { id: a.id };
+  }
+
+  @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER')
+  @Put('team/:id')
+  async updateMember(@CurrentPlatform() p: PlatformCtx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MemberDto) {
+    const a = await this.prisma.platformAdmin.findUnique({ where: { id } });
+    if (!a) throw new NotFoundException();
+    const email = dto.email.trim().toLowerCase();
+    if (email !== a.email && (await this.prisma.platformAdmin.findUnique({ where: { email } }))) throw new BadRequestException('هذا البريد مسجّل في الفريق');
+    // لا تُغلق المنصة على نفسها: يبقى مالك نشط واحد على الأقل
+    const losesOwner = a.role === 'OWNER' && a.isActive && (dto.role !== 'OWNER' || dto.isActive === false);
+    if (losesOwner && (await this.prisma.platformAdmin.count({ where: { role: 'OWNER', isActive: true } })) <= 1) {
+      throw new BadRequestException('يجب أن يبقى مالك نشط واحد على الأقل');
+    }
+    if (id === p.adminId && dto.isActive === false) throw new ForbiddenException('لا يمكنك إيقاف حسابك');
+    const revoke = !!dto.password || dto.isActive === false || dto.role !== a.role;
+    await this.prisma.platformAdmin.update({
+      where: { id },
+      data: {
+        name: dto.name.trim(), email, phone: dto.phone?.trim() || null, role: dto.role, isActive: dto.isActive ?? a.isActive,
+        ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
+        ...(revoke && id !== p.adminId ? { tokenVersion: { increment: 1 } } : {}),
+      },
+    });
+    forgetPlatformAdmin(id);
+    return { id };
   }
 }

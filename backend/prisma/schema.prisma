@@ -34,9 +34,13 @@ model Company {
   maxDevices  Int?    // أجهزة الكاشير النشطة
   subscriptionEndsAt DateTime?
   platformNotes String?
+  planCode   String?  // الباقة المعرّفة في المنصة (تحدد الخصائص المتاحة)
+  maxUsers   Int?     // مستخدمو لوحة التحكم النشطون
+  isDemo     Boolean  @default(false) // شركة تجريبية من رابط الديمو
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
+  planRef    Plan?    @relation(fields: [planCode], references: [code])
   branches   Branch[]
   users      User[]
   roles      Role[]
@@ -101,6 +105,9 @@ model User {
   passwordHash String?  // لدخول لوحة التحكم
   pinHash      String?  // رمز PIN لدخول الكاشير السريع
   isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  locale       String   @default("ar") // لغة الواجهة المفضلة
+  tokenVersion Int      @default(0)    // زيادته تُخرج المستخدم من كل الأجهزة
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -942,8 +949,129 @@ model PlatformAdmin {
   id           String   @id @default(uuid()) @db.Uuid
   name         String
   email        String   @unique
+  phone        String?
   passwordHash String
+  // OWNER (كل شيء) | MANAGER (الشركات والباقات) | SUPPORT (الدعم والصحة) | SALES (الديمو والمتابعة)
+  role         String   @default("OWNER")
   isActive     Boolean  @default(true)
+  tokenVersion Int      @default(0)
   lastLoginAt  DateTime?
   createdAt    DateTime @default(now())
+}
+
+/// الباقات: الحدود والخصائص المتاحة لكل شركة مشتركة
+model Plan {
+  code         String   @id // مثل basic, pro
+  name         String
+  description  String?
+  priceMonthly Int?     // بالهللة، للعرض فقط
+  maxBranches  Int?
+  maxDevices   Int?
+  maxUsers     Int?
+  features     String[] // inventory, purchasing, production, channels, zatca, import
+  isTrial      Boolean  @default(false)
+  trialDays    Int?
+  sort         Int      @default(100)
+  archived     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  companies    Company[]
+}
+
+/// الأخطاء المرصودة: من الخادم ولوحة التحكم وأجهزة الكاشير، مجمّعة بالتوقيع
+model ErrorLog {
+  id         String    @id @default(uuid()) @db.Uuid
+  source     String    // SERVER | DASHBOARD | CASHIER | PLATFORM
+  signature  String    @unique
+  message    String
+  detail     String?
+  path       String?
+  companyId  String?   @db.Uuid
+  version    String?
+  count      Int       @default(1)
+  firstAt    DateTime  @default(now())
+  lastAt     DateTime  @default(now())
+  resolvedAt DateTime?
+
+  @@index([lastAt])
+}
+
+/// النسخ الاحتياطية التي أُخذت من لوحة المنصة
+model BackupLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  kind      String   // FULL
+  bytes     Int
+  rows      Int
+  byName    String
+  createdAt DateTime @default(now())
+}
+
+/// تذاكر الدعم الفني: ترفعها الشركة ويرد عليها فريق المنصة
+model SupportTicket {
+  id            String   @id @default(uuid()) @db.Uuid
+  number        Int      @default(autoincrement())
+  companyId     String   @db.Uuid
+  createdById   String?  @db.Uuid
+  createdByName String
+  subject       String
+  category      String   @default("QUESTION") // QUESTION | PROBLEM | REQUEST | BILLING
+  priority      String   @default("NORMAL")   // LOW | NORMAL | HIGH | URGENT
+  // NEW | OPEN (قيد المعالجة) | WAITING (بانتظار رد الشركة) | RESOLVED | CLOSED
+  status        String   @default("NEW")
+  assignedToId  String?  @db.Uuid
+  context       Json?    // الصفحة والمتصفح وقت الفتح
+  rating        Int?
+  lastActorKind String   @default("USER") // USER | PLATFORM
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  closedAt      DateTime?
+
+  messages      SupportMessage[]
+
+  @@unique([number])
+  @@index([companyId])
+  @@index([status])
+}
+
+model SupportMessage {
+  id         String   @id @default(uuid()) @db.Uuid
+  ticketId   String   @db.Uuid
+  authorKind String   // USER | PLATFORM
+  authorId   String?  @db.Uuid
+  authorName String
+  body       String
+  internal   Boolean  @default(false) // ملاحظة داخلية لفريق المنصة فقط
+  createdAt  DateTime @default(now())
+
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+}
+
+/// طلبات الديمو من الرابط العام
+model DemoRequest {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyName   String
+  fullName      String
+  phone         String
+  email         String
+  city          String?
+  businessType  String?  // COFFEE | RESTAURANT | SWEETS | OTHER
+  branches      Int?
+  notes         String?
+  source        String?  // رمز الرابط المشارك (ref) أو utm
+  // NEW | CONTACTED | CONVERTED | LOST
+  status        String   @default("NEW")
+  salesNotes    String?
+  ownerAdminId  String?  @db.Uuid
+  companyId     String?  @db.Uuid
+  seedState     String   @default("PENDING") // PENDING | READY | FAILED
+  seedError     String?
+  ip            String?
+  lastContactAt DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([createdAt])
 }

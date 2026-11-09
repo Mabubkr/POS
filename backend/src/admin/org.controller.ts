@@ -35,6 +35,7 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '.
 import { hashPassword, hashPin } from '../auth/crypto';
 import { PERMISSION_GROUPS, normalizePermissions } from '../auth/permissions';
 import { hashToken } from '../auth/device-auth.guard';
+import { forgetUser } from '../auth/access';
 
 export { PERMISSIONS } from '../auth/permissions';
 
@@ -276,6 +277,7 @@ export class OrgAdminController {
   async createUser(@CurrentAdmin() a: AdminContext, @Body() dto: UserDto) {
     await this.checkUserRefs(a, dto);
     await this.checkPinUnique(a, dto.pin);
+    if (dto.password && (dto.isActive ?? true)) await this.checkUserLimit(a);
     const user = await this.prisma.user.create({
       data: {
         companyId: a.companyId,
@@ -300,6 +302,11 @@ export class OrgAdminController {
     await this.checkUserRefs(a, dto);
     await this.checkPinUnique(a, dto.pin, id);
     if (id === a.userId && dto.isActive === false) throw new BadRequestException('لا يمكنك إيقاف حسابك');
+    const willLogin = (dto.isActive ?? true) && (!!dto.password || !!existing.passwordHash);
+    const couldLogin = existing.isActive && !!existing.passwordHash;
+    if (willLogin && !couldLogin) await this.checkUserLimit(a, id);
+    // كلمة مرور جديدة أو إيقاف → تنتهي جلساته المفتوحة على كل الأجهزة
+    const revoke = !!dto.password || (existing.isActive && dto.isActive === false);
     await this.prisma.$transaction([
       this.prisma.userBranch.deleteMany({ where: { userId: id } }),
       this.prisma.user.update({
@@ -311,10 +318,12 @@ export class OrgAdminController {
           isActive: dto.isActive ?? true,
           ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
           ...(dto.pin ? { pinHash: hashPin(dto.pin) } : {}),
+          ...(revoke && id !== a.userId ? { tokenVersion: { increment: 1 } } : {}),
           branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
         },
       }),
     ]);
+    forgetUser(id);
     return { id };
   }
 
@@ -330,6 +339,16 @@ export class OrgAdminController {
     const d = await this.prisma.device.findFirst({ where: { id, branch: { companyId: a.companyId } } });
     if (!d) throw new NotFoundException('الجهاز غير موجود');
     return d;
+  }
+
+  /** حد مستخدمي لوحة التحكم في باقة المنشأة */
+  private async checkUserLimit(a: AdminContext, excludeId?: string) {
+    const c = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { maxUsers: true } });
+    if (c.maxUsers == null) return;
+    const n = await this.prisma.user.count({
+      where: { companyId: a.companyId, isActive: true, passwordHash: { not: null }, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    });
+    if (n >= c.maxUsers) throw new BadRequestException(`باقتك تسمح بـ ${c.maxUsers} مستخدمين للوحة التحكم — أوقف مستخدمًا أو تواصل مع مزوّد النظام للترقية`);
   }
 
   private async checkUserRefs(a: AdminContext, dto: UserDto) {

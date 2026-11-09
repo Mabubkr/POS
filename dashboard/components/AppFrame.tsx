@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, canAny, getSession, getToken, imageSrc, logout, saveSession, Session } from '../lib/api';
+import { api, canAny, getSession, getToken, hasFeature, imageSrc, logout, reportClientError, saveSession, Session } from '../lib/api';
 import Icon from './Icon';
 
 /**
@@ -11,7 +11,8 @@ import Icon from './Icon';
  * وشاشات القسم الواحد تظهر كتبويبات أعلى الصفحة للانتقال بينها مباشرة.
  * لكل شاشة الصلاحيات التي تُظهرها (يكفي أيٌّ منها).
  */
-export interface NavItem { href: string; label: string; perm: string[] }
+/** feature: خاصية الباقة التي تُظهر الشاشة (بدونها = متاحة لكل الباقات) */
+export interface NavItem { href: string; label: string; perm: string[]; feature?: string }
 export interface NavGroup { key: string; label: string; icon: string; items: NavItem[] }
 export const NAV_GROUPS: NavGroup[] = [
   { key: 'home', label: 'لوحة القيادة', icon: 'reports', items: [
@@ -21,31 +22,37 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/products', label: 'المنتجات', perm: ['menu.products'] },
     { href: '/categories', label: 'التصنيفات', perm: ['menu.categories'] },
     { href: '/modifiers', label: 'الإضافات', perm: ['menu.modifiers'] },
-    { href: '/channels', label: 'الأسعار وقنوات التوصيل', perm: ['menu.channels'] },
-    { href: '/inventory/recipes', label: 'وصفات المنيو', perm: ['recipes.manage'] },
+    { href: '/channels', label: 'الأسعار وقنوات التوصيل', perm: ['menu.channels'], feature: 'channels' },
+    { href: '/inventory/recipes', label: 'وصفات المنيو', perm: ['recipes.manage'], feature: 'inventory' },
   ] },
   { key: 'purchasing', label: 'المشتريات', icon: 'cart', items: [
-    { href: '/inventory/purchases', label: 'الفواتير والمرتجعات', perm: ['inventory.purchases', 'inventory.post'] },
-    { href: '/inventory/suppliers', label: 'الموردون والسداد', perm: ['inventory.suppliers', 'inventory.payments'] },
+    { href: '/inventory/purchases', label: 'الفواتير والمرتجعات', perm: ['inventory.purchases', 'inventory.post'], feature: 'purchasing' },
+    { href: '/inventory/suppliers', label: 'الموردون والسداد', perm: ['inventory.suppliers', 'inventory.payments'], feature: 'purchasing' },
   ] },
   { key: 'inventory', label: 'المخزون والتصنيع', icon: 'box', items: [
-    { href: '/inventory', label: 'الأصناف والأرصدة', perm: ['inventory.items'] },
-    { href: '/inventory/production', label: 'التصنيع', perm: ['inventory.production'] },
-    { href: '/inventory/stock', label: 'الجرد والتحويل والهالك', perm: ['inventory.stock', 'inventory.post'] },
-    { href: '/inventory/reports', label: 'التقارير والقيود', perm: ['inventory.reports'] },
+    { href: '/inventory', label: 'الأصناف والأرصدة', perm: ['inventory.items'], feature: 'inventory' },
+    { href: '/inventory/production', label: 'التصنيع', perm: ['inventory.production'], feature: 'production' },
+    { href: '/inventory/stock', label: 'الجرد والتحويل والهالك', perm: ['inventory.stock', 'inventory.post'], feature: 'inventory' },
+    { href: '/inventory/reports', label: 'التقارير والقيود', perm: ['inventory.reports'], feature: 'inventory' },
   ] },
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [
     { href: '/periods', label: 'إقفال الأشهر والمزامنة', perm: ['periods.close'] },
-    { href: '/zatca', label: 'الفوترة الإلكترونية', perm: ['zatca.view', 'zatca.manage'] },
+    { href: '/zatca', label: 'الفوترة الإلكترونية', perm: ['zatca.view', 'zatca.manage'], feature: 'zatca' },
   ] },
   { key: 'admin', label: 'الإعدادات', icon: 'settings', items: [
     { href: '/settings', label: 'بيانات المنشأة', perm: ['org.settings'] },
     { href: '/branches', label: 'الفروع والأجهزة', perm: ['org.branches'] },
     { href: '/users', label: 'الموظفون والصلاحيات', perm: ['org.users'] },
-    { href: '/import', label: 'استيراد البيانات', perm: ['import.data'] },
+    { href: '/import', label: 'استيراد البيانات', perm: ['import.data'], feature: 'import' },
   ] },
 ];
-export const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+/** صفحات متاحة لكل مستخدم ولا تظهر في الأقسام: حسابي، الدليل، الدعم */
+export const PERSONAL_ITEMS: NavItem[] = [
+  { href: '/account', label: 'حسابي', perm: [] },
+  { href: '/guide', label: 'دليل الاستخدام', perm: [] },
+  { href: '/support', label: 'الدعم الفني', perm: [] },
+];
+export const ALL_ITEMS = [...NAV_GROUPS.flatMap((g) => g.items), ...PERSONAL_ITEMS];
 
 type Theme = 'light' | 'dark' | 'auto';
 const store = {
@@ -61,8 +68,10 @@ interface Frame {
   session: Session | null;
   groups: NavGroup[];
   openMenu: () => void;
+  /** بعد تعديل الحساب: تحديث الجلسة المحفوظة (ورمز جديد عند تغيير كلمة المرور) */
+  updateSession: (s: Session, token?: string) => void;
 }
-const FrameContext = createContext<Frame>({ session: null, groups: [], openMenu: () => undefined });
+const FrameContext = createContext<Frame>({ session: null, groups: [], openMenu: () => undefined, updateSession: () => undefined });
 export const useFrame = () => useContext(FrameContext);
 
 /**
@@ -72,13 +81,15 @@ export const useFrame = () => useContext(FrameContext);
 export default function AppFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const bare = path === '/login' || path.startsWith('/platform');
+  const bare = path === '/login' || path.startsWith('/platform') || path.startsWith('/demo');
   const [session, setSession] = useState<Session | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rail, setRail] = useState(false);
   const [theme, setTheme] = useState<Theme>('light');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<string | null>(null);
+  const [supportWaiting, setSupportWaiting] = useState(0);
+  const [demo, setDemo] = useState<{ seedState?: string; trialEndsAt?: string | null } | null>(null);
 
   // الجلسة: مرة عند التحميل، ومرة عند العودة من صفحة الدخول
   useEffect(() => {
@@ -95,15 +106,63 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, [bare, router]);
 
+  // أخطاء المتصفح تُرسل للوحة المنصة لتُكتشف قبل أن يبلغ عنها العميل
+  useEffect(() => {
+    const app = path.startsWith('/platform') ? 'platform' : 'dashboard';
+    const token = () => (app === 'platform' ? (() => { try { return localStorage.getItem('pos_platform_token'); } catch { return null; } })() : getToken());
+    const onError = (e: ErrorEvent) => {
+      if (!e.message || /ResizeObserver loop/.test(e.message)) return;
+      reportClientError({ message: e.message, stack: e.error?.stack, source: `${e.filename}:${e.lineno}`, app, token: token() });
+    };
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const r = e.reason as { message?: string; stack?: string; status?: number } | undefined;
+      // أخطاء الطلبات المعروفة (صلاحية، تحقق) تظهر للمستخدم أصلًا — نسجّل غير المتوقع فقط
+      if (r && typeof r.status === 'number' && r.status > 0 && r.status < 500) return;
+      reportClientError({ message: r?.message ?? String(e.reason), stack: r?.stack, app, token: token() });
+    };
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => { window.removeEventListener('error', onError); window.removeEventListener('unhandledrejection', onRejection); };
+  }, [path]);
+
+  // ردود الدعم التي تنتظر المستخدم (شارة في القائمة)
+  useEffect(() => {
+    if (bare || !session) return;
+    const load = () => api<{ waiting: number }>('/support/badge').then((r) => setSupportWaiting(r.waiting)).catch(() => undefined);
+    load();
+    const t = setInterval(load, 120_000);
+    return () => clearInterval(t);
+  }, [bare, session, path]);
+
+  // النسخة التجريبية: شريط بالمدة المتبقية، ومتابعة تجهيز البيانات بعد التسجيل
+  useEffect(() => {
+    if (bare || !session?.company.isDemo) { setDemo(null); return; }
+    let timer: ReturnType<typeof setTimeout>;
+    let first = true;
+    const check = () => api<{ isDemo: boolean; seedState?: string; trialEndsAt?: string }>('/demo/status').then((r) => {
+      if (!r.isDemo) { setDemo(null); return; }
+      setDemo((prev) => {
+        // اكتمل التجهيز أثناء فتح الصفحة: نعيد تحميلها لتظهر البيانات
+        if (!first && prev?.seedState === 'PENDING' && r.seedState === 'READY') window.location.reload();
+        return r;
+      });
+      first = false;
+      if (r.seedState === 'PENDING') timer = setTimeout(check, 5000);
+    }).catch(() => undefined);
+    check();
+    return () => clearTimeout(timer);
+  }, [bare, session?.company.isDemo]);
+
   // انتهى التنقل
   useEffect(() => { setPending(null); setMenuOpen(false); }, [path]);
 
   const groups = useMemo(() => (session ? NAV_GROUPS
-    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(session, i.perm)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(session, i.perm) && hasFeature(session, i.feature)) }))
     .filter((g) => g.items.length) : []), [session]);
 
   const openMenu = useCallback(() => setMenuOpen(true), []);
-  const ctx = useMemo(() => ({ session, groups, openMenu }), [session, groups, openMenu]);
+  const updateSession = useCallback((s: Session, token?: string) => { saveSession(token ?? getToken()!, s); setSession(s); }, []);
+  const ctx = useMemo(() => ({ session, groups, openMenu, updateSession }), [session, groups, openMenu, updateSession]);
 
   if (bare) return <>{children}</>;
 
@@ -181,20 +240,52 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
+          <div className="sidebar-help">
+            <Link href="/guide" className={path === '/guide' ? 'active' : ''} onClick={() => go('/guide')} title="دليل الاستخدام">
+              <Icon name="help" size={16} /> <span className="nav-label">دليل الاستخدام</span>
+            </Link>
+            <Link href="/support" className={path.startsWith('/support') ? 'active' : ''} onClick={() => go('/support')} title="الدعم الفني">
+              <Icon name="support" size={16} /> <span className="nav-label">الدعم الفني</span>
+              {supportWaiting > 0 && <span className="nav-badge" aria-label={`${supportWaiting} رد بانتظارك`}>{supportWaiting}</span>}
+            </Link>
+          </div>
           <div className="sidebar-foot">
-            <span className="avatar" aria-hidden>{session?.user.name.trim().charAt(0) ?? ''}</span>
-            <div className="who">
-              <div className="small">{session?.user.name}</div>
-              <div className="small faint">{session?.user.role}</div>
-            </div>
+            <Link href="/account" className="who-link" onClick={() => go('/account')} title="حسابي" aria-current={path === '/account' ? 'page' : undefined}>
+              <span className="avatar" aria-hidden>{session?.user.name.trim().charAt(0) ?? ''}</span>
+              <div className="who">
+                <div className="small">{session?.user.name}</div>
+                <div className="small faint">{session?.user.role}</div>
+              </div>
+            </Link>
             <button className="btn ghost small icon" onClick={cycleTheme} title={`المظهر: ${themeLabel}`} aria-label={`المظهر: ${themeLabel}`}>
               <Icon name={theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'auto'} />
             </button>
             <button className="btn ghost small icon" onClick={logout} title="تسجيل الخروج" aria-label="تسجيل الخروج"><Icon name="logout" /></button>
           </div>
         </aside>
-        <main className={`content ${pending ? 'is-pending' : ''}`}>{children}</main>
+        <main className={`content ${pending ? 'is-pending' : ''}`}>
+          {demo && <DemoBar seedState={demo.seedState} trialEndsAt={demo.trialEndsAt} />}
+          {children}
+        </main>
       </div>
     </FrameContext.Provider>
+  );
+}
+
+/** شريط النسخة التجريبية أعلى الصفحات */
+function DemoBar({ seedState, trialEndsAt }: { seedState?: string; trialEndsAt?: string | null }) {
+  const days = trialEndsAt ? Math.max(0, Math.ceil((Date.parse(trialEndsAt) - Date.now()) / 86400_000)) : null;
+  if (seedState === 'PENDING') {
+    return (
+      <div className="demo-bar preparing" role="status">
+        <span className="spinner" aria-hidden /> نجهّز لك بيانات مقهى تجريبي: منيو ومخزون ومشتريات ومبيعات 3 أسابيع. يستغرق دقيقة أو دقيقتين، وتظهر تلقائيًا.
+      </div>
+    );
+  }
+  return (
+    <div className="demo-bar" role="note">
+      <span><strong>نسخة تجريبية</strong>{days != null ? ` · متبقٍ ${days} يوم` : ''}{seedState === 'FAILED' ? ' · تعذّر تجهيز البيانات التجريبية، فريقنا سيتواصل معك' : ' · البيانات المعروضة لمقهى تجريبي'}</span>
+      <Link href="/support" className="btn small">تحدث معنا للاشتراك</Link>
+    </div>
   );
 }

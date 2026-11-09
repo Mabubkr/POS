@@ -28,6 +28,8 @@ export interface AdminClaims {
   permissions: string[];
   /** platform = رمز مالك المنصة (لا يصلح للوحة الشركات والعكس) */
   scope?: 'platform';
+  /** إصدار الجلسة: يتغير عند «الخروج من كل الأجهزة» أو تغيير كلمة المرور */
+  tv?: number;
   exp: number; // ثوانٍ منذ 1970
 }
 

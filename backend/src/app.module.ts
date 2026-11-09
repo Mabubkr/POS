@@ -7,6 +7,8 @@ import { AdminModule } from './admin/admin.module';
 import { ZatcaModule } from './zatca/zatca.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { PlatformModule } from './platform/platform.module';
+import { SupportModule } from './support/support.module';
+import { DemoModule } from './demo/demo.module';
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { PlatformModule } from './platform/platform.module';
     SyncModule,
     AdminModule,
     PlatformModule,
+    SupportModule,
+    DemoModule,
   ],
   controllers: [HealthController],
 })

@@ -1,0 +1,76 @@
+import { PrismaService } from '../prisma/prisma.service';
+
+/**
+ * خصائص النظام التي تتحكم بها الباقات. الشاشات الأساسية (المنيو، الفروع، الموظفين، التقارير، الإقفال) متاحة دائمًا.
+ * المفتاح يُستخدم في الخادم (منع الطلب) وفي اللوحة (إخفاء الشاشة).
+ */
+export const FEATURES = [
+  { key: 'inventory', label: 'المخزون والوصفات والجرد' },
+  { key: 'purchasing', label: 'المشتريات والموردون' },
+  { key: 'production', label: 'التصنيع' },
+  { key: 'channels', label: 'أسعار قنوات التوصيل' },
+  { key: 'zatca', label: 'الفوترة الإلكترونية (الربط مع الهيئة)' },
+  { key: 'import', label: 'استيراد البيانات من Excel' },
+] as const;
+export const ALL_FEATURES: string[] = FEATURES.map((f) => f.key);
+
+/** الخاصية التي يحتاجها مسار الطلب (أو null إن كان من الأساسيات) */
+export function featureForPath(path: string): string | null {
+  const p = path.replace(/^\/api\/v1/, '').split('?')[0];
+  if (/^\/admin\/inventory\/(suppliers|supplier-payments|purchase-invoices|purchase-returns)/.test(p)) return 'purchasing';
+  if (/^\/admin\/inventory\/(production|reports\/production)/.test(p)) return 'production';
+  if (/^\/admin\/inventory\/(recipes)/.test(p)) return 'inventory';
+  if (p.startsWith('/admin/inventory')) return 'inventory';
+  if (p.startsWith('/admin/channels')) return 'channels';
+  if (p.startsWith('/admin/zatca')) return 'zatca';
+  if (p.startsWith('/admin/import')) return 'import';
+  return null;
+}
+
+export interface CompanyState {
+  suspended: boolean;
+  /** سبب المنع للرسالة: موقوفة أو انتهت التجربة */
+  reason: string | null;
+  features: string[];
+  isDemo: boolean;
+}
+
+// في الذاكرة لمدة 30 ثانية (لا استعلام في كل طلب)
+const companyCache = new Map<string, { v: CompanyState; at: number }>();
+const userCache = new Map<string, { active: boolean; tv: number; at: number }>();
+const TTL = 30_000;
+
+export async function companyState(prisma: PrismaService, companyId: string): Promise<CompanyState> {
+  const hit = companyCache.get(companyId);
+  if (hit && Date.now() - hit.at < TTL) return hit.v;
+  const c = await prisma.company.findUnique({
+    where: { id: companyId },
+    select: { status: true, isDemo: true, subscriptionEndsAt: true, planRef: { select: { features: true } } },
+  });
+  let v: CompanyState;
+  if (!c) v = { suspended: true, reason: 'المنشأة غير موجودة', features: [], isDemo: false };
+  else {
+    const trialOver = c.isDemo && c.subscriptionEndsAt != null && c.subscriptionEndsAt < new Date();
+    v = {
+      suspended: c.status === 'SUSPENDED' || trialOver,
+      reason: c.status === 'SUSPENDED' ? 'حساب المنشأة موقوف — تواصل مع مزوّد النظام' : trialOver ? 'انتهت الفترة التجريبية — تواصل معنا لتفعيل الاشتراك' : null,
+      features: c.planRef ? c.planRef.features : ALL_FEATURES,
+      isDemo: c.isDemo,
+    };
+  }
+  companyCache.set(companyId, { v, at: Date.now() });
+  return v;
+}
+
+export async function userActive(prisma: PrismaService, userId: string, tv: number | undefined) {
+  let hit = userCache.get(userId);
+  if (!hit || Date.now() - hit.at > TTL) {
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { isActive: true, tokenVersion: true } });
+    hit = { active: !!u?.isActive, tv: u?.tokenVersion ?? -1, at: Date.now() };
+    userCache.set(userId, hit);
+  }
+  return hit.active && (tv ?? 0) === hit.tv;
+}
+
+export const forgetCompany = (companyId?: string) => (companyId ? companyCache.delete(companyId) : companyCache.clear());
+export const forgetUser = (userId: string) => userCache.delete(userId);

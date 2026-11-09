@@ -65,4 +65,12 @@ class ApiClient {
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
+
+  /// أخطاء التطبيق (لفريق الدعم)
+  Future<void> postErrors(List<Map<String, String>> errors, String version) async {
+    final r = await http
+        .post(_u('/sync/errors'), headers: _headers, body: jsonEncode({'errors': errors, 'version': version}))
+        .timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+  }
 }

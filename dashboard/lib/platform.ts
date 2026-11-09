@@ -38,12 +38,59 @@ export const pput = <T>(path: string, body: unknown) => papi<T>(path, { method: 
 
 export interface PCompany {
   id: string; name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null;
-  status: 'ACTIVE' | 'SUSPENDED'; plan: string | null; maxBranches: number | null; maxDevices: number | null;
+  status: 'ACTIVE' | 'SUSPENDED'; isDemo: boolean; plan: string | null; planCode: string | null;
+  maxBranches: number | null; maxDevices: number | null; maxUsers: number | null;
   subscriptionEndsAt: string | null; platformNotes: string | null; zatcaMode: string; createdAt: string;
   owner: { name: string; email: string | null } | null;
-  branches: number; devices: { total: number; active: number; online: number }; users: number;
-  orders30: number; sales30: number; lastOrderAt: string | null;
+  branches: number;
+  devices: { total: number; active: number; online: number; silent: number; pending: number; oldestPending: string | null; lastSync: string | null };
+  users: number; lastLoginAt: string | null;
+  orders30: number; sales30: number; ordersToday: number; lastOrderAt: string | null;
+  zatcaRejected7: number; errors7: number; openTickets: number;
+  flags: string[];
 }
+
+export interface PMe { name: string; email: string; role: 'OWNER' | 'MANAGER' | 'SUPPORT' | 'SALES'; roleLabel: string; abilities: string[] }
+export const canDo = (me: PMe | null, ability: string) => !!me?.abilities.includes(ability);
+
+export interface PPlan {
+  code: string; name: string; description: string | null; priceMonthly: number | null;
+  maxBranches: number | null; maxDevices: number | null; maxUsers: number | null; features: string[];
+  isTrial: boolean; trialDays: number | null; sort: number; archived: boolean; companies: number;
+}
+export interface PFeature { key: string; label: string }
+
+/** تنزيل ملف من واجهة المنصة (مثل النسخة الاحتياطية) */
+export async function pdownload(path: string) {
+  const res = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${platformToken()}` } });
+  if (res.status === 401) { platformLogout(); throw new Error('انتهت الجلسة'); }
+  if (!res.ok) {
+    const t = await res.text();
+    let msg = `خطأ ${res.status}`;
+    try { msg = JSON.parse(t).message ?? msg; } catch { /* نص عادي */ }
+    throw new Error(msg);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download';
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return { name, bytes: blob.size };
+}
+
+/** «قبل 5 د» */
+export function ago(d: string | null | undefined, none = '—') {
+  if (!d) return none;
+  const m = Math.round((Date.now() - Date.parse(d)) / 60000);
+  if (m < 1) return 'الآن';
+  if (m < 60) return `قبل ${m} د`;
+  if (m < 1440) return `قبل ${Math.round(m / 60)} س`;
+  return `قبل ${Math.round(m / 1440)} يوم`;
+}
+export const daysLeft = (d: string | null) => (d ? Math.ceil((Date.parse(d) - Date.now()) / 86400_000) : null);
+export const fmtDate = (d: string | null | undefined) => (d ? new Date(d).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
 /** كلمة مرور عشوائية قوية سهلة النقل (بدون أحرف ملتبسة) */
 export function strongPassword(n = 12) {

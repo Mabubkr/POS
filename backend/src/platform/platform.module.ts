@@ -1,8 +1,12 @@
 import { Module } from '@nestjs/common';
-import { PlatformBootstrap, PlatformController, PlatformGuard } from './platform.controller';
+import { DeviceAuthGuard } from '../auth/device-auth.guard';
+import { PlatformBootstrap, PlatformController } from './platform.controller';
+import { PlatformGuard } from './platform.guard';
+import { OpsController } from './ops.controller';
+import { PlansBootstrap, PlansController } from './plans.controller';
 
 @Module({
-  controllers: [PlatformController],
-  providers: [PlatformGuard, PlatformBootstrap],
+  controllers: [PlatformController, OpsController, PlansController],
+  providers: [PlatformGuard, PlatformBootstrap, PlansBootstrap, DeviceAuthGuard],
 })
 export class PlatformModule {}

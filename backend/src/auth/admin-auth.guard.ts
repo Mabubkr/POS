@@ -11,6 +11,7 @@ import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminClaims, verifyJwt } from './crypto';
 import { can } from './permissions';
+import { companyState, featureForPath, forgetCompany, userActive } from './access';
 
 export interface AdminContext {
   userId: string;
@@ -28,17 +29,11 @@ export const RequirePermission = (...anyOf: string[]) => SetMetadata(PERM_KEY, a
 /** شرط إضافي يجب تحقيقه أيضًا (مثل: استيراد البيانات + صلاحية القائمة المستوردة) */
 export const AlsoRequire = (...anyOf: string[]) => SetMetadata(ALSO_KEY, anyOf);
 
-// حالة الشركات في الذاكرة لمدة 30 ثانية (لا استعلام في كل طلب)
-const statusCache = new Map<string, { suspended: boolean; at: number }>();
+/** للأجهزة: هل الشركة موقوفة (أو انتهت تجربتها)؟ */
 export async function companySuspended(prisma: PrismaService, companyId: string) {
-  const hit = statusCache.get(companyId);
-  if (hit && Date.now() - hit.at < 30_000) return hit.suspended;
-  const c = await prisma.company.findUnique({ where: { id: companyId }, select: { status: true } });
-  const suspended = !c || c.status === 'SUSPENDED';
-  statusCache.set(companyId, { suspended, at: Date.now() });
-  return suspended;
+  return (await companyState(prisma, companyId)).suspended;
 }
-export const forgetCompanyStatus = (companyId: string) => statusCache.delete(companyId);
+export const forgetCompanyStatus = (companyId: string) => forgetCompany(companyId);
 
 /** مصادقة مستخدمي لوحة التحكم عبر  Authorization: Bearer <jwt> */
 @Injectable()
@@ -50,8 +45,14 @@ export class AdminAuthGuard implements CanActivate {
     const auth: string | undefined = req.headers['authorization'];
     const claims: AdminClaims | null = auth?.startsWith('Bearer ') ? verifyJwt(auth.slice(7)) : null;
     if (!claims || claims.scope === 'platform') throw new UnauthorizedException('Login required');
-    if (await companySuspended(this.prisma, claims.companyId)) {
-      throw new ForbiddenException('حساب المنشأة موقوف — تواصل مع مزوّد النظام');
+    // مستخدم أُوقف أو سجّل الخروج من كل الأجهزة → الرمز القديم لم يعد صالحًا
+    if (!(await userActive(this.prisma, claims.sub, claims.tv))) throw new UnauthorizedException('Login required');
+    const company = await companyState(this.prisma, claims.companyId);
+    if (company.suspended) throw new ForbiddenException(company.reason ?? 'حساب المنشأة موقوف');
+    // خاصية خارج باقة المنشأة
+    const feature = featureForPath(req.originalUrl ?? req.url ?? '');
+    if (feature && !company.features.includes(feature)) {
+      throw new ForbiddenException('هذه الخاصية غير مشمولة في باقة منشأتك — تواصل مع مزوّد النظام للترقية');
     }
 
     for (const key of [PERM_KEY, ALSO_KEY]) {

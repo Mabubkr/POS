@@ -3,10 +3,11 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { canAny, getSession, imageSrc, Session } from '../lib/api';
+import { canAny, getSession, hasFeature, imageSrc, Session } from '../lib/api';
 import { ALL_ITEMS, useFrame } from './AppFrame';
 import Icon from './Icon';
 import { collectTables, exportExcel, exportPdf } from '../lib/exportTables';
+import { guideFor } from '../lib/guide';
 
 /** أيقونة تبويب المتصفح = شعار المنشأة */
 export function applyBranding(s: Session | null, pageTitle?: string) {
@@ -54,7 +55,8 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
   if (!session) return null;
 
   const current = ALL_ITEMS.find((n) => n.href === path);
-  const allowed = !current || canAny(session, current.perm);
+  const inPlan = !current || hasFeature(session, current.feature);
+  const allowed = inPlan && (!current || canAny(session, current.perm));
   const activeGroup = groups.find((g) => g.items.some((i) => i.href === path));
   const firstAllowed = groups[0]?.items[0];
 
@@ -68,6 +70,11 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
         </div>
         <div className="actions">
           {actions}
+          {guideFor(path) && (
+            <Link className="btn ghost icon help-btn" href={`/guide#${guideFor(path)!.id}`} title="شرح هذه الشاشة" aria-label="شرح هذه الشاشة">
+              <Icon name="help" />
+            </Link>
+          )}
           {allowed && !noExport && hasTables && <ExportMenu getRoot={() => bodyRef.current} title={title} info={exportInfo} session={session} />}
         </div>
       </header>
@@ -81,8 +88,17 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
       <div ref={bodyRef} className="page-body">
         {allowed ? children : (
           <div className="card narrow-card">
-            <h2>لا تملك صلاحية هذه الصفحة</h2>
-            <p className="muted">اطلب من مدير النظام إضافة الصلاحية لدورك من شاشة الموظفين والصلاحيات.</p>
+            {inPlan ? (
+              <>
+                <h2>لا تملك صلاحية هذه الصفحة</h2>
+                <p className="muted">اطلب من مدير النظام إضافة الصلاحية لدورك من شاشة الموظفين والصلاحيات.</p>
+              </>
+            ) : (
+              <>
+                <h2>هذه الشاشة غير مشمولة في باقتك</h2>
+                <p className="muted">للترقية تواصل معنا من <Link href="/support">الدعم الفني</Link>، وتظهر الشاشة فور تفعيلها.</p>
+              </>
+            )}
             {firstAllowed && <Link className="btn" href={firstAllowed.href}>الانتقال إلى {firstAllowed.label}</Link>}
           </div>
         )}

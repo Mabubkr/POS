@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../core/error_reporter.dart';
 import '../data/api_client.dart';
 import '../data/local_db.dart';
 import '../models/menu.dart';
@@ -98,6 +99,7 @@ class SyncService extends ChangeNotifier {
         for (final r in res['orders'] as List) {
           if (r['result'] == 'rejected') {
             await db.markOrderRejected(r['id'], r['reason'] ?? '');
+            ErrorReporter.add('طلب رفضه الخادم: ${r['reason'] ?? ''}', null, screen: 'sync');
           } else {
             await db.markOrderSynced(r['id']); // accepted أو duplicate
           }
@@ -105,6 +107,7 @@ class SyncService extends ChangeNotifier {
         lastSync = DateTime.now();
       }
       state = SyncState.online;
+      await ErrorReporter.flush(api);
     } catch (e) {
       debugPrint('push failed (will retry): $e');
       state = SyncState.offline;

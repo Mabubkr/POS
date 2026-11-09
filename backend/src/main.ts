@@ -1,11 +1,12 @@
 import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { PrismaService } from './prisma/prisma.service';
 import { syncDiskToDb, uploadsMiddleware } from './storage/files';
 import { dashboardMiddleware } from './storage/dashboard';
+import { ServerErrorFilter } from './platform/errors';
 
 async function bootstrap() {
   // على الخادم الفعلي: لا تشغيل بمفاتيح التطوير الافتراضية
@@ -22,6 +23,8 @@ async function bootstrap() {
   );
   // الشعار وصور المنتجات: /uploads/... من القرص أو من قاعدة البيانات
   const prisma = app.get(PrismaService);
+  // الأخطاء غير المتوقعة تُسجَّل لتظهر في لوحة المنصة
+  app.useGlobalFilters(new ServerErrorFilter(prisma, app.get(HttpAdapterHost).httpAdapter));
   app.use('/uploads', uploadsMiddleware(prisma));
   await syncDiskToDb(prisma).catch(() => undefined);
   const dashboard = dashboardMiddleware();

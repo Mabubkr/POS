@@ -274,8 +274,12 @@ export class StockService {
       }
     }
     await this.prisma.$transaction(async (tx) => {
+      // قفل على الطلب: المزامنة والمعالجة الدورية قد تصلان له معًا — الثانية تنتظر ثم تجده مخصومًا فتتجاوزه
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order:' + order.id}))`;
+      if (await tx.stockMovement.count({ where: { refType: 'ORDER', refId: order.id, type: 'SALE' } })) return;
       const jl: JLine[] = [];
-      for (const [itemId, qty] of need) {
+      // ترتيب ثابت للأصناف يمنع الجمود بين طلبين يخصمان نفس الأصناف في نفس اللحظة
+      for (const [itemId, qty] of [...need].sort(([a], [b]) => (a < b ? -1 : 1))) {
         const p = (await move(
           tx,
           { companyId: order.companyId, branchId: order.branchId, itemId, type: 'SALE', refType: 'ORDER', refId: order.id },
@@ -293,8 +297,10 @@ export class StockService {
 
   private async reverse(orderId: string, companyId: string, branchId: string, consumed: { itemId: string; quantity: Prisma.Decimal; value: Prisma.Decimal; type: string }[]) {
     await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order:' + orderId}))`;
+      if (await tx.stockMovement.count({ where: { refType: 'ORDER', refId: orderId, type: 'SALE_REVERSAL' } })) return;
       const jl: JLine[] = [];
-      for (const m of consumed.filter((x) => x.type === 'SALE')) {
+      for (const m of consumed.filter((x) => x.type === 'SALE').sort((a, b) => (a.itemId < b.itemId ? -1 : 1))) {
         const qty = Fx.of(m.quantity).abs();
         const amount = Fx.of(m.value).abs().round();
         const p = (await move(
