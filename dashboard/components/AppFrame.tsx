@@ -278,7 +278,7 @@ function DemoBar({ seedState, trialEndsAt }: { seedState?: string; trialEndsAt?:
   if (seedState === 'PENDING') {
     return (
       <div className="demo-bar preparing" role="status">
-        <span className="spinner" aria-hidden /> نجهّز لك بيانات مقهى تجريبي: منيو ومخزون ومشتريات ومبيعات 3 أسابيع. يستغرق دقيقة أو دقيقتين، وتظهر تلقائيًا.
+        <span className="spinner" aria-hidden /> نجهّز لك بيانات مقهى تجريبي: منيو ومخزون ومشتريات ومبيعات 3 أسابيع. يستغرق بضع دقائق، وتظهر تلقائيًا دون تحديث الصفحة. تستطيع التجول في النظام خلالها.
       </div>
     );
   }
