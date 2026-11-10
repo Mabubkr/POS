@@ -15,6 +15,7 @@ interface Form {
   sku: string;
   price: string; // بالريال في النموذج
   kitchenStation: string;
+  calories: string;
   sortOrder: string;
   isActive: boolean;
   modifierGroupIds: string[];
@@ -22,7 +23,7 @@ interface Form {
 }
 
 const emptyForm = (categoryId = ''): Form => ({
-  categoryId, name: '', nameEn: '', description: '', sku: '', price: '', kitchenStation: '',
+  categoryId, name: '', nameEn: '', description: '', sku: '', price: '', kitchenStation: '', calories: '',
   sortOrder: '0', isActive: true, modifierGroupIds: [], imageUrl: null,
 });
 
@@ -64,7 +65,7 @@ export default function ProductsPage() {
 
   const edit = (p: Product) => setForm({
     id: p.id, categoryId: p.categoryId, name: p.name, nameEn: p.nameEn ?? '', description: p.description ?? '',
-    sku: p.sku ?? '', price: toRiyals(p.price), kitchenStation: p.kitchenStation ?? '', sortOrder: String(p.sortOrder),
+    sku: p.sku ?? '', price: toRiyals(p.price), kitchenStation: p.kitchenStation ?? '', calories: p.calories != null ? String(p.calories) : '', sortOrder: String(p.sortOrder),
     isActive: p.isActive, modifierGroupIds: p.modifierGroupIds, imageUrl: p.imageUrl,
   });
 
@@ -161,6 +162,7 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
         sku: form.sku.trim() || undefined,
         price: toHalalas(form.price),
         kitchenStation: form.kitchenStation.trim() || undefined,
+        calories: form.calories.trim() ? Math.max(0, parseInt(form.calories) || 0) : null,
         sortOrder: parseInt(form.sortOrder) || 0,
         isActive: form.isActive,
         modifierGroupIds: form.modifierGroupIds,
@@ -249,7 +251,12 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
               <input value={form.kitchenStation} list="stations" placeholder="مثل: مشويات" onChange={(e) => set('kitchenStation', e.target.value)} />
             </label>
           </div>
-          <label>الوصف<textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} /></label>
+          <div className="row-2 desc-row">
+            <label>الوصف (يظهر في المنيو الإلكتروني)<textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="مثل: إسبريسو مزدوج مع حليب مبخّر" /></label>
+            <label>السعرات الحرارية
+              <input type="number" min="0" inputMode="numeric" value={form.calories} dir="ltr" placeholder="مثال: 190" onChange={(e) => set('calories', e.target.value)} />
+            </label>
+          </div>
           <div className="row-2">
             <label>ترتيب العرض<input type="number" value={form.sortOrder} dir="ltr" onChange={(e) => set('sortOrder', e.target.value)} /></label>
             <label className="inline check">

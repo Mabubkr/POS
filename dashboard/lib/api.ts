@@ -1,7 +1,7 @@
 // عميل واجهة الخادم للوحة التحكم
 // على الخادم السحابي: اللوحة تمرّر /api و/uploads إلى الخادم (نفس الرابط، بدون CORS)
 export const API_ORIGIN = process.env.NEXT_PUBLIC_SAME_ORIGIN === '1' ? '' : (process.env.NEXT_PUBLIC_API_ORIGIN ?? 'http://localhost:3000');
-const API = `${API_ORIGIN}/api/v1`;
+export const API = `${API_ORIGIN}/api/v1`;
 
 const TOKEN_KEY = 'pos_admin_token';
 const USER_KEY = 'pos_admin_user';
@@ -138,6 +138,7 @@ export interface Product {
   price: number;
   taxRateBp: number;
   kitchenStation: string | null;
+  calories?: number | null;
   sortOrder: number;
   isActive: boolean;
   imageUrl: string | null;

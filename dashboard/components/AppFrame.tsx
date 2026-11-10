@@ -22,6 +22,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/products', label: 'المنتجات', perm: ['menu.products'] },
     { href: '/categories', label: 'التصنيفات', perm: ['menu.categories'] },
     { href: '/modifiers', label: 'الإضافات', perm: ['menu.modifiers'] },
+    { href: '/menu-qr', label: 'المنيو الإلكتروني (QR)', perm: ['menu.products', 'org.branches'], feature: 'qrmenu' },
     { href: '/channels', label: 'الأسعار وقنوات التوصيل', perm: ['menu.channels'], feature: 'channels' },
     { href: '/inventory/recipes', label: 'وصفات المنيو', perm: ['recipes.manage'], feature: 'inventory' },
   ] },
@@ -81,7 +82,7 @@ export const useFrame = () => useContext(FrameContext);
 export default function AppFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const bare = path === '/login' || path.startsWith('/platform') || path.startsWith('/demo');
+  const bare = path === '/login' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
   const [session, setSession] = useState<Session | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rail, setRail] = useState(false);

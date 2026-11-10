@@ -796,3 +796,68 @@ td code, .nowrap, td.date { white-space: nowrap; }
 .btn.big { height: 46px; font-size: 15.5px; }
 .hp { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 900px) { .demo-page { grid-template-columns: 1fr; padding: 24px 16px; gap: 20px; } .demo-pitch h1 { font-size: 24px; } .demo-form .row-3 { grid-template-columns: 1fr 1fr; } }
+.desc-row { grid-template-columns: 3fr 1fr; }
+
+/* ═════════════ المنيو الإلكتروني: إدارة الرموز ═════════════ */
+.qr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.qr-card { display: flex; flex-direction: column; gap: 10px; }
+.qr-card.off .qr-box { opacity: .35; }
+.qr-box { align-self: center; background: #fff; padding: 6px; border-radius: 10px; border: 1px solid var(--border); line-height: 0; }
+.qr-actions { flex-wrap: wrap; }
+.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.switch input { appearance: none; width: 38px; height: 22px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--border-strong); position: relative; cursor: pointer; margin: 0; transition: background .15s; }
+.switch input::after { content: ''; position: absolute; top: 2px; inset-inline-start: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: inset-inline-start .15s; }
+.switch input:checked { background: var(--accent); border-color: var(--accent); }
+.switch input:checked::after { inset-inline-start: 18px; }
+
+/* ═════════════ المنيو الإلكتروني: صفحة العميل ═════════════ */
+.qm { max-width: 720px; margin: 0 auto; min-height: 100vh; background: var(--bg); }
+.qm-head { display: flex; align-items: center; gap: 12px; padding: 18px 16px 10px; }
+.qm-logo { width: 52px; height: 52px; object-fit: contain; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); padding: 4px; }
+.qm-title { flex: 1; min-width: 0; }
+.qm-title h1 { font-size: 20px; margin: 0; line-height: 1.3; }
+.qm-title div { color: var(--muted); font-size: 13px; }
+.qm-lang { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.qm-sticky { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 16px 0; border-bottom: 1px solid var(--border); }
+.qm-search { width: 100%; height: 40px; border-radius: 999px; padding: 0 16px; background: var(--surface); }
+.qm-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0; scrollbar-width: none; }
+.qm-tabs::-webkit-scrollbar { display: none; }
+.qm-tabs button { flex-shrink: 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+.qm-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.qm-body { padding: 4px 16px 40px; }
+.qm-cat { scroll-margin-top: 112px; padding-top: 14px; }
+.qm-cat h2 { font-size: 17px; margin: 0 0 8px; }
+.qm-list { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.qm-item { display: flex; gap: 12px; align-items: center; text-align: start; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--border); background: none; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.qm-item:last-child { border-bottom: 0; }
+.qm-item:active { background: var(--surface-2); }
+.qm-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.qm-info strong { font-size: 15.5px; font-weight: 600; }
+.qm-desc { color: var(--muted); font-size: 13px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.qm-sheet .qm-desc { -webkit-line-clamp: unset; display: block; }
+.qm-meta { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.qm-price { font-weight: 700; font-size: 15px; color: var(--accent); }
+.qm-price small { font-size: 11px; font-weight: 500; color: var(--muted); }
+.qm-cal { font-size: 12px; color: var(--muted); }
+.qm-img { width: 84px; height: 84px; object-fit: cover; border-radius: 12px; flex-shrink: 0; background: var(--surface-2); }
+.qm-note { color: var(--muted); font-size: 12.5px; text-align: center; margin: 22px 0 0; line-height: 1.7; }
+.qm-none { text-align: center; color: var(--muted); padding: 40px 0; }
+.qm-empty { min-height: 80vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--muted); }
+.qm-empty h1 { color: var(--text); font-size: 20px; margin: 10px 0 4px; }
+.qm-empty-icon { font-size: 40px; }
+.qm-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 20; display: flex; align-items: flex-end; justify-content: center; animation: qmFade .15s ease; }
+.qm-sheet { background: var(--surface); width: 100%; max-width: 720px; max-height: 88vh; overflow-y: auto; border-radius: 18px 18px 0 0; animation: qmUp .2s ease; }
+.qm-sheet-img { width: 100%; max-height: 300px; object-fit: cover; display: block; }
+.qm-sheet-body { padding: 16px 18px 22px; display: flex; flex-direction: column; gap: 10px; }
+.qm-sheet-body h3 { margin: 0; font-size: 19px; }
+.qm-meta.big .qm-price { font-size: 18px; }
+.qm-opt { border-top: 1px solid var(--border); padding-top: 10px; }
+.qm-opt-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.qm-opt-head small { color: var(--muted); }
+.qm-opt ul { list-style: none; margin: 0; padding: 0; }
+.qm-opt li { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; }
+.qm-opt li span:last-child { color: var(--muted); font-size: 13px; }
+.qm-close { margin-top: 6px; height: 44px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); font: inherit; font-size: 15px; color: var(--text); cursor: pointer; }
+@keyframes qmUp { from { transform: translateY(40px); opacity: .5; } to { transform: none; opacity: 1; } }
+@keyframes qmFade { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 760px) { .qm-sheet-bg { align-items: center; } .qm-sheet { border-radius: 18px; max-width: 520px; } }

@@ -9,6 +9,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { PlatformModule } from './platform/platform.module';
 import { SupportModule } from './support/support.module';
 import { DemoModule } from './demo/demo.module';
+import { MenuQrModule } from './menu-qr/menu-qr.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { DemoModule } from './demo/demo.module';
     PlatformModule,
     SupportModule,
     DemoModule,
+    MenuQrModule,
   ],
   controllers: [HealthController],
 })

@@ -30,6 +30,8 @@ export class ProductDto {
   @IsInt() @Min(0) price: number; // بالهللة، شامل الضريبة
   @IsOptional() @IsInt() @Min(0) @Max(10000) taxRateBp?: number;
   @IsOptional() @IsString() kitchenStation?: string;
+  /** السعرات الحرارية للحصة (تظهر في المنيو الإلكتروني) */
+  @IsOptional() @IsInt() @Min(0) @Max(10000) calories?: number | null;
   @IsOptional() @IsInt() sortOrder?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) modifierGroupIds?: string[];

@@ -11,6 +11,7 @@ export const FEATURES = [
   { key: 'channels', label: 'أسعار قنوات التوصيل' },
   { key: 'zatca', label: 'الفوترة الإلكترونية (الربط مع الهيئة)' },
   { key: 'import', label: 'استيراد البيانات من Excel' },
+  { key: 'qrmenu', label: 'المنيو الإلكتروني (QR)' },
 ] as const;
 export const ALL_FEATURES: string[] = FEATURES.map((f) => f.key);
 
@@ -24,6 +25,7 @@ export function featureForPath(path: string): string | null {
   if (p.startsWith('/admin/channels')) return 'channels';
   if (p.startsWith('/admin/zatca')) return 'zatca';
   if (p.startsWith('/admin/import')) return 'import';
+  if (p.startsWith('/admin/menu-qr')) return 'qrmenu';
   return null;
 }
 

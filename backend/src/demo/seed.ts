@@ -58,6 +58,24 @@ const MENU: Menu[] = [
   ['كوكيز', 'حلويات ومخبوزات', 8, 6, [['كوكيز جاهز', 1]], false],
   ['مياه', 'مشروبات أخرى', 2, 4, [['مياه صغيرة', 1]], false],
 ];
+// للمنيو الإلكتروني: [السعرات، الوصف] — قيم توضيحية للبيانات التجريبية
+const MENU_INFO: Record<string, [number, string]> = {
+  'إسبريسو': [5, 'جرعة مركّزة من بن مختص محمّص محليًا'],
+  'أمريكانو': [10, 'إسبريسو مع ماء ساخن'],
+  'لاتيه': [190, 'إسبريسو مع حليب مبخّر ورغوة خفيفة'],
+  'كابتشينو': [130, 'إسبريسو مع حليب ورغوة كثيفة'],
+  'سبانش لاتيه': [260, 'لاتيه بالحليب المكثّف المحلّى'],
+  'آيس لاتيه': [170, 'إسبريسو مع حليب بارد وثلج'],
+  'آيس سبانش لاتيه': [240, 'الحليب المكثّف مع الإسبريسو على الثلج'],
+  'كولد برو': [15, 'قهوة منقوعة على البارد 18 ساعة'],
+  'قهوة سعودية': [20, 'بالهيل، تقدم في دلة صغيرة مع فناجين'],
+  'شاي كرك': [180, 'شاي بالحليب والهيل'],
+  'آيس ماتشا لاتيه': [200, 'ماتشا يابانية مع حليب بارد'],
+  'كيكة تيراميسو': [420, 'تحضير يومي في فرع العليا'],
+  'كروسان زبدة': [270, 'يُخبز طازجًا كل صباح'],
+  'كوكيز': [210, 'بقطع الشوكولاتة'],
+  'مياه': [0, '330 مل'],
+};
 const SUPPLIERS: [string, string[]][] = [
   ['محمصة البن المختص', ['بن إسبريسو', 'بن قهوة سعودية']],
   ['شركة الألبان الطازجة', ['حليب كامل الدسم', 'حليب مكثف محلى', 'كريمة خفق', 'جبن ماسكاربوني']],
@@ -106,6 +124,11 @@ export async function seedCoffeeDemo(
     ? await prisma.branch.update({ where: { id: first.id }, data: { name: 'فرع العليا (والتحضير)', city: 'الرياض', district: 'العليا', street: 'طريق الملك فهد', buildingNumber: '2121', postalCode: '12211' } })
     : await prisma.branch.create({ data: { companyId: C, name: 'فرع العليا (والتحضير)', city: 'الرياض' } });
   const second = await prisma.branch.create({ data: { companyId: C, name: 'فرع الملقا', city: 'الرياض', district: 'الملقا', street: 'طريق أنس بن مالك', buildingNumber: '3344', postalCode: '13521' } });
+  // المنيو الإلكتروني مفعّل في الفرعين ليجربه العميل من جواله
+  const code = () => randomUUID().replace(/-/g, '').slice(0, 10);
+  await prisma.branch.update({ where: { id: main.id }, data: { menuEnabled: true, menuCode: code() } });
+  await prisma.branch.update({ where: { id: second.id }, data: { menuEnabled: true, menuCode: code() } });
+  await prisma.company.update({ where: { id: C }, data: { menuNote: 'الأسعار شاملة ضريبة القيمة المضافة 15%' } });
   const cashierRole = (await prisma.role.findFirst({ where: { companyId: C, name: 'كاشير' } }))
     ?? (await prisma.role.create({ data: { companyId: C, name: 'كاشير', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] } }));
   const cashiers = await Promise.all(['سارة', 'خالد', 'نورة', 'فهد'].map((name) => prisma.user.create({ data: { companyId: C, roleId: cashierRole.id, name } })));
@@ -150,7 +173,10 @@ export async function seedCoffeeDemo(
     modifiers: { create: [{ name: 'بدون سكر', price: 0 }, { name: 'سكر خفيف', price: 0 }, { name: 'سكر عادي', price: 0 }] } } });
   const products: { id: string; name: string; price: number; weight: number }[] = [];
   for (const [i, m] of MENU.entries()) {
-    const p = await prisma.product.create({ data: { companyId: C, categoryId: menuCats.get(m[1])!, name: m[0], price: sar(m[2]), sortOrder: i } });
+    const p = await prisma.product.create({ data: {
+      companyId: C, categoryId: menuCats.get(m[1])!, name: m[0], price: sar(m[2]), sortOrder: i,
+      calories: MENU_INFO[m[0]]?.[0] ?? null, description: MENU_INFO[m[0]]?.[1] ?? null,
+    } });
     await stock.setRecipe(C, p.id, m[4].map(([n, q]) => ({ itemId: idOf(n), quantity: String(q) })));
     if (m[5]) {
       await prisma.productModifierGroup.createMany({ data: [milk, extras, sugar].map((g, k) => ({ productId: p.id, groupId: g.id, sortOrder: k })) });

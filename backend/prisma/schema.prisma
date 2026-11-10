@@ -37,6 +37,7 @@ model Company {
   planCode   String?  // الباقة المعرّفة في المنصة (تحدد الخصائص المتاحة)
   maxUsers   Int?     // مستخدمو لوحة التحكم النشطون
   isDemo     Boolean  @default(false) // شركة تجريبية من رابط الديمو
+  menuNote   String?  // ملاحظة أسفل المنيو الإلكتروني (مثل: الأسعار شاملة الضريبة)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -65,6 +66,9 @@ model Branch {
   street         String?
   buildingNumber String?  // 4 أرقام
   postalCode     String?  // 5 أرقام
+  // المنيو الإلكتروني: رابط ثابت يُطبع في QR داخل الفرع
+  menuCode    String?  @unique
+  menuEnabled Boolean  @default(false)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -204,6 +208,7 @@ model Product {
   price       Int      // السعر الافتراضي بالهللة
   taxRateBp   Int      @default(1500) // نسبة الضريبة بنقاط الأساس: 1500 = 15%
   kitchenStation String? // قسم المطبخ لتوجيه الطباعة/KDS (مثل: مشويات، مشروبات)
+  calories    Int?     // السعرات الحرارية للحصة (المنيو الإلكتروني)
   isActive    Boolean  @default(true)
   updatedAt   DateTime @updatedAt
 
