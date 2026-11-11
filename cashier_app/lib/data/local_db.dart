@@ -180,6 +180,35 @@ class LocalDb {
     return all.where((o) => o['refundOfId'] == orderId && o['status'] == 'REFUNDED').toList();
   }
 
+  // ───── الطلبات المعلّقة والمفضلة (على هذا الجهاز فقط) ─────
+
+  Future<List<Map<String, dynamic>>> heldOrders() async {
+    final v = await get('held_orders');
+    return v == null ? [] : (jsonDecode(v) as List).cast<Map<String, dynamic>>();
+  }
+
+  Future<void> saveHeldOrders(List<Map<String, dynamic>> list) => set('held_orders', jsonEncode(list));
+
+  Future<List<String>> pinnedProducts() async {
+    final v = await get('pinned_products');
+    return v == null ? [] : (jsonDecode(v) as List).cast<String>();
+  }
+
+  Future<void> savePinnedProducts(List<String> ids) => set('pinned_products', jsonEncode(ids));
+
+  /// الأصناف الأكثر بيعًا على هذا الجهاز منذ وقت معيّن (بالكمية)
+  Future<List<String>> topProducts(String sinceIso, {int limit = 16}) async {
+    final counts = <String, int>{};
+    for (final o in await ordersSince(sinceIso)) {
+      if (o['status'] != 'PAID') continue;
+      for (final i in o['items'] as List) {
+        counts[i['productId']] = (counts[i['productId']] ?? 0) + (i['quantity'] as int);
+      }
+    }
+    final ids = counts.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+    return ids.take(limit).toList();
+  }
+
   // ───── الورديات ─────
 
   Future<void> saveShift(Map<String, dynamic> s) => db.insert(

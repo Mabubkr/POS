@@ -111,4 +111,66 @@ class Cart {
     provider = null;
     type = OrderType.TAKEAWAY;
   }
+
+  // ───── تعليق الطلب: حفظ السلة كما هي واسترجاعها لاحقًا ─────
+
+  Map<String, dynamic> toHeld() => {
+        'type': type.name,
+        if (table != null) 'tableId': table!.id,
+        if (provider != null) 'providerId': provider!.id,
+        if (discountPercent != null) 'discountPercent': discountPercent,
+        'discountFixed': discountFixed,
+        if (discountById != null) 'discountById': discountById,
+        'lines': [
+          for (final l in lines)
+            {
+              'productId': l.product.id,
+              'name': l.title,
+              'quantity': l.quantity,
+              if (l.notes != null) 'notes': l.notes,
+              'modifiers': l.modifiers.map((m) => m.toJson()).toList(),
+            }
+        ],
+      };
+
+  /// يعيد بناء السلة من طلب معلّق بأسعار المنيو الحالية.
+  /// يُرجع أسماء الأصناف التي لم تعد في المنيو (لتنبيه الكاشير).
+  List<String> restore(Map<String, dynamic> h, Menu menu) {
+    clear();
+    final t = OrderType.values.firstWhere((x) => x.name == h['type'], orElse: () => OrderType.TAKEAWAY);
+    DeliveryProvider? prov;
+    for (final p in menu.deliveryProviders) {
+      if (p.id == h['providerId']) prov = p;
+    }
+    setChannel(t, prov);
+    for (final tb in menu.tables) {
+      if (tb.id == h['tableId']) table = tb;
+    }
+    final mods = {for (final g in menu.modifierGroups.values) for (final m in g.modifiers) m.id: m};
+    final missing = <String>[];
+    for (final l in (h['lines'] as List).cast<Map<String, dynamic>>()) {
+      Product? p;
+      for (final x in menu.products) {
+        if (x.id == l['productId']) p = x;
+      }
+      if (p == null) {
+        missing.add(l['name'] as String);
+        continue;
+      }
+      final line = CartLine(
+        p,
+        modifiers: [
+          for (final m in (l['modifiers'] as List).cast<Map<String, dynamic>>()) mods[m['id']] ?? Modifier.fromJson(m)
+        ],
+        quantity: l['quantity'] as int,
+        basePrice: priceOf(p),
+      )..notes = l['notes'] as String?;
+      lines.add(line);
+    }
+    discountPercent = h['discountPercent'] as int?;
+    discountFixed = h['discountFixed'] as int? ?? 0;
+    discountById = h['discountById'] as String?;
+    if (!hasDiscount) clearDiscount();
+    return missing;
+  }
 }

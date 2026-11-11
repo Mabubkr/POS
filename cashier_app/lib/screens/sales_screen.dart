@@ -26,11 +26,17 @@ class SalesScreen extends StatefulWidget {
 class _SalesScreenState extends State<SalesScreen> {
   final cart = Cart();
   String? _categoryId;
+  static const _fav = '__fav';
+  final _search = TextEditingController();
+  List<Map<String, dynamic>> _held = [];
+  List<String> _pinned = [];
+  List<String> _top = [];
 
   @override
   void initState() {
     super.initState();
     widget.sync.addListener(_onSync);
+    _loadQuick();
     PrinterSettings.load(widget.sync.db).then((p) {
       if (mounted) setState(() => _printer = p);
     });
@@ -43,6 +49,110 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   void _onSync() => setState(() {});
+
+  /// الطلبات المعلّقة + المفضلة المثبتة + الأكثر بيعًا آخر 14 يومًا (من هذا الجهاز)
+  Future<void> _loadQuick() async {
+    final db = widget.sync.db;
+    final since = DateTime.now().subtract(const Duration(days: 14)).toUtc().toIso8601String();
+    final held = await db.heldOrders();
+    final pinned = await db.pinnedProducts();
+    final top = await db.topProducts(since);
+    if (!mounted) return;
+    setState(() {
+      _held = held;
+      _pinned = pinned;
+      _top = top;
+      // تبدأ الشاشة بالمفضلة إن وُجدت
+      _categoryId ??= (pinned.isNotEmpty || top.isNotEmpty) ? _fav : null;
+    });
+  }
+
+  Future<void> _togglePin(Product p) async {
+    final list = [..._pinned];
+    list.contains(p.id) ? list.remove(p.id) : list.add(p.id);
+    await widget.sync.db.savePinnedProducts(list);
+    setState(() => _pinned = list);
+    _snack(list.contains(p.id) ? 'أُضيف «${p.name}» للمفضلة' : 'أُزيل «${p.name}» من المفضلة');
+  }
+
+  // ───── تعليق الطلب ─────
+
+  Future<void> _hold({String? label}) async {
+    if (cart.isEmpty) return;
+    var name = label;
+    if (name == null) {
+      final c = TextEditingController();
+      name = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('تعليق الطلب'),
+          content: TextField(
+            controller: c,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'اسم العميل أو ملاحظة (اختياري)',
+              hintText: 'مثال: أحمد — ينتظر صديقه',
+            ),
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('رجوع')),
+            FilledButton.icon(
+              icon: const Icon(Icons.pause_circle),
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              label: const Text('تعليق'),
+            ),
+          ],
+        ),
+      );
+      if (name == null) return;
+    }
+    final entry = {
+      'id': _uuid.v4(),
+      'label': name,
+      'createdAt': DateTime.now().toIso8601String(),
+      'userId': widget.user.id,
+      'userName': widget.user.name,
+      'total': cart.total,
+      'count': cart.lines.fold<int>(0, (s, l) => s + l.quantity),
+      'tableName': cart.table?.name,
+      'cart': cart.toHeld(),
+    };
+    final list = [..._held, entry];
+    await widget.sync.db.saveHeldOrders(list);
+    if (!mounted) return;
+    setState(() {
+      _held = list;
+      cart.clear();
+    });
+    _snack('عُلّق الطلب${name.isEmpty ? '' : ' «$name»'} — السلة جاهزة لعميل جديد');
+  }
+
+  Future<void> _showHeld(Menu menu) async {
+    final picked = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _HeldDialog(
+        held: _held,
+        onDelete: (h) async {
+          final list = _held.where((x) => x['id'] != h['id']).toList();
+          await widget.sync.db.saveHeldOrders(list);
+          setState(() => _held = list);
+          return list;
+        },
+      ),
+    );
+    if (picked == null || !mounted) return;
+    // السلة الحالية ليست فارغة: تُعلّق تلقائيًا كي لا تضيع
+    if (!cart.isEmpty) await _hold(label: 'معلّق تلقائيًا ${TimeOfDay.now().format(context)}');
+    final list = _held.where((x) => x['id'] != picked['id']).toList();
+    await widget.sync.db.saveHeldOrders(list);
+    late List<String> missing;
+    setState(() {
+      _held = list;
+      missing = cart.restore((picked['cart'] as Map).cast<String, dynamic>(), menu);
+    });
+    if (missing.isNotEmpty) _snack('أصناف لم تعد في المنيو ولم تُسترجع: ${missing.join('، ')}');
+  }
 
   // ───── إضافة صنف ─────
 
@@ -113,6 +223,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final tableName = cart.table?.name;
     if (!mounted) return;
     setState(cart.clear);
+    _loadQuick();
 
     // TODO: توجيه الأصناف لطابعات الأقسام حسب kitchenStation
     // TODO (ZATCA المرحلة 2): تجزئة الفاتورة وتوقيعها قبل الطباعة
@@ -179,6 +290,25 @@ class _SalesScreenState extends State<SalesScreen> {
     final cashSales = await widget.sync.db.cashSalesSince(opened);
     final expected = (widget.shift['openingCash'] as int) + cashSales;
     if (!mounted) return;
+    if (!cart.isEmpty || _held.isNotEmpty) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('طلبات غير مدفوعة'),
+          content: Text([
+            if (!cart.isEmpty) 'في السلة طلب لم يُدفع (${formatSar(cart.total)}).',
+            if (_held.isNotEmpty) 'يوجد ${_held.length} طلب معلّق — يبقى محفوظًا على الجهاز للوردية التالية.',
+          ].join('\n')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('متابعة الإغلاق')),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+      if (!cart.isEmpty) await _hold(label: 'من وردية ${widget.user.name}');
+      if (!mounted) return;
+    }
     final c = TextEditingController();
     final counted = await showDialog<int>(
       context: context,
@@ -236,7 +366,7 @@ class _SalesScreenState extends State<SalesScreen> {
           _SyncBadge(sync: widget.sync),
           TextButton.icon(
             icon: const Icon(Icons.receipt_long),
-            label: const Text('طلبات اليوم'),
+            label: const Text('الطلبات'),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
             )),
@@ -263,9 +393,29 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 
+  static String _norm(String s) => s
+      .replaceAll(RegExp('[أإآ]'), 'ا')
+      .replaceAll('ة', 'ه')
+      .replaceAll('ى', 'ي')
+      .toLowerCase();
+
   Widget _menuPanel(Menu menu) {
-    final catId = _categoryId ?? (menu.categories.isEmpty ? null : menu.categories.first.id);
-    final products = menu.products.where((p) => p.categoryId == catId).toList();
+    final hasFav = _pinned.isNotEmpty || _top.isNotEmpty;
+    var catId = _categoryId ?? (menu.categories.isEmpty ? null : menu.categories.first.id);
+    if (catId == _fav && !hasFav) catId = menu.categories.isEmpty ? null : menu.categories.first.id;
+    final byId = {for (final p in menu.products) p.id: p};
+    final q = _norm(_search.text.trim());
+    final List<Product> products;
+    if (q.isNotEmpty) {
+      final words = q.split(RegExp(r'\s+'));
+      products = menu.products.where((p) => words.every(_norm(p.name).contains)).toList();
+    } else if (catId == _fav) {
+      // المثبتة أولًا بترتيب تثبيتها، ثم الأكثر بيعًا
+      final ids = <String>{..._pinned, ..._top};
+      products = [for (final id in ids) if (byId[id] != null) byId[id]!];
+    } else {
+      products = menu.products.where((p) => p.categoryId == catId).toList();
+    }
     return Column(children: [
       SizedBox(
         height: 56,
@@ -273,20 +423,64 @@ class _SalesScreenState extends State<SalesScreen> {
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.all(8),
           children: [
+            SizedBox(
+              width: 190,
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'بحث عن صنف',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(_search.clear),
+                        ),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            if (hasFav)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: ChoiceChip(
+                  avatar: const Icon(Icons.star, size: 18, color: Colors.amber),
+                  label: const Text('المفضلة'),
+                  selected: q.isEmpty && catId == _fav,
+                  onSelected: (_) => setState(() {
+                    _categoryId = _fav;
+                    _search.clear();
+                  }),
+                ),
+              ),
             for (final c in menu.categories)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: ChoiceChip(
                   label: Text(c.name),
-                  selected: c.id == catId,
+                  selected: q.isEmpty && c.id == catId,
                   selectedColor: _hexColor(c.color)?.withValues(alpha: 0.25),
                   side: _hexColor(c.color) == null ? null : BorderSide(color: _hexColor(c.color)!),
-                  onSelected: (_) => setState(() => _categoryId = c.id),
+                  onSelected: (_) => setState(() {
+                    _categoryId = c.id;
+                    _search.clear();
+                  }),
                 ),
               ),
           ],
         ),
       ),
+      if (products.isEmpty)
+        Expanded(
+          child: Center(
+            child: Text(q.isNotEmpty ? 'لا يوجد صنف بهذا الاسم' : 'لا أصناف هنا',
+                style: TextStyle(color: Theme.of(context).colorScheme.outline)),
+          ),
+        )
+      else
       Expanded(
         child: GridView.extent(
           maxCrossAxisExtent: 170,
@@ -313,16 +507,26 @@ class _SalesScreenState extends State<SalesScreen> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _addProduct(p, menu),
+        // ضغطة مطوّلة: تثبيت الصنف في المفضلة أو إزالته
+        onLongPress: () => _togglePin(p),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
-            child: p.imageUrl == null
-                ? fallback()
-                : Image.network(
-                    widget.sync.api.fileUrl(p.imageUrl!),
-                    fit: BoxFit.cover,
-                    // بدون إنترنت: تظهر الحرف الأول بدل الصورة، والبيع مستمر
-                    errorBuilder: (_, __, ___) => fallback(),
-                  ),
+            child: Stack(fit: StackFit.expand, children: [
+              p.imageUrl == null
+                  ? fallback()
+                  : Image.network(
+                      widget.sync.api.fileUrl(p.imageUrl!),
+                      fit: BoxFit.cover,
+                      // بدون إنترنت: تظهر الحرف الأول بدل الصورة، والبيع مستمر
+                      errorBuilder: (_, __, ___) => fallback(),
+                    ),
+              if (_pinned.contains(p.id))
+                const PositionedDirectional(
+                  top: 4,
+                  end: 4,
+                  child: Icon(Icons.star, color: Colors.amber, size: 22, shadows: [Shadow(blurRadius: 3)]),
+                ),
+            ]),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
@@ -353,6 +557,33 @@ class _SalesScreenState extends State<SalesScreen> {
       OrderType.DELIVERY: 'توصيل',
     };
     return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+        child: Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.pause_circle_outline),
+              label: const Text('تعليق'),
+              onPressed: cart.isEmpty ? null : () => _hold(),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Badge(
+              isLabelVisible: _held.isNotEmpty,
+              label: Text('${_held.length}'),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.playlist_play),
+                  label: const Text('المعلّقة'),
+                  onPressed: _held.isEmpty ? null : () => _showHeld(menu),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
       Padding(
         padding: const EdgeInsets.all(8),
         child: SegmentedButton<OrderType>(
@@ -633,6 +864,80 @@ class _DiscountDialogState extends State<_DiscountDialog> {
           ),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')),
       ],
+    );
+  }
+}
+
+/// قائمة الطلبات المعلّقة على هذا الجهاز
+class _HeldDialog extends StatefulWidget {
+  const _HeldDialog({required this.held, required this.onDelete});
+  final List<Map<String, dynamic>> held;
+  final Future<List<Map<String, dynamic>>> Function(Map<String, dynamic>) onDelete;
+
+  @override
+  State<_HeldDialog> createState() => _HeldDialogState();
+}
+
+class _HeldDialogState extends State<_HeldDialog> {
+  late List<Map<String, dynamic>> _list = widget.held;
+
+  String _ago(String iso) {
+    final m = DateTime.now().difference(DateTime.parse(iso)).inMinutes;
+    if (m < 1) return 'الآن';
+    if (m < 60) return 'منذ $m د';
+    if (m < 24 * 60) return 'منذ ${m ~/ 60} س';
+    return 'منذ ${m ~/ (24 * 60)} يوم';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text('الطلبات المعلّقة (${_list.length})'),
+      content: SizedBox(
+        width: 480,
+        child: _list.isEmpty
+            ? const Text('لا توجد طلبات معلّقة')
+            : ListView(shrinkWrap: true, children: [
+                for (final h in _list.reversed)
+                  Card(
+                    child: ListTile(
+                      onTap: () => Navigator.pop(context, h),
+                      leading: const Icon(Icons.pause_circle),
+                      title: Text((h['label'] as String?)?.isNotEmpty == true ? h['label'] : 'بدون اسم'),
+                      subtitle: Text([
+                        ((h['cart'] as Map)['lines'] as List).map((l) => '${l['quantity']}× ${l['name']}').join('، '),
+                        '${_ago(h['createdAt'])} · ${h['userName'] ?? ''}${h['tableName'] != null ? ' · ${h['tableName']}' : ''}',
+                      ].join('\n')),
+                      isThreeLine: true,
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text(formatSar(h['total'] as int), style: theme.textTheme.titleMedium),
+                        IconButton(
+                          tooltip: 'حذف الطلب المعلّق',
+                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                          onPressed: () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('حذف الطلب المعلّق؟'),
+                                content: const Text('العميل لن يكمل الطلب. لا يُسجَّل كبيع ولا يُخصم من المخزون.'),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+                                  FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف')),
+                                ],
+                              ),
+                            );
+                            if (ok != true) return;
+                            final list = await widget.onDelete(h);
+                            setState(() => _list = list);
+                          },
+                        ),
+                      ]),
+                    ),
+                  ),
+              ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
     );
   }
 }
