@@ -319,23 +319,25 @@ export class StockService {
 
       if (order.status === 'PAID' && !hasSale) await this.consume(order);
       if (order.status === 'VOIDED' && hasSale && !hasReversal) await this.reverse(order.id, order.companyId, order.branchId, consumed);
+      if (order.status === 'REFUNDED' && order.restock && order.refundOfId && !hasReversal) await this.restock(order);
     } catch (e) {
       this.log.warn(`order ${orderId}: ${(e as Error).message}`);
     }
   }
 
-  private async consume(order: { id: string; companyId: string; branchId: string; createdAt: Date; orderNumber: number; items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[] }) {
+  /** كميات المكونات لأصناف الطلب: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة */
+  private async needFor(items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[]) {
     const modIds = (i: { modifiers?: Prisma.JsonValue | null }) =>
       (Array.isArray(i.modifiers) ? i.modifiers : []).map((m) => (m as { id?: string } | null)?.id).filter((x): x is string => typeof x === 'string');
-    const allMods = [...new Set(order.items.flatMap(modIds))];
+    const allMods = [...new Set(items.flatMap(modIds))];
     const [recipes, modRecipes] = await Promise.all([
-      this.prisma.recipeLine.findMany({ where: { productId: { in: order.items.map((i) => i.productId) } } }),
+      this.prisma.recipeLine.findMany({ where: { productId: { in: items.map((i) => i.productId) } } }),
       allMods.length ? this.prisma.modifierRecipeLine.findMany({ where: { modifierId: { in: allMods } } }) : [],
     ]);
-    if (!recipes.length && !modRecipes.length) return;
+    if (!recipes.length && !modRecipes.length) return new Map<string, Fx>();
     // تجميع الاستهلاك لكل صنف مخزون: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة
     const need = new Map<string, Fx>();
-    for (const i of order.items) {
+    for (const i of items) {
       const unit = new Map<string, Fx>(recipes.filter((x) => x.productId === i.productId).map((r) => [r.itemId, Fx.of(r.quantity)]));
       const lines = modIds(i).flatMap((id) => modRecipes.filter((l) => l.modifierId === id));
       // الاستبدال أولًا (حليب شوفان بدل العادي بنفس كمية وصفة المنتج)، ثم الإضافات بكمياتها
@@ -348,6 +350,11 @@ export class StockService {
       for (const l of lines.filter((x) => !x.replacesItemId)) unit.set(l.itemId, (unit.get(l.itemId) ?? Fx.ZERO).add(Fx.of(l.quantity)));
       for (const [itemId, q] of unit) need.set(itemId, (need.get(itemId) ?? Fx.ZERO).add(q.mul(i.quantity)));
     }
+    return need;
+  }
+
+  private async consume(order: { id: string; companyId: string; branchId: string; createdAt: Date; orderNumber: number; items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[] }) {
+    const need = await this.needFor(order.items);
     if (!need.size) return;
     await this.prisma.$transaction(async (tx) => {
       // قفل على الطلب: المزامنة والمعالجة الدورية قد تصلان له معًا — الثانية تنتظر ثم تجده مخصومًا فتتجاوزه
@@ -392,6 +399,40 @@ export class StockService {
     }, TX);
   }
 
+  /**
+   * مرتجع مع «إعادة للمخزون» (منتج مغلّف لم يُستهلك): تعود مكونات الأصناف المرتجعة
+   * بنفس تكلفة خصمها في الطلب الأصلي، فتنخفض تكلفة المبيعات بقدرها.
+   */
+  private async restock(order: { id: string; companyId: string; branchId: string; orderNumber: number; refundOfId: string | null; items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[] }) {
+    const need = await this.needFor(order.items);
+    if (!need.size) return;
+    const sold = await this.prisma.stockMovement.findMany({ where: { refType: 'ORDER', refId: order.refundOfId!, type: 'SALE' } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order:' + order.id}))`;
+      if (await tx.stockMovement.count({ where: { refType: 'ORDER', refId: order.id, type: 'SALE_REVERSAL' } })) return;
+      const jl: JLine[] = [];
+      for (const [itemId, qty] of [...need].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const orig = sold.find((m) => m.itemId === itemId);
+        // تكلفة الوحدة كما خُصمت في الطلب الأصلي، وإلا متوسط الفرع الحالي
+        let unitCost = orig && !Fx.of(orig.quantity).isZero() ? Fx.of(orig.value).div(Fx.of(orig.quantity)).abs() : null;
+        if (!unitCost) {
+          const lvl = await tx.stockLevel.findUnique({ where: { itemId_branchId: { itemId, branchId: order.branchId } } });
+          unitCost = lvl && Fx.of(lvl.quantity).isPos() ? Fx.of(lvl.value).div(Fx.of(lvl.quantity)) : Fx.of(lvl?.lastCost ?? 0);
+        }
+        const amount = unitCost.mul(qty).round();
+        const p = (await move(
+          tx,
+          { companyId: order.companyId, branchId: order.branchId, itemId, type: 'SALE_REVERSAL', refType: 'ORDER', refId: order.id },
+          { kind: 'receive', qty, unitCost, exactCounterpart: amount },
+        ))!;
+        jl.push({ account: '1300', amount: p.inventory, branchId: order.branchId, itemId });
+        jl.push({ account: '5400', amount: p.variance, branchId: order.branchId });
+        jl.push({ account: '5100', amount: -amount, branchId: order.branchId });
+      }
+      await journal(tx, { companyId: order.companyId, branchId: order.branchId, date: new Date(), refType: 'ORDER', refId: order.id, memo: `مرتجع الطلب ${order.orderNumber}: إعادة للمخزون`, lines: jl });
+    }, TX);
+  }
+
   /** طلبات مدفوعة لم يُخصم مخزونها (تعثّر سابق) — يُستدعى دوريًا */
   async backfillConsumption() {
     const orders = await this.prisma.$queryRaw<{ id: string }[]>`
@@ -405,6 +446,13 @@ export class StockService {
         AND o.status = 'PAID'
       ORDER BY o."createdAt" LIMIT 200`;
     for (const o of orders) await this.onOrderSynced(o.id);
+    // مرتجعات «للمخزون» لم تُعَد مكوناتها بعد
+    const refunds = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT o.id FROM "Order" o
+      WHERE o.status = 'REFUNDED' AND o.restock = true
+        AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
+      ORDER BY o."createdAt" LIMIT 100`;
+    for (const o of refunds) await this.onOrderSynced(o.id);
   }
 
   // ═════════════ التقارير ═════════════

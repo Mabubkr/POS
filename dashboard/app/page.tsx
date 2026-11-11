@@ -14,7 +14,7 @@ interface Report {
   to: string;
   totals: {
     orders: number; total: number; subtotal: number; vat: number; discount: number;
-    averageTicket: number; voidedOrders: number; voidedTotal: number;
+    averageTicket: number; voidedOrders: number; voidedTotal: number; refundOrders?: number; refundTotal?: number;
   };
   daily: { day: string; orders: number; total: number }[];
   hourly: { hour: number; orders: number; total: number }[];
@@ -206,6 +206,11 @@ export default function DashboardPage() {
             <KpiTile label="الخصومات" value={sar(cur.totals.discount)} cur={cur.totals.discount} prev={prev.totals.discount} invert />
             <KpiTile label="الطلبات الملغاة" value={num(cur.totals.voidedOrders)} unit={cur.totals.voidedOrders ? `بقيمة ${sar(cur.totals.voidedTotal)}` : undefined}
               cur={cur.totals.voidedOrders} prev={prev.totals.voidedOrders} invert warn={cur.totals.voidedOrders > 0} />
+            {(cur.totals.refundOrders ?? 0) + (prev.totals.refundOrders ?? 0) > 0 && (
+              <KpiTile label="المرتجعات" value={sar(cur.totals.refundTotal ?? 0)} unit={`${num(cur.totals.refundOrders ?? 0)} مرتجع · مطروحة من المبيعات`}
+                cur={cur.totals.refundTotal ?? 0} prev={prev.totals.refundTotal ?? 0} invert warn={(cur.totals.refundOrders ?? 0) > 0}
+                hint="إشعارات دائنة لمرتجعات جزئية أو كاملة من طلبات مدفوعة" />
+            )}
           </section>
 
           <div className="tabs underline mt" role="tablist">

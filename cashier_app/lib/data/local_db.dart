@@ -159,17 +159,25 @@ class LocalDb {
     return r.first['c'] as int;
   }
 
+  /// صافي النقد: مبيعات نقدية ناقص المرتجعات المدفوعة نقدًا
   Future<int> cashSalesSince(String isoTime) async {
     final r = await db.query('orders',
-        columns: ['payload'], where: "created_at >= ? AND status = 'PAID'", whereArgs: [isoTime]);
+        columns: ['payload'], where: "created_at >= ? AND status IN ('PAID', 'REFUNDED')", whereArgs: [isoTime]);
     var sum = 0;
     for (final row in r) {
       final o = jsonDecode(row['payload'] as String);
+      final sign = o['status'] == 'REFUNDED' ? -1 : 1;
       for (final pay in o['payments'] as List) {
-        if (pay['method'] == 'CASH') sum += pay['amount'] as int;
+        if (pay['method'] == 'CASH') sum += sign * (pay['amount'] as int);
       }
     }
     return sum;
+  }
+
+  /// المرتجعات السابقة لطلب (لحساب الكميات المتبقية القابلة للإرجاع)
+  Future<List<Map<String, dynamic>>> refundsOf(String orderId, String sinceIso) async {
+    final all = await ordersSince(sinceIso);
+    return all.where((o) => o['refundOfId'] == orderId && o['status'] == 'REFUNDED').toList();
   }
 
   // ───── الورديات ─────

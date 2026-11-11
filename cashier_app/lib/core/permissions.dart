@@ -10,6 +10,7 @@ import '../sync/sync_service.dart';
 class Perm {
   static const discount = 'orders.discount';
   static const voidOrder = 'orders.void';
+  static const refund = 'orders.refund';
   static const shiftReport = 'reports.x';
 }
 

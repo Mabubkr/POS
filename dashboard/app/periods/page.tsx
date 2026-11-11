@@ -11,7 +11,7 @@ interface DeviceStatus {
 }
 interface Snapshot {
   orders: number; total: number; subtotal: number; vat: number; discount: number;
-  voidedOrders: number; voidedTotal: number; byMethod: Record<string, number>;
+  voidedOrders: number; voidedTotal: number; refundOrders?: number; refundTotal?: number; byMethod: Record<string, number>;
 }
 interface Check {
   ready: boolean; alreadyClosed?: boolean; reason?: string;
@@ -233,6 +233,7 @@ export default function PeriodsPage() {
             <div><span>الخصومات</span><span>{sar(check.snapshot.discount)}</span></div>
             {Object.entries(check.snapshot.byMethod).map(([k, v]) => <div key={k}><span>{METHODS[k] ?? k}</span><span>{sar(v)}</span></div>)}
             <div><span>الملغاة</span><span>{check.snapshot.voidedOrders} · {sar(check.snapshot.voidedTotal)}</span></div>
+            {!!check.snapshot.refundOrders && <div><span>المرتجعات (مطروحة)</span><span>{check.snapshot.refundOrders} · {sar(check.snapshot.refundTotal ?? 0)}</span></div>}
             <div className="grand"><span>إجمالي المبيعات</span><span>{sar(check.snapshot.total)}</span></div>
           </div>
         </Modal>

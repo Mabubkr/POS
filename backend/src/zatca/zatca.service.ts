@@ -52,8 +52,18 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
       where: { id: orderId },
       include: { items: true, payments: true, branch: { include: { company: true } } },
     });
-    if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED')) return;
+    if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED' && order.status !== 'REFUNDED')) return;
     if (order.branch.company.zatcaMode === 'OFF') return;
+
+    // المرتجع: إشعار دائن بمبلغ المرتجع فقط، مرجعه فاتورة الطلب الأصلي
+    if (order.status === 'REFUNDED') {
+      if (!order.refundOfId) return;
+      await this.ensureDocuments(order.refundOfId);
+      const original = await this.prisma.zatcaDocument.findUnique({ where: { orderId_type: { orderId: order.refundOfId, type: 'INVOICE' } } });
+      if (!original) return; // الأصل لم يُصدر بعد — يُعاد لاحقًا
+      await this.issue(order, 'CREDIT_NOTE', original.number);
+      return;
+    }
 
     const invoice = await this.issue(order, 'INVOICE');
     if (order.status === 'VOIDED') await this.issue(order, 'CREDIT_NOTE', invoice.number);
@@ -158,10 +168,10 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   private async backfill() {
     const missing = await this.prisma.order.findMany({
       where: {
-        status: { in: ['PAID', 'VOIDED'] },
+        status: { in: ['PAID', 'VOIDED', 'REFUNDED'] },
         OR: [
-          { zatcaDocuments: { none: { type: 'INVOICE' } } },
-          { status: 'VOIDED', zatcaDocuments: { none: { type: 'CREDIT_NOTE' } } },
+          { status: { in: ['PAID', 'VOIDED'] }, zatcaDocuments: { none: { type: 'INVOICE' } } },
+          { status: { in: ['VOIDED', 'REFUNDED'] }, zatcaDocuments: { none: { type: 'CREDIT_NOTE' } } },
         ],
         branch: { company: { zatcaMode: { not: 'OFF' } } },
       },
@@ -192,7 +202,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     const device = await this.prisma.device.findUniqueOrThrow({ where: { id: doc.deviceId } });
     // نعيد بناء بيانات المستند كما صدر (نفس الرقم والـ UUID والتاريخ)
     const original = doc.type !== 'INVOICE'
-      ? await this.prisma.zatcaDocument.findUnique({ where: { orderId_type: { orderId: doc.orderId, type: 'INVOICE' } } })
+      ? await this.prisma.zatcaDocument.findUnique({ where: { orderId_type: { orderId: order.refundOfId ?? doc.orderId, type: 'INVOICE' } } })
       : null;
     const ubl: UblDocument = {
       ...this.toUbl(order, doc.type, doc.icv, doc.previousHash, original?.number),

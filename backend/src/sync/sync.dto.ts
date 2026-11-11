@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -54,6 +55,8 @@ export class SyncOrderDto {
   @IsOptional() @IsString() previousInvoiceHash?: string;
   @IsOptional() @IsString() qrCode?: string;
   @IsOptional() @IsUUID() refundOfId?: string;
+  /** للمرتجع: إعادة المكونات للمخزون */
+  @IsOptional() @IsBoolean() restock?: boolean;
   @IsOptional() @IsUUID() deliveryProviderId?: string;
   @IsOptional() @IsUUID() discountById?: string;
   @IsOptional() @IsUUID() voidedById?: string;

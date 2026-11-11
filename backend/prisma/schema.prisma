@@ -416,7 +416,8 @@ model Order {
   qrCode         String?
   zatcaStatus    ZatcaStatus @default(PENDING)
   zatcaResponse  Json?
-  refundOfId     String?  @db.Uuid // للإشعار الدائن: الطلب الأصلي
+  refundOfId     String?  @db.Uuid // للمرتجع (حالته REFUNDED): الطلب الأصلي، ويصدر له إشعار دائن
+  restock        Boolean  @default(false) // المرتجع يُعاد للمخزون (منتج مغلّف لم يُستهلك)
   // وصل بعد إقفال الفترة التي يتبع لها (يظهر كتسوية متأخرة ولا يغيّر أرقام الفترة المقفلة)
   lateSync       Boolean  @default(false)
   deliveryProviderId String? @db.Uuid

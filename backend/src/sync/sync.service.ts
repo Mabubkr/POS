@@ -154,6 +154,29 @@ export class SyncService {
     return { serverTime: new Date().toISOString(), orders };
   }
 
+  /** المرتجع: طلب أصلي مدفوع من نفس الفرع، ولا تتجاوز الكميات المرتجعة (مع المرتجعات السابقة) ما بيع */
+  private async checkRefund(device: DeviceContext, o: SyncOrderDto): Promise<string | null> {
+    if (!o.refundOfId) return 'refund without original order';
+    const original = await this.prisma.order.findFirst({
+      where: { id: o.refundOfId, companyId: device.companyId, branchId: device.branchId },
+      include: { items: true },
+    });
+    if (!original) return 'refund: original order not found';
+    if (original.status !== 'PAID') return `refund: original order is ${original.status}`;
+    const previous = await this.prisma.orderItem.findMany({
+      where: { order: { refundOfId: original.id, status: 'REFUNDED', id: { not: o.id } } },
+    });
+    for (const i of o.items) {
+      const sold = original.items.filter((x) => x.productId === i.productId).reduce((s, x) => s + x.quantity, 0);
+      const done = previous.filter((x) => x.productId === i.productId).reduce((s, x) => s + x.quantity, 0);
+      const now = o.items.filter((x) => x.productId === i.productId).reduce((s, x) => s + x.quantity, 0);
+      if (done + now > sold) return `refund quantity exceeds sold quantity for ${i.nameSnapshot}`;
+    }
+    const refunded = await this.prisma.order.aggregate({ where: { refundOfId: original.id, status: 'REFUNDED', id: { not: o.id } }, _sum: { total: true } });
+    if ((refunded._sum.total ?? 0) + o.total > original.total) return 'refund amount exceeds the original total';
+    return null;
+  }
+
   /** هل يقع هذا الوقت داخل فترة مقفلة لهذا الفرع؟ */
   private async inClosedPeriod(branchId: string, at: Date) {
     const c = await this.prisma.periodClose.findFirst({
@@ -207,6 +230,10 @@ export class SyncService {
 
     const problem = validateTotals(o);
     if (problem) return { id: o.id, result: 'rejected', reason: problem };
+    if (o.status === 'REFUNDED') {
+      const issue = await this.checkRefund(device, o);
+      if (issue) return { id: o.id, result: 'rejected', reason: issue };
+    }
 
     const lateSync = await this.inClosedPeriod(device.branchId, new Date(o.createdAt));
     try {
@@ -239,6 +266,7 @@ export class SyncService {
           previousInvoiceHash: o.previousInvoiceHash,
           qrCode: o.qrCode,
           refundOfId: o.refundOfId,
+          restock: o.status === 'REFUNDED' && o.restock === true,
           deliveryProviderId: o.deliveryProviderId,
           lateSync,
           items: {
@@ -292,9 +320,9 @@ function validateTotals(o: SyncOrderDto): string | null {
   if (o.subtotal + o.vatAmount !== o.total) {
     return `total mismatch: ${o.subtotal} + ${o.vatAmount} != ${o.total}`;
   }
-  if (o.status === 'PAID') {
+  if (o.status === 'PAID' || o.status === 'REFUNDED') {
     const paid = o.payments.reduce((s, p) => s + p.amount, 0);
-    if (paid < o.total) return `underpaid: ${paid} < ${o.total}`;
+    if (paid < o.total) return `${o.status === 'PAID' ? 'underpaid' : 'refund payment mismatch'}: ${paid} < ${o.total}`;
   }
   return null;
 }

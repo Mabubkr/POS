@@ -35,6 +35,8 @@ export class ReportsController {
       ...(branchId ? { branchId } : {}),
     };
     const paid: Prisma.OrderWhereInput = { ...base, status: 'PAID' };
+    // المرتجعات (إشعارات دائنة) تُطرح من المبيعات في تاريخ المرتجع
+    const refunded: Prisma.OrderWhereInput = { ...base, status: 'REFUNDED' };
 
     const [totals, voided, byBranch, byUser, byMethod, byProduct, branches, users] = await Promise.all([
       this.prisma.order.aggregate({
@@ -55,6 +57,14 @@ export class ReportsController {
       }),
       this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } }),
       this.prisma.user.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } }),
+    ]);
+    const [rTotals, rByBranch, rByUser, rByMethod, rByProduct, rByChannel] = await Promise.all([
+      this.prisma.order.aggregate({ where: refunded, _count: true, _sum: { total: true, subtotal: true, vatAmount: true, discount: true } }),
+      this.prisma.order.groupBy({ by: ['branchId'], where: refunded, _sum: { total: true } }),
+      this.prisma.order.groupBy({ by: ['userId'], where: refunded, _sum: { total: true } }),
+      this.prisma.payment.groupBy({ by: ['method'], where: { order: refunded }, _sum: { amount: true } }),
+      this.prisma.orderItem.groupBy({ by: ['productId'], where: { order: refunded }, _sum: { quantity: true, lineTotal: true } }),
+      this.prisma.order.groupBy({ by: ['type', 'deliveryProviderId'], where: refunded, _sum: { total: true } }),
     ]);
 
     // ── سلامة البيانات: أجهزة لم تُرسل كل مبيعاتها، وطلبات وصلت بعد إقفال فترتها
@@ -80,11 +90,11 @@ export class ReportsController {
     // حتى لا تتأثر النتائج بإعداد المنطقة الزمنية لخادم PostgreSQL
     const daily = await this.prisma.$queryRaw<{ day: string; orders: number; total: number }[]>`
       SELECT to_char("createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM-DD') AS day,
-             COUNT(*)::int AS orders,
-             COALESCE(SUM(total), 0)::int AS total
+             COUNT(*) FILTER (WHERE status = 'PAID')::int AS orders,
+             COALESCE(SUM(CASE WHEN status = 'REFUNDED' THEN -total ELSE total END), 0)::int AS total
       FROM "Order"
       WHERE "companyId" = ${a.companyId}::uuid
-        AND status = 'PAID'
+        AND status IN ('PAID', 'REFUNDED')
         AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         ${branchId ? Prisma.sql`AND "branchId" = ${branchId}::uuid` : Prisma.empty}
@@ -92,24 +102,25 @@ export class ReportsController {
 
     const hourly = await this.prisma.$queryRaw<{ hour: number; orders: number; total: number }[]>`
       SELECT EXTRACT(HOUR FROM "createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh')::int AS hour,
-             COUNT(*)::int AS orders,
-             COALESCE(SUM(total), 0)::int AS total
+             COUNT(*) FILTER (WHERE status = 'PAID')::int AS orders,
+             COALESCE(SUM(CASE WHEN status = 'REFUNDED' THEN -total ELSE total END), 0)::int AS total
       FROM "Order"
       WHERE "companyId" = ${a.companyId}::uuid
-        AND status = 'PAID'
+        AND status IN ('PAID', 'REFUNDED')
         AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         ${branchId ? Prisma.sql`AND "branchId" = ${branchId}::uuid` : Prisma.empty}
       GROUP BY 1 ORDER BY 1`;
 
     // ── التصنيفات + تكلفة المبيعات الفعلية (من استهلاك الوصفات) لنفس الطلبات
-    const rangeSql = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status = 'PAID'
+    const rangeSql = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status IN ('PAID', 'REFUNDED')
         AND o."createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND o."createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         ${branchId ? Prisma.sql`AND o."branchId" = ${branchId}::uuid` : Prisma.empty}`;
+    const SIGN = Prisma.sql`(CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END)`;
     const [byCategory, cogsRow, coverageRow] = await Promise.all([
       this.prisma.$queryRaw<{ id: string; name: string; quantity: number; netSales: number }[]>`
-        SELECT c.id, c.name, COALESCE(SUM(oi.quantity), 0)::int AS quantity, COALESCE(SUM(oi."lineTotal"), 0)::int AS "netSales"
+        SELECT c.id, c.name, COALESCE(SUM(${SIGN} * oi.quantity), 0)::int AS quantity, COALESCE(SUM(${SIGN} * oi."lineTotal"), 0)::int AS "netSales"
         FROM "OrderItem" oi
         JOIN "Order" o ON o.id = oi."orderId"
         JOIN "Product" p ON p.id = oi."productId"
@@ -121,7 +132,7 @@ export class ReportsController {
         FROM "StockMovement" m JOIN "Order" o ON o.id = m."refId"
         WHERE m."refType" = 'ORDER' AND ${rangeSql}`,
       this.prisma.$queryRaw<{ covered: number }[]>`
-        SELECT COALESCE(SUM(oi."lineTotal"), 0)::bigint AS covered
+        SELECT COALESCE(SUM(${SIGN} * oi."lineTotal"), 0)::bigint AS covered
         FROM "OrderItem" oi JOIN "Order" o ON o.id = oi."orderId"
         WHERE ${rangeSql} AND EXISTS (SELECT 1 FROM "RecipeLine" r WHERE r."productId" = oi."productId")`,
     ]);
@@ -129,7 +140,10 @@ export class ReportsController {
 
     const name = (list: { id: string; name: string }[], id: string) => list.find((x) => x.id === id)?.name ?? '—';
     const orders = totals._count;
-    const total = totals._sum.total ?? 0;
+    const refundTotal = rTotals._sum.total ?? 0;
+    const total = (totals._sum.total ?? 0) - refundTotal;
+    const minus = <K extends string>(rows: ({ _sum: { total?: number | null } } & Record<K, string | null>)[], key: K, id: string | null) =>
+      rows.filter((r) => r[key] === id).reduce((x, r) => x + (r._sum.total ?? 0), 0);
 
     return {
       from: f,
@@ -137,12 +151,15 @@ export class ReportsController {
       totals: {
         orders,
         total,
-        subtotal: totals._sum.subtotal ?? 0,
-        vat: totals._sum.vatAmount ?? 0,
-        discount: totals._sum.discount ?? 0,
+        subtotal: (totals._sum.subtotal ?? 0) - (rTotals._sum.subtotal ?? 0),
+        vat: (totals._sum.vatAmount ?? 0) - (rTotals._sum.vatAmount ?? 0),
+        discount: (totals._sum.discount ?? 0) - (rTotals._sum.discount ?? 0),
         averageTicket: orders ? Math.round(total / orders) : 0,
         voidedOrders: voided._count,
         voidedTotal: voided._sum.total ?? 0,
+        // المبيعات أعلاه صافية بعد طرح المرتجعات
+        refundOrders: rTotals._count,
+        refundTotal,
       },
       completeness: {
         // جهاز "غير مكتمل" للفترة: لديه طلبات معلّقة، أو لم يتزامن منذ نهاية الفترة (قد تكون لديه مبيعات)
@@ -154,7 +171,7 @@ export class ReportsController {
       },
       byChannel: byChannel.map((c) => {
         const p = providers.find((x) => x.id === c.deliveryProviderId);
-        const total = c._sum.total ?? 0;
+        const total = (c._sum.total ?? 0) - rByChannel.filter((r) => r.type === c.type && r.deliveryProviderId === c.deliveryProviderId).reduce((x, r) => x + (r._sum.total ?? 0), 0);
         return {
           type: c.type, providerId: c.deliveryProviderId, provider: p?.name ?? null, orders: c._count, total,
           commission: p ? Math.round((total * p.commissionBp) / 10000) : 0,
@@ -165,19 +182,19 @@ export class ReportsController {
       byCategory: byCategory.map((c) => ({ ...c, quantity: Number(c.quantity), netSales: Number(c.netSales) })),
       profit: {
         // صافي المبيعات قبل الضريبة وبعد الخصم − تكلفة المكونات المستهلكة
-        netSales: (totals._sum.total ?? 0) - (totals._sum.vatAmount ?? 0),
+        netSales: total - ((totals._sum.vatAmount ?? 0) - (rTotals._sum.vatAmount ?? 0)),
         cogs: Number(cogsRow[0]?.cogs ?? 0),
         // نسبة مبيعات الأصناف التي لها وصفة (التكلفة لا تشمل غيرها)
         recipeCoverage: itemsNet ? Number(coverageRow[0]?.covered ?? 0) / itemsNet : 0,
       },
-      byBranch: byBranch.map((b) => ({ id: b.branchId, name: name(branches, b.branchId), orders: b._count, total: b._sum.total ?? 0 })),
-      byUser: byUser.map((u) => ({ id: u.userId, name: name(users, u.userId), orders: u._count, total: u._sum.total ?? 0 })),
-      byMethod: byMethod.map((m) => ({ method: m.method, total: m._sum.amount ?? 0 })),
+      byBranch: byBranch.map((b) => ({ id: b.branchId, name: name(branches, b.branchId), orders: b._count, total: (b._sum.total ?? 0) - minus(rByBranch, 'branchId', b.branchId) })),
+      byUser: byUser.map((u) => ({ id: u.userId, name: name(users, u.userId), orders: u._count, total: (u._sum.total ?? 0) - minus(rByUser, 'userId', u.userId) })),
+      byMethod: byMethod.map((m) => ({ method: m.method, total: (m._sum.amount ?? 0) - (rByMethod.find((r) => r.method === m.method)?._sum.amount ?? 0) })),
       topProducts: byProduct.map((p) => ({
         id: p.productId,
         name: name(productNames, p.productId),
-        quantity: p._sum.quantity ?? 0,
-        netSales: p._sum.lineTotal ?? 0,
+        quantity: (p._sum.quantity ?? 0) - (rByProduct.find((r) => r.productId === p.productId)?._sum.quantity ?? 0),
+        netSales: (p._sum.lineTotal ?? 0) - (rByProduct.find((r) => r.productId === p.productId)?._sum.lineTotal ?? 0),
       })),
     };
   }

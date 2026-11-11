@@ -10,6 +10,7 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
       ['orders.pay', 'استلام الدفع'],
       ['orders.discount', 'منح خصم'],
       ['orders.void', 'إلغاء طلب'],
+      ['orders.refund', 'مرتجع من طلب مدفوع'],
       ['shift.open', 'فتح وردية'],
       ['shift.close', 'إغلاق وردية'],
       ['reports.x', 'تقرير الوردية في الكاشير'],

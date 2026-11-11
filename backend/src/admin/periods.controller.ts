@@ -33,20 +33,26 @@ export function monthRange(month: string) {
 /** ملخص مبيعات فرع لفترة (يُحفظ كلقطة عند الإقفال) */
 export async function salesSnapshot(prisma: PrismaService, branchId: string, start: Date, end: Date) {
   const where: Prisma.OrderWhereInput = { branchId, createdAt: { gte: start, lt: end } };
-  const [paid, voided, byMethod] = await Promise.all([
+  const [paid, voided, byMethod, refunds, refundByMethod] = await Promise.all([
     prisma.order.aggregate({ where: { ...where, status: 'PAID' }, _count: true, _sum: { total: true, subtotal: true, vatAmount: true, discount: true } }),
     prisma.order.aggregate({ where: { ...where, status: 'VOIDED' }, _count: true, _sum: { total: true } }),
     prisma.payment.groupBy({ by: ['method'], where: { order: { ...where, status: 'PAID' } }, _sum: { amount: true } }),
+    prisma.order.aggregate({ where: { ...where, status: 'REFUNDED' }, _count: true, _sum: { total: true, subtotal: true, vatAmount: true, discount: true } }),
+    prisma.payment.groupBy({ by: ['method'], where: { order: { ...where, status: 'REFUNDED' } }, _sum: { amount: true } }),
   ]);
+  // الأرقام صافية بعد المرتجعات (الإشعارات الدائنة) في نفس الفترة
+  const r = (k: 'total' | 'subtotal' | 'vatAmount' | 'discount') => refunds._sum[k] ?? 0;
   return {
     orders: paid._count,
-    total: paid._sum.total ?? 0,
-    subtotal: paid._sum.subtotal ?? 0,
-    vat: paid._sum.vatAmount ?? 0,
-    discount: paid._sum.discount ?? 0,
+    total: (paid._sum.total ?? 0) - r('total'),
+    subtotal: (paid._sum.subtotal ?? 0) - r('subtotal'),
+    vat: (paid._sum.vatAmount ?? 0) - r('vatAmount'),
+    discount: (paid._sum.discount ?? 0) - r('discount'),
     voidedOrders: voided._count,
     voidedTotal: voided._sum.total ?? 0,
-    byMethod: Object.fromEntries(byMethod.map((m) => [m.method, m._sum.amount ?? 0])),
+    refundOrders: refunds._count,
+    refundTotal: r('total'),
+    byMethod: Object.fromEntries(byMethod.map((m) => [m.method, (m._sum.amount ?? 0) - (refundByMethod.find((x) => x.method === m.method)?._sum.amount ?? 0)])),
   };
 }
 

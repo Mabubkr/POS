@@ -63,6 +63,7 @@ class ReceiptView extends StatelessWidget {
     const base = TextStyle(color: Colors.black, fontSize: 15, height: 1.35);
     const bold = TextStyle(color: Colors.black, fontSize: 15, fontWeight: FontWeight.bold, height: 1.35);
     final discount = order['discount'] as int;
+    final refund = order['status'] == 'REFUNDED';
 
     Widget row(String a, String b, {TextStyle style = base}) => Row(children: [
           Expanded(child: Text(a, style: style)),
@@ -100,13 +101,16 @@ class ReceiptView extends StatelessWidget {
         if (store.vatNumber != null) Text('الرقم الضريبي: ${store.vatNumber}', textAlign: TextAlign.center, style: base),
         if (store.crNumber != null) Text('س.ت: ${store.crNumber}', textAlign: TextAlign.center, style: base),
         const SizedBox(height: 6),
-        const Text('فاتورة ضريبية مبسّطة', textAlign: TextAlign.center, style: bold),
+        Text(refund ? 'إشعار دائن (مرتجع)' : 'فاتورة ضريبية مبسّطة', textAlign: TextAlign.center, style: bold),
+        if (refund && order['refundOfNumber'] != null)
+          Text('مرجع: الطلب رقم ${order['refundOfNumber']}', textAlign: TextAlign.center, style: base),
         dashed(),
         Text('طلب رقم ${order['orderNumber']}', textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black, fontSize: 28, fontWeight: FontWeight.bold)),
         row('النوع', '${_typeLabels[order['type']] ?? ''}${tableName != null ? ' — طاولة $tableName' : ''}'),
         row('التاريخ', date),
         row('الكاشير', cashierName),
+        if (refund && order['voidReason'] != null) row('السبب', '${order['voidReason']}'),
         if (order['invoiceCounter'] != null) row('رقم الفاتورة', '${order['invoiceCounter']}'),
         dashed(),
         for (final i in order['items'] as List) ...[
@@ -121,7 +125,7 @@ class ReceiptView extends StatelessWidget {
         row('الإجمالي شامل الضريبة', formatSar(order['total']),
             style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold)),
         for (final p in order['payments'] as List)
-          row('الدفع: ${_methodLabels[p['method']] ?? p['method']}', formatSar(p['amount'])),
+          row('${refund ? 'المُعاد' : 'الدفع'}: ${_methodLabels[p['method']] ?? p['method']}', formatSar(p['amount'])),
         const SizedBox(height: 10),
         Center(
           child: QrImageView(
@@ -133,7 +137,7 @@ class ReceiptView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        const Text('شكرًا لزيارتكم', textAlign: TextAlign.center, style: bold),
+        Text(refund ? 'تم رد المبلغ أعلاه للعميل' : 'شكرًا لزيارتكم', textAlign: TextAlign.center, style: bold),
       ]),
     );
   }
