@@ -1,0 +1,60 @@
+# بناء تطبيق الكاشير للآيباد ورفعه إلى TestFlight من خوادم ماك سحابية (لا يلزم جهاز ماك).
+#
+# الإعداد مرة واحدة بعد اعتماد حساب Apple Developer:
+#   1) في App Store Connect: أنشئ التطبيق بالمعرّف app.zimam.cashier، وأنشئ مفتاح API (Users and Access ← Integrations) بصلاحية App Manager.
+#   2) في Codemagic: اربط مستودع GitHub، ثم Team settings ← Integrations ← App Store Connect وأضف المفتاح باسم  zimam
+#   3) شغّل هذا المسار (Start new build ← ios-testflight). الشهادات وملفات التوقيع تُنشأ تلقائيًا.
+workflows:
+  # فحص سريع: هل يُبنى التطبيق على iOS؟ بدون توقيع، ولا يحتاج حساب Apple.
+  ios-check:
+    name: iPad build check (no Apple account)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Dependencies
+        script: cd cashier_app && flutter pub get
+      - name: Analyze
+        script: cd cashier_app && flutter analyze lib --no-fatal-infos --no-fatal-warnings
+      - name: Build (unsigned)
+        script: cd cashier_app && flutter build ios --release --no-codesign --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
+
+  ios-testflight:
+    name: iPad → TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      app_store_connect: zimam
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: app.zimam.cashier
+      vars:
+        SERVER_URL: https://pos-dili.onrender.com/api/v1
+    scripts:
+      - name: Dependencies
+        script: cd cashier_app && flutter pub get
+      - name: Signing
+        script: cd cashier_app && xcode-project use-profiles
+      - name: Build
+        script: |
+          cd cashier_app
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          flutter build ipa --release \
+            --build-number="$PROJECT_BUILD_NUMBER" \
+            --dart-define=SERVER_URL="$SERVER_URL" \
+            --dart-define=APP_VERSION="$VERSION ($PROJECT_BUILD_NUMBER)" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - cashier_app/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
