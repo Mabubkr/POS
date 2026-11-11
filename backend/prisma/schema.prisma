@@ -275,6 +275,24 @@ model Modifier {
   isActive  Boolean @default(true)
 
   group     ModifierGroup @relation(fields: [groupId], references: [id])
+  recipe    ModifierRecipeLine[]
+}
+
+/// وصفة الإضافة: ما يُخصم من المخزون عند اختيارها مع المنتج.
+///  - إضافة بكمية: itemId + quantity (مثل شوت إضافي = 18 جم بن)
+///  - استبدال: replacesItemId محدد ⇒ كمية ذلك المكوّن في وصفة المنتج تُخصم من itemId بدلًا منه (مثل حليب شوفان بدل الحليب العادي)
+model ModifierRecipeLine {
+  id             String  @id @default(uuid()) @db.Uuid
+  modifierId     String  @db.Uuid
+  itemId         String  @db.Uuid
+  quantity       Decimal @default(0) @db.Decimal(18, 4)
+  replacesItemId String? @db.Uuid
+
+  modifier       Modifier       @relation(fields: [modifierId], references: [id], onDelete: Cascade)
+  item           InventoryItem  @relation("ModifierRecipeItem", fields: [itemId], references: [id])
+  replaces       InventoryItem? @relation("ModifierRecipeReplaces", fields: [replacesItemId], references: [id])
+
+  @@unique([modifierId, itemId])
 }
 
 model ProductModifierGroup {
@@ -541,6 +559,8 @@ model InventoryItem {
   levels         StockLevel[]
   movements      StockMovement[]
   recipeUses     RecipeLine[]
+  modifierRecipeUses     ModifierRecipeLine[] @relation("ModifierRecipeItem")
+  modifierRecipeReplaces ModifierRecipeLine[] @relation("ModifierRecipeReplaces")
   productionOutputs ProductionRecipe[] @relation("ProductionOutput")
   productionInputs  ProductionRecipeLine[]
 

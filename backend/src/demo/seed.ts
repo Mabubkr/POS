@@ -31,6 +31,11 @@ const RAW: Raw[] = [
   ['أكواب ورقية', 'تغليف', 'حبة', 'كرتون 1000', 1000, 180, 500],
   ['أغطية أكواب', 'تغليف', 'حبة', 'كرتون 1000', 1000, 90, 500],
   ['مياه صغيرة', 'مشروبات', 'حبة', 'كرتون 40', 40, 12, 40],
+  ['حليب شوفان', 'ألبان', 'مل', 'كرتون 6 لتر', 6000, 78, 3000],
+  ['حليب لوز', 'ألبان', 'مل', 'كرتون 6 لتر', 6000, 84, 3000],
+  ['سيرب فانيلا', 'نكهات', 'مل', 'عبوة 750 مل', 750, 38, 500],
+  ['سيرب بندق', 'نكهات', 'مل', 'عبوة 750 مل', 750, 38, 500],
+  ['صوص كراميل', 'نكهات', 'مل', 'عبوة 1 لتر', 1000, 42, 500],
 ];
 // المحضّرات داخليًا: [الاسم، التصنيف، الوحدة، الناتج القياسي، المكونات]
 type Prep = [string, string, string, number, [string, number][]];
@@ -78,9 +83,9 @@ const MENU_INFO: Record<string, [number, string]> = {
 };
 const SUPPLIERS: [string, string[]][] = [
   ['محمصة البن المختص', ['بن إسبريسو', 'بن قهوة سعودية']],
-  ['شركة الألبان الطازجة', ['حليب كامل الدسم', 'حليب مكثف محلى', 'كريمة خفق', 'جبن ماسكاربوني']],
+  ['شركة الألبان الطازجة', ['حليب كامل الدسم', 'حليب مكثف محلى', 'كريمة خفق', 'جبن ماسكاربوني', 'حليب شوفان', 'حليب لوز']],
   ['مخابز الصباح', ['كروسان مجمد', 'كوكيز جاهز', 'بسكويت أصابع']],
-  ['توزيع مستلزمات المقاهي', ['بودرة ماتشا', 'شاي أسود', 'هيل', 'سكر', 'ثلج', 'أكواب ورقية', 'أغطية أكواب', 'مياه صغيرة']],
+  ['توزيع مستلزمات المقاهي', ['سيرب فانيلا', 'سيرب بندق', 'صوص كراميل', 'بودرة ماتشا', 'شاي أسود', 'هيل', 'سكر', 'ثلج', 'أكواب ورقية', 'أغطية أكواب', 'مياه صغيرة']],
 ];
 
 const sar = (x: number) => Math.round(x * 100);
@@ -171,7 +176,19 @@ export async function seedCoffeeDemo(
     modifiers: { create: [{ name: 'شوت إسبريسو إضافي', price: sar(4) }, { name: 'نكهة فانيلا', price: sar(2) }, { name: 'نكهة بندق', price: sar(2) }, { name: 'صوص كراميل', price: sar(2) }] } } });
   const sugar = await prisma.modifierGroup.create({ data: { companyId: C, name: 'السكر', minSelect: 0, maxSelect: 1,
     modifiers: { create: [{ name: 'بدون سكر', price: 0 }, { name: 'سكر خفيف', price: 0 }, { name: 'سكر عادي', price: 0 }] } } });
-  const products: { id: string; name: string; price: number; weight: number }[] = [];
+  // وصفات الإضافات: الحليب البديل يحل محل الحليب العادي بكمية وصفة المنتج، والباقي يُضاف بكميته
+  const modByName = new Map((await prisma.modifier.findMany({ where: { groupId: { in: [milk.id, extras.id] } } })).map((m) => [m.name, m]));
+  const MOD_RECIPES: [string, string, number | 'replace'][] = [
+    ['حليب شوفان', 'حليب شوفان', 'replace'], ['حليب لوز', 'حليب لوز', 'replace'],
+    ['شوت إسبريسو إضافي', 'بن إسبريسو', 18], ['نكهة فانيلا', 'سيرب فانيلا', 15], ['نكهة بندق', 'سيرب بندق', 15], ['صوص كراميل', 'صوص كراميل', 15],
+  ];
+  for (const [mod, it, q] of MOD_RECIPES) {
+    await stock.setModifierRecipe(C, modByName.get(mod)!.id, [q === 'replace'
+      ? { itemId: idOf(it), replacesItemId: idOf('حليب كامل الدسم') }
+      : { itemId: idOf(it), quantity: String(q) }]);
+  }
+  const saleMods = MOD_RECIPES.map(([mod]) => modByName.get(mod)!);
+  const products: { id: string; name: string; price: number; weight: number; mods: boolean }[] = [];
   for (const [i, m] of MENU.entries()) {
     const p = await prisma.product.create({ data: {
       companyId: C, categoryId: menuCats.get(m[1])!, name: m[0], price: sar(m[2]), sortOrder: i,
@@ -183,7 +200,7 @@ export async function seedCoffeeDemo(
     } else if (m[1] === 'شاي' || m[0] === 'قهوة سعودية') {
       await prisma.productModifierGroup.create({ data: { productId: p.id, groupId: sugar.id } });
     }
-    products.push({ id: p.id, name: m[0], price: sar(m[2]), weight: m[3] });
+    products.push({ id: p.id, name: m[0], price: sar(m[2]), weight: m[3], mods: m[5] });
   }
 
   // ═════════════ الموردون ═════════════
@@ -198,11 +215,14 @@ export async function seedCoffeeDemo(
   // ═════════════ الاستهلاك اليومي المتوقع (لتحديد كميات الشراء) ═════════════
   const totalW = products.reduce((s, p) => s + p.weight, 0);
   const AVG_ITEMS = 1.8;
+  const MOD_RATE = 0.3;
   const usage = (ordersPerDay: number) => {
     const u = new Map<string, number>();
     for (const m of MENU) {
       const sold = (ordersPerDay * AVG_ITEMS * m[3]) / totalW;
       for (const [n, q] of m[4]) u.set(n, (u.get(n) ?? 0) + q * sold);
+      // نحو 30% من مشروبات القهوة تُطلب مع إضافة، موزعة بالتساوي على الإضافات الست
+      if (m[5]) for (const [, it, q] of MOD_RECIPES) u.set(it, (u.get(it) ?? 0) + (q === 'replace' ? 200 : q) * sold * (MOD_RATE / MOD_RECIPES.length));
     }
     return u;
   };
@@ -280,12 +300,13 @@ export async function seedCoffeeDemo(
       const type = pick<'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'>([['DINE_IN', 25], ['TAKEAWAY', 55], ['DELIVERY', 20]]);
       const provider = type === 'DELIVERY' ? pick<(typeof providers)[number] | null>([[providers[0], 50], [providers[1], 35], [null, 15]]) : null;
       const n = pick([[1, 45], [2, 35], [3, 15], [4, 5]]);
-      const lines: { p: (typeof products)[number]; q: number; unit: number }[] = [];
+      const lines: { p: (typeof products)[number]; q: number; unit: number; mod?: (typeof saleMods)[number] }[] = [];
       for (let j = 0; j < n; j++) {
         const p = pick(products.map((x) => [x, x.weight] as [typeof x, number]));
-        const unit = provider ? Math.round((p.price * (10000 + provider.markupBp)) / 10000) : p.price;
-        const ex = lines.find((l) => l.p.id === p.id);
-        if (ex) ex.q++; else lines.push({ p, q: 1, unit });
+        const mod = p.mods && rnd() < MOD_RATE ? saleMods[Math.floor(rnd() * saleMods.length)] : undefined;
+        const unit = (provider ? Math.round((p.price * (10000 + provider.markupBp)) / 10000) : p.price) + (mod?.price ?? 0);
+        const ex = lines.find((l) => l.p.id === p.id && l.mod?.id === mod?.id);
+        if (ex) ex.q++; else lines.push({ p, q: 1, unit, mod });
       }
       const items = lines.map((l) => ({ ...l, net: Math.round((l.unit * l.q * 10000) / 11500) }));
       const net = items.reduce((s, i) => s + i.net, 0);
@@ -302,7 +323,8 @@ export async function seedCoffeeDemo(
         orderNumber: k + 1, type, status: voided ? 'VOIDED' : 'PAID', subtotal, discount, discountById: discount ? U : null,
         vatAmount: vat, total, createdAt: created, paidAt: created, syncedAt: created, deliveryProviderId: provider?.id ?? null,
         voidedById: voided ? U : null, voidReason: voided ? 'طلب خاطئ' : null, voidedAt: voided ? created : null,
-        items: { create: items.map((i) => ({ id: randomUUID(), productId: i.p.id, nameSnapshot: i.p.name, quantity: i.q, unitPrice: i.unit, taxRateBp: 1500, lineTotal: i.net })) },
+        items: { create: items.map((i) => ({ id: randomUUID(), productId: i.p.id, nameSnapshot: i.p.name, quantity: i.q, unitPrice: i.unit, taxRateBp: 1500, lineTotal: i.net,
+          modifiers: i.mod ? [{ id: i.mod.id, name: i.mod.name, price: i.mod.price }] : undefined })) },
         payments: voided ? undefined : { create: [{ id: randomUUID(), method: provider ? 'ONLINE' : pick<'CASH' | 'CARD'>([['CASH', 25], ['CARD', 75]]), amount: total, createdAt: created }] },
       } });
       // خصم المكونات بنفس آلية المزامنة من الكاشير

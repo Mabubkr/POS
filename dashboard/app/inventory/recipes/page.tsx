@@ -16,18 +16,30 @@ interface Recipe {
   lines: { itemId: string; name: string; baseUnit: string; quantity: string; unitCost: string; cost: number }[];
 }
 
+interface ModLine { itemId: string; name?: string; baseUnit?: string; quantity: string; replacesItemId: string | null; replacesName?: string | null; cost?: number | null }
+interface ModRecipe {
+  modifierId: string; name: string; group: string; groupId: string; products: number; price: number; netPrice: number;
+  lines: ModLine[]; cost: number; costPercent: number | null;
+}
+
 export default function RecipesPage() {
   const [list, setList] = useState<Recipe[]>([]);
   const [items, setItems] = useState<InvItem[]>([]);
   const [edit, setEdit] = useState<{ productId: string; name: string; lines: { itemId: string; quantity: string }[] } | null>(null);
   const [filter, setFilter] = useState<'all' | 'missing'>('all');
+  const [tab, setTab] = useState<'products' | 'modifiers'>('products');
+  const [mods, setMods] = useState<ModRecipe[]>([]);
+  const [editMod, setEditMod] = useState<{ modifierId: string; name: string; lines: ModLine[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [r, i] = await Promise.all([api<Recipe[]>('/admin/inventory/recipes'), api<InvItem[]>('/admin/inventory/items')]);
+      const [r, i, m] = await Promise.all([
+        api<Recipe[]>('/admin/inventory/recipes'), api<InvItem[]>('/admin/inventory/items'), api<ModRecipe[]>('/admin/inventory/modifier-recipes'),
+      ]);
       setList(r);
       setItems(i);
+      setMods(m);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -46,6 +58,27 @@ export default function RecipesPage() {
     }
   }
 
+  async function saveMod() {
+    if (!editMod) return;
+    setError(null);
+    try {
+      await put(`/admin/inventory/modifier-recipes/${editMod.modifierId}`, {
+        lines: editMod.lines
+          .filter((l) => l.itemId && (l.replacesItemId || Number(l.quantity) > 0))
+          .map((l) => (l.replacesItemId ? { itemId: l.itemId, replacesItemId: l.replacesItemId } : { itemId: l.itemId, quantity: l.quantity })),
+      });
+      setEditMod(null);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  const setLine = (i: number, patch: Partial<ModLine>) => editMod && setEditMod({ ...editMod, lines: editMod.lines.map((l, k) => (k === i ? { ...l, ...patch } : l)) });
+  const active = items.filter((i) => i.isActive);
+  const unitOf = (id: string) => items.find((i) => i.id === id)?.baseUnit ?? '';
+  const modRows = mods.filter((m) => filter === 'all' || !m.lines.length);
+  const describe = (l: ModLine) => (l.replacesItemId ? `${l.name} بدل ${l.replacesName}` : `${l.name} ${Number(l.quantity)} ${l.baseUnit}`);
+
   const rows = list.filter((r) => filter === 'all' || !r.lines.length);
   const tone = (p: number | null) => (p == null ? '' : p > 40 ? 'b-err' : p > 32 ? 'b-warn' : 'b-ok');
 
@@ -55,14 +88,49 @@ export default function RecipesPage() {
         الوصفة تحدد المكونات التي تُخصم من مخزون الفرع تلقائيًا مع كل صنف مُباع، وتحسب تكلفة الطبق ونسبتها من سعر البيع
         (بمتوسط التكلفة الحالي).
       </p>
+      <div className="tabs">
+        <button className={`tab ${tab === 'products' ? 'on' : ''}`} onClick={() => setTab('products')}>وصفات المنتجات</button>
+        <button className={`tab ${tab === 'modifiers' ? 'on' : ''}`} onClick={() => setTab('modifiers')}>وصفات الإضافات</button>
+      </div>
       <div className="toolbar">
         <div className="seg">
-          <button className={`btn small ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>الكل ({list.length})</button>
-          <button className={`btn small ${filter === 'missing' ? 'on' : ''}`} onClick={() => setFilter('missing')}>بدون وصفة ({list.filter((r) => !r.lines.length).length})</button>
+          <button className={`btn small ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>الكل ({tab === 'products' ? list.length : mods.length})</button>
+          <button className={`btn small ${filter === 'missing' ? 'on' : ''}`} onClick={() => setFilter('missing')}>
+            بدون وصفة ({tab === 'products' ? list.filter((r) => !r.lines.length).length : mods.filter((m) => !m.lines.length).length})
+          </button>
         </div>
       </div>
-      <ErrorBox error={edit ? null : error} />
-      <div className="card">
+      <ErrorBox error={edit || editMod ? null : error} />
+      {tab === 'modifiers' && (
+        <>
+          <p className="muted small">
+            وصفة الإضافة تُخصم مع كل مرة تُختار فيها مع منتج. «يُضاف» يخصم كمية ثابتة (شوت إضافي = 18 جم بن)،
+            و«يستبدل» يخصم الصنف البديل بنفس كمية المكوّن في وصفة المنتج بدلًا منه (حليب شوفان بدل الحليب العادي).
+            الخيارات التي لا تغيّر المخزون (مثل «بدون سكر») تُترك بلا وصفة.
+          </p>
+          <div className="card">
+            <table>
+              <thead><tr><th>الإضافة</th><th>المجموعة</th><th>السعر (قبل الضريبة)</th><th>ما يُخصم من المخزون</th><th>التكلفة</th><th>نسبة التكلفة</th><th></th></tr></thead>
+              <tbody>
+                {modRows.map((m) => (
+                  <tr key={m.modifierId}>
+                    <td><strong>{m.name}</strong></td>
+                    <td className="small">{m.group}{m.products === 0 && <span className="faint"> (غير مربوطة بمنتج)</span>}</td>
+                    <td>{m.price ? sar(m.netPrice) : <span className="muted">مجانًا</span>}</td>
+                    <td className="small">{m.lines.map(describe).join('، ') || <span className="muted">—</span>}</td>
+                    <td>{!m.lines.length ? '—' : m.lines.every((l) => l.replacesItemId) ? <span className="muted small">حسب المنتج</span> : sar(m.cost)}</td>
+                    <td>{m.costPercent != null ? <span className={`badge ${tone(m.costPercent)}`}>{m.costPercent}%</span> : '—'}</td>
+                    <td><button className="btn small" onClick={() => setEditMod({ modifierId: m.modifierId, name: `${m.group}: ${m.name}`, lines: m.lines.map((l) => ({ ...l, quantity: String(Number(l.quantity)) })) })}>
+                      {m.lines.length ? 'تعديل' : 'إضافة وصفة'}</button></td>
+                  </tr>
+                ))}
+                {!modRows.length && <tr><td colSpan={7} className="empty">{mods.length ? 'كل الإضافات لها وصفات' : 'لا توجد إضافات — أنشئها من المنيو ← الإضافات'}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {tab === 'products' && <div className="card">
         <table>
           <thead><tr><th>الصنف</th><th>سعر البيع (قبل الضريبة)</th><th>المكونات</th><th>تكلفة الطبق</th><th>نسبة التكلفة</th><th></th></tr></thead>
           <tbody>
@@ -79,7 +147,50 @@ export default function RecipesPage() {
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
+
+      {editMod && (
+        <Modal size="wide" title={`وصفة الإضافة — ${editMod.name}`} onClose={() => setEditMod(null)}
+          footer={<><ErrorBox error={error} /><button className="btn" onClick={() => setEditMod(null)}>إلغاء</button><button className="btn primary" onClick={saveMod}>حفظ</button></>}>
+          <table className="lines">
+            <thead><tr><th>الصنف المخصوم</th><th>الطريقة</th><th>الكمية / المكوّن المستبدَل</th><th></th></tr></thead>
+            <tbody>
+              {editMod.lines.map((l, i) => (
+                <tr key={i}>
+                  <td>
+                    <select value={l.itemId} onChange={(e) => setLine(i, { itemId: e.target.value })}>
+                      <option value="">— اختر —</option>
+                      {active.map((it) => <option key={it.id} value={it.id}>{it.name} ({it.baseUnit})</option>)}
+                    </select>
+                  </td>
+                  <td>
+                    <select value={l.replacesItemId != null ? 'replace' : 'add'} onChange={(e) => setLine(i, e.target.value === 'replace' ? { replacesItemId: '', quantity: '0' } : { replacesItemId: null })}>
+                      <option value="add">يُضاف بكمية ثابتة</option>
+                      <option value="replace">يستبدل مكوّنًا في وصفة المنتج</option>
+                    </select>
+                  </td>
+                  <td>
+                    {l.replacesItemId != null ? (
+                      <select value={l.replacesItemId} onChange={(e) => setLine(i, { replacesItemId: e.target.value })}>
+                        <option value="">— المكوّن الذي يحل محله —</option>
+                        {active.filter((it) => it.id !== l.itemId).map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
+                      </select>
+                    ) : (
+                      <div className="unit-select">
+                        <input dir="ltr" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                        <span className="muted small">{unitOf(l.itemId)}</span>
+                      </div>
+                    )}
+                  </td>
+                  <td><button className="btn small ghost" aria-label="حذف السطر" onClick={() => setEditMod({ ...editMod, lines: editMod.lines.filter((_, k) => k !== i) })}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button className="btn small mt" onClick={() => setEditMod({ ...editMod, lines: [...editMod.lines, { itemId: '', quantity: '', replacesItemId: null }] })}>+ سطر</button>
+          <p className="muted small">عند «يستبدل»: إن لم تحتوِ وصفة المنتج على المكوّن المستبدَل فلا يُخصم شيء لهذا السطر.</p>
+        </Modal>
+      )}
 
       {edit && (
         <Modal size="wide" title={`وصفة: ${edit.name}`} onClose={() => setEdit(null)}

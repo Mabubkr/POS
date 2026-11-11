@@ -124,6 +124,15 @@ class CompleteDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => CompleteLineDto) lines: CompleteLineDto[];
 }
 
+class ModifierRecipeLineDto {
+  @IsUUID() itemId: string;
+  @IsOptional() @IsNumberString() quantity?: string;
+  @IsOptional() @IsUUID() replacesItemId?: string;
+}
+class ModifierRecipeDto {
+  @IsArray() @ValidateNested({ each: true }) @Type(() => ModifierRecipeLineDto) lines: ModifierRecipeLineDto[];
+}
+
 class RecipeDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => QtyLineDto) lines: QtyLineDto[];
 }
@@ -295,6 +304,19 @@ export class InventoryController {
   @Put('recipes/:productId')
   setRecipe(@CurrentAdmin() a: AdminContext, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: RecipeDto) {
     return this.stock.setRecipe(a.companyId, productId, dto.lines);
+  }
+
+  /** وصفات الإضافات: ما يُخصم من المخزون عند اختيار الإضافة مع المنتج */
+  @RequirePermission('recipes.manage')
+  @Get('modifier-recipes')
+  modifierRecipes(@CurrentAdmin() a: AdminContext) {
+    return this.stock.modifierRecipes(a.companyId);
+  }
+
+  @RequirePermission('recipes.manage')
+  @Put('modifier-recipes/:modifierId')
+  setModifierRecipe(@CurrentAdmin() a: AdminContext, @Param('modifierId', ParseUUIDPipe) modifierId: string, @Body() dto: ModifierRecipeDto) {
+    return this.stock.setModifierRecipe(a.companyId, modifierId, dto.lines);
   }
 
   // ───────────── الموردون ─────────────
