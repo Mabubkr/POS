@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { sellerOf } from '../org/seller';
+import { businessDateOf } from '../org/business-day';
+import { BusinessDayService } from '../days/business-day.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { StockService } from '../inventory/stock.service';
@@ -17,7 +19,18 @@ export class SyncService {
     private readonly prisma: PrismaService,
     private readonly zatca: ZatcaService,
     private readonly stock: StockService,
+    private readonly days: BusinessDayService,
   ) {}
+
+  private cutoffCache = new Map<string, { v: number; at: number }>();
+  /** بداية يوم العمل للمنشأة (تُحفظ دقيقة واحدة) */
+  private async cutoffOf(companyId: string) {
+    const c = this.cutoffCache.get(companyId);
+    if (c && Date.now() - c.at < 60_000) return c.v;
+    const v = (await this.prisma.company.findUnique({ where: { id: companyId }, select: { dayCutoffMinutes: true } }))?.dayCutoffMinutes ?? 240;
+    this.cutoffCache.set(companyId, { v, at: Date.now() });
+    return v;
+  }
 
   /**
    * المنيو الكامل للفرع: السحابة هي المرجع للمنيو والأسعار.
@@ -71,6 +84,7 @@ export class SyncService {
       store: {
         companyName: sellerOf(branch).name, // البائع القانوني
         brandName: branch.company.name, // العلامة التجارية
+        dayCutoffMinutes: branch.company.dayCutoffMinutes, // بداية يوم العمل
         logoUrl: branch.company.logoUrl,
         vatNumber: sellerOf(branch).vatNumber,
         crNumber: sellerOf(branch).crNumber,
@@ -108,6 +122,7 @@ export class SyncService {
    * فيستطيع الجهاز إعادة المحاولة بأمان عند انقطاع الاتصال.
    */
   async push(device: DeviceContext, dto: SyncPushDto) {
+    const cutoff = await this.cutoffOf(device.companyId);
     for (const s of dto.shifts) {
       const owner = await this.prisma.shift.findUnique({
         where: { id: s.id },
@@ -130,15 +145,17 @@ export class SyncService {
           userId: s.userId,
           openedAt: new Date(s.openedAt),
           openingCash: s.openingCash,
+          businessDate: businessDateOf(new Date(s.openedAt), cutoff),
           ...data,
         },
         update: data,
       });
+      if (!owner) await this.days.touch(device.companyId, device.branchId, businessDateOf(new Date(s.openedAt), cutoff));
     }
 
     const orders: OrderSyncResult[] = [];
     for (const o of dto.orders) {
-      orders.push(await this.pushOrder(device, o));
+      orders.push(await this.pushOrder(device, o, cutoff));
     }
 
     // حالة مزامنة الجهاز: ما بقي عليه بعد هذه الدفعة (يظهر في لوحة التحكم وعند إقفال الفترة)
@@ -192,10 +209,11 @@ export class SyncService {
   private async pushOrder(
     device: DeviceContext,
     o: SyncOrderDto,
+    cutoff: number,
   ): Promise<OrderSyncResult> {
     const existing = await this.prisma.order.findUnique({
       where: { id: o.id },
-      select: { id: true, deviceId: true, status: true },
+      select: { id: true, deviceId: true, status: true, businessDate: true },
     });
 
     if (existing) {
@@ -204,7 +222,7 @@ export class SyncService {
       }
       // الطلب موجود: نسمح فقط بتحديث الحالة (مثلًا OPEN → PAID أو VOIDED)
       if (existing.status !== o.status) {
-        const lateSync = await this.inClosedPeriod(device.branchId, new Date(o.createdAt));
+        const lateSync = await this.inClosedPeriod(device.branchId, new Date(existing.businessDate.getTime() + 9 * 3600_000));
         await this.prisma.$transaction([
           this.prisma.payment.deleteMany({ where: { orderId: o.id } }),
           this.prisma.order.update({
@@ -226,6 +244,7 @@ export class SyncService {
         ]);
         await this.zatca.onOrderSynced(o.id); // إشعار دائن عند الإلغاء
         await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
+        await this.days.afterOrderChange(device.companyId, device.branchId, existing.businessDate, false);
         return { id: o.id, result: 'accepted' };
       }
       return { id: o.id, result: 'duplicate' };
@@ -238,7 +257,13 @@ export class SyncService {
       if (issue) return { id: o.id, result: 'rejected', reason: issue };
     }
 
-    const lateSync = await this.inClosedPeriod(device.branchId, new Date(o.createdAt));
+    // يوم العمل = يوم الوردية (وردية الليل كلها ليوم واحد)، وإلا من وقت الطلب
+    const shift = o.shiftId
+      ? await this.prisma.shift.findFirst({ where: { id: o.shiftId, branchId: device.branchId }, select: { businessDate: true } })
+      : null;
+    const businessDate = shift?.businessDate ?? businessDateOf(new Date(o.createdAt), cutoff);
+    // الشهر يُقفل بأيام العمل: ظهر يوم العمل بتوقيت الرياض يقع داخل حدود شهره
+    const lateSync = await this.inClosedPeriod(device.branchId, new Date(businessDate.getTime() + 9 * 3600_000));
     try {
       await this.prisma.order.create({
         data: {
@@ -272,6 +297,7 @@ export class SyncService {
           restock: o.status === 'REFUNDED' && o.restock === true,
           deliveryProviderId: o.deliveryProviderId,
           lateSync,
+          businessDate,
           items: {
             create: o.items.map((i) => ({
               id: i.id,
@@ -290,6 +316,7 @@ export class SyncService {
       });
       await this.zatca.onOrderSynced(o.id); // إصدار الفاتورة الإلكترونية
       await this.stock.onOrderSynced(o.id); // خصم مكونات الوصفات من المخزون
+      await this.days.afterOrderChange(device.companyId, device.branchId, businessDate, true);
       return { id: o.id, result: 'accepted' };
     } catch (e) {
       // جهازان أو طلبان متزامنان بنفس المعرّف: الأول فاز، والثاني تكرار

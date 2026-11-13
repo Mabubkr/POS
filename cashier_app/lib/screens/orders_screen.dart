@@ -36,7 +36,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _load() async {
     final now = DateTime.now();
-    final startOfDay = DateTime(now.year, now.month, now.day).subtract(Duration(days: _days - 1)).toUtc().toIso8601String();
+    // بداية يوم العمل (4:00 ص افتراضيًا): بعد منتصف الليل وقبلها يبقى اليوم السابق
+    final cutoff = widget.sync.menu?.store.dayCutoffMinutes ?? 240;
+    var dayStart = DateTime(now.year, now.month, now.day).add(Duration(minutes: cutoff));
+    if (now.isBefore(dayStart)) dayStart = dayStart.subtract(const Duration(days: 1));
+    final startOfDay = dayStart.subtract(Duration(days: _days - 1)).toUtc().toIso8601String();
     final orders = await widget.sync.db.ordersSince(startOfDay);
     if (!mounted) return;
     setState(() {

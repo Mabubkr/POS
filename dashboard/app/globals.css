@@ -862,3 +862,9 @@ td code, .nowrap, td.date { white-space: nowrap; }
 @keyframes qmUp { from { transform: translateY(40px); opacity: .5; } to { transform: none; opacity: 1; } }
 @keyframes qmFade { from { opacity: 0; } to { opacity: 1; } }
 @media (min-width: 760px) { .qm-sheet-bg { align-items: center; } .qm-sheet { border-radius: 18px; max-width: 520px; } }
+
+/* نهاية اليوم */
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--surface-2); }
+table.kv th { text-align: start; font-weight: 500; color: var(--muted); width: 48%; }
+.kpi.plain { display: flex; flex-direction: column; gap: 4px; }

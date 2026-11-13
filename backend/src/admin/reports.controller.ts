@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { branchSql, resolveBranches } from '../org/branch-filter';
+import { businessDateOf, cutoffLabel, dateOnly, dayBounds, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 
@@ -27,17 +28,20 @@ export class ReportsController {
     // الفرع أو المنطقة أو نوع الملكية أو شركة الامتياز → قائمة فروع
     const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
     const day = /^\d{4}-\d{2}-\d{2}$/;
-    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    // الفترة بأيام العمل (يوم العمل يبدأ من بداية اليوم في إعدادات المنشأة، 4:00 ص افتراضيًا)
+    const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { dayCutoffMinutes: true } });
+    const today = ymd(businessDateOf(new Date(), co.dayCutoffMinutes));
     const f = from ?? today;
     const t = to ?? today;
     if (!day.test(f) || !day.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
-    // حدود اليوم بتوقيت الرياض (UTC+3)
-    const start = new Date(`${f}T00:00:00+03:00`);
-    const end = new Date(new Date(`${t}T00:00:00+03:00`).getTime() + 24 * 3600_000);
+    const fromDate = dateOnly(f);
+    const toDate = dateOnly(t);
+    // نهاية الفترة بالوقت الفعلي (لفحص اكتمال مزامنة الأجهزة)
+    const end = dayBounds(toDate, co.dayCutoffMinutes).end;
 
     const base: Prisma.OrderWhereInput = {
       companyId: a.companyId,
-      createdAt: { gte: start, lt: end },
+      businessDate: { gte: fromDate, lte: toDate },
       ...(ids ? { branchId: { in: ids } } : {}),
     };
     const paid: Prisma.OrderWhereInput = { ...base, status: 'PAID' };
@@ -95,14 +99,13 @@ export class ReportsController {
     // "createdAt" مخزّن كتوقيت UTC بدون منطقة زمنية؛ نحوّل حدود الفترة إلى UTC صراحةً
     // حتى لا تتأثر النتائج بإعداد المنطقة الزمنية لخادم PostgreSQL
     const daily = await this.prisma.$queryRaw<{ day: string; orders: number; total: number }[]>`
-      SELECT to_char("createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM-DD') AS day,
+      SELECT to_char("businessDate", 'YYYY-MM-DD') AS day,
              COUNT(*) FILTER (WHERE status = 'PAID')::int AS orders,
              COALESCE(SUM(CASE WHEN status = 'REFUNDED' THEN -total ELSE total END), 0)::int AS total
       FROM "Order"
       WHERE "companyId" = ${a.companyId}::uuid
         AND status IN ('PAID', 'REFUNDED')
-        AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-        AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        AND "businessDate" BETWEEN ${f}::date AND ${t}::date
         ${branchSql(ids)}
       GROUP BY 1 ORDER BY 1`;
 
@@ -113,15 +116,13 @@ export class ReportsController {
       FROM "Order"
       WHERE "companyId" = ${a.companyId}::uuid
         AND status IN ('PAID', 'REFUNDED')
-        AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-        AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        AND "businessDate" BETWEEN ${f}::date AND ${t}::date
         ${branchSql(ids)}
       GROUP BY 1 ORDER BY 1`;
 
     // ── التصنيفات + تكلفة المبيعات الفعلية (من استهلاك الوصفات) لنفس الطلبات
     const rangeSql = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status IN ('PAID', 'REFUNDED')
-        AND o."createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-        AND o."createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        AND o."businessDate" BETWEEN ${f}::date AND ${t}::date
         ${branchSql(ids, 'o."branchId"')}`;
     const SIGN = Prisma.sql`(CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END)`;
     const [byCategory, cogsRow, coverageRow] = await Promise.all([
@@ -154,6 +155,7 @@ export class ReportsController {
     return {
       from: f,
       to: t,
+      dayStart: cutoffLabel(co.dayCutoffMinutes),
       totals: {
         orders,
         total,

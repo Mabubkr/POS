@@ -276,6 +276,8 @@ async function main() {
       const id = randomUUID();
       await prisma.order.create({ data: {
         id, companyId: C, branchId, deviceId, userId: cashiers[Math.floor(rnd() * cashiers.length)].id,
+        // يوم العمل يبدأ 4:00 ص بتوقيت الرياض
+        businessDate: new Date(`${new Date(created.getTime() - 3600_000).toISOString().slice(0, 10)}T00:00:00Z`),
         orderNumber: k + 1, type, status: voided ? 'VOIDED' : 'PAID', subtotal, discount, discountById: discount ? U : null,
         vatAmount: vat, total, createdAt: created, paidAt: created, syncedAt: created, deliveryProviderId: provider?.id ?? null,
         voidedById: voided ? U : null, voidReason: voided ? 'طلب خاطئ' : null, voidedAt: voided ? created : null,

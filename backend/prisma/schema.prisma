@@ -38,6 +38,8 @@ model Company {
   maxUsers   Int?     // مستخدمو لوحة التحكم النشطون
   isDemo     Boolean  @default(false) // شركة تجريبية من رابط الديمو
   menuNote   String?  // ملاحظة أسفل المنيو الإلكتروني (مثل: الأسعار شاملة الضريبة)
+  // بداية يوم العمل بالدقائق بعد منتصف الليل (240 = 4:00 ص): مبيعات ما بعد منتصف الليل تتبع اليوم السابق
+  dayCutoffMinutes Int @default(240)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -421,12 +423,15 @@ model Shift {
   openingCash  Int
   closingCash  Int?      // النقد المعدود فعليًا عند الإغلاق
   expectedCash Int?      // المحسوب من المبيعات النقدية
+  // يوم العمل = يوم فتح الوردية (بعد إزاحة بداية اليوم)، فوردية الليل كلها تتبع يومًا واحدًا
+  businessDate DateTime  @db.Date
 
   branch       Branch    @relation(fields: [branchId], references: [id])
   user         User      @relation(fields: [userId], references: [id])
   orders       Order[]
 
   @@index([branchId, openedAt])
+  @@index([branchId, businessDate])
 }
 
 // ───────────────────────── الطلبات والفواتير ─────────────────────────
@@ -490,6 +495,8 @@ model Order {
   restock        Boolean  @default(false) // المرتجع يُعاد للمخزون (منتج مغلّف لم يُستهلك)
   // وصل بعد إقفال الفترة التي يتبع لها (يظهر كتسوية متأخرة ولا يغيّر أرقام الفترة المقفلة)
   lateSync       Boolean  @default(false)
+  // يوم العمل: يوم ورديته، أو من وقت الطلب إن لم تكن له وردية
+  businessDate   DateTime @db.Date
   deliveryProviderId String? @db.Uuid
 
   branch      Branch      @relation(fields: [branchId], references: [id])
@@ -505,6 +512,25 @@ model Order {
   @@index([companyId, branchId, createdAt])
   @@index([zatcaStatus])
   @@index([companyId, lateSync])
+  @@index([companyId, businessDate])
+}
+
+/// يوم العمل لكل فرع: يُفتح مع أول وردية، ويُقفل تلقائيًا بعد نهايته وإغلاق كل وردياته ومزامنة أجهزته.
+/// الأرقام المحفوظة هي مرجع الترحيل اليومي (SAP لاحقًا)؛ ما يصل بعد الإقفال يُعاد حسابه ويُعدّ متأخرًا.
+model BusinessDay {
+  id         String    @id @default(uuid()) @db.Uuid
+  companyId  String    @db.Uuid
+  branchId   String    @db.Uuid
+  date       DateTime  @db.Date
+  status     String    @default("OPEN") // OPEN | CLOSED
+  closedAt   DateTime?
+  snapshot   Json?
+  lateOrders Int       @default(0) // طلبات وصلت أو تغيّرت بعد الإقفال
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([branchId, date])
+  @@index([companyId, date])
 }
 
 model OrderItem {

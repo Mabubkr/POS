@@ -37,6 +37,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/inventory/reports', label: 'التقارير والقيود', perm: ['inventory.reports'], feature: 'inventory' },
   ] },
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [
+    { href: '/days', label: 'نهاية اليوم', perm: ['reports.view', 'periods.close'] },
     { href: '/periods', label: 'إقفال الأشهر والمزامنة', perm: ['periods.close'] },
     { href: '/zatca', label: 'الفوترة الإلكترونية', perm: ['zatca.view', 'zatca.manage'], feature: 'zatca' },
   ] },

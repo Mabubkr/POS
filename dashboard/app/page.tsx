@@ -7,9 +7,10 @@ import SetupGuide from '../components/SetupGuide';
 import {
   ColumnChart, Delta, KpiTile, RankBars, Segment, StackBar, TrendChart, TrendPoint,
 } from '../components/charts';
-import { api, Branch, Region, regionTree, sar } from '../lib/api';
+import { api, Branch, Region, businessToday, getSession, regionTree, sar } from '../lib/api';
 
 interface Report {
+  dayStart?: string;
   from: string;
   to: string;
   totals: {
@@ -39,7 +40,8 @@ const METHODS: Record<string, string> = { CASH: 'نقدًا', CARD: 'بطاقة'
 const SERIES = Array.from({ length: 8 }, (_, i) => `var(--series-${i + 1})`);
 
 // ── التواريخ (بتوقيت الرياض، كنصوص YYYY-MM-DD)
-const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+// «اليوم» = يوم العمل الحالي (بعد منتصف الليل وقبل بداية اليوم يبقى اليوم السابق)
+const riyadhToday = () => businessToday(getSession()?.company.dayCutoffMinutes);
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400_000);
 const dayList = (a: string, b: string) => Array.from({ length: Math.max(0, daysBetween(a, b)) + 1 }, (_, i) => addDays(a, i));
@@ -219,7 +221,7 @@ export default function DashboardPage() {
           <option value="">{scopeName ? `كل فروع النطاق (${branchOpts.length})` : 'كل الفروع'}</option>
           {branchOpts.map((b) => <option key={b.id} value={b.id}>{b.code ? `${b.code} · ` : ''}{b.name}</option>)}
         </select>
-        <span className="compare-note">مقارنة بـ {prevText}{loading ? ' · جارٍ التحميل…' : ''}</span>
+        <span className="compare-note">مقارنة بـ {prevText}{cur?.dayStart && cur.dayStart !== '12:00 ص' ? ` · يوم العمل يبدأ ${cur.dayStart}` : ''}{loading ? ' · جارٍ التحميل…' : ''}</span>
       </div>
       <ErrorBox error={error} />
 

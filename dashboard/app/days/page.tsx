@@ -1,0 +1,152 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import Shell, { ErrorBox, Modal } from '../../components/Shell';
+import ScopeFilters, { Scope, emptyScope, scopeQuery } from '../../components/ScopeFilters';
+import { api, Branch, businessToday, getSession, sar } from '../../lib/api';
+
+interface Day {
+  id: string; branchId: string; date: string; status: 'OPEN' | 'CLOSED'; closedAt: string | null; lateOrders: number;
+  dayStart: string; dayEnd: string; waiting: string | null;
+  orders: number; sales: number; subtotal: number; vat: number; discount: number;
+  refundOrders: number; refunds: number; refundVat: number; voidedOrders: number; voided: number;
+  net: number; netVat: number; byMethod: Record<string, number>;
+  shifts: number; openShifts: number; openingCash: number; expectedCash: number; countedCash: number; cashDifference: number;
+  firstOpenedAt: string | null; lastClosedAt: string | null;
+}
+interface Resp { today: string; cutoffMinutes: number; days: Day[] }
+
+const METHODS: Record<string, string> = { CASH: 'نقدًا', CARD: 'بطاقة', ONLINE: 'أونلاين', OTHER: 'أخرى' };
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+const time = (iso: string | null) => iso
+  ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+  : '—';
+const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC' });
+const diffCls = (n: number) => (n < 0 ? 'neg' : n > 0 ? 'pos' : '');
+
+export default function DaysPage() {
+  const today = businessToday(getSession()?.company.dayCutoffMinutes);
+  const [from, setFrom] = useState(addDays(today, -6));
+  const [to, setTo] = useState(today);
+  const [scope, setScope] = useState<Scope>(emptyScope);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [data, setData] = useState<Resp | null>(null);
+  const [open, setOpen] = useState<Day | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setLoading(true);
+    setError(null);
+    api<Resp>(`/admin/business-days?${new URLSearchParams({ from, to, ...scopeQuery(scope) })}`)
+      .then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  }, [from, to, scope]);
+
+  const bName = (id: string) => {
+    const b = branches.find((x) => x.id === id);
+    return b ? `${b.code ? `${b.code} · ` : ''}${b.name}` : '';
+  };
+  const days = data?.days ?? [];
+  const tot = useMemo(() => days.reduce((t, d) => ({
+    net: t.net + d.net, refunds: t.refunds + d.refunds, vat: t.vat + d.netVat, cash: t.cash + d.cashDifference,
+    orders: t.orders + d.orders, open: t.open + (d.status === 'OPEN' ? 1 : 0), late: t.late + d.lateOrders,
+  }), { net: 0, refunds: 0, vat: 0, cash: 0, orders: 0, open: 0, late: 0 }), [days]);
+  const startLabel = data ? (data.cutoffMinutes ? `${data.cutoffMinutes / 60}:00 ص` : 'منتصف الليل') : '';
+
+  return (
+    <Shell title="نهاية اليوم" exportInfo={`أيام العمل ${from} ← ${to}`}>
+      <div className="toolbar">
+        <div className="seg" role="group" aria-label="الفترة">
+          {[['اليوم', today, today], ['أمس', addDays(today, -1), addDays(today, -1)], ['7 أيام', addDays(today, -6), today], ['30 يومًا', addDays(today, -29), today]].map(([l, f, t]) => (
+            <button key={l} className={`btn small ${from === f && to === t ? 'on' : ''}`} onClick={() => { setFrom(f); setTo(t); }}>{l}</button>
+          ))}
+        </div>
+        <label className="inline">من <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
+        <label className="inline">إلى <input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+        <ScopeFilters value={scope} onChange={setScope} onBranches={setBranches} />
+        {loading && <span className="muted small">جارٍ التحميل…</span>}
+      </div>
+      <ErrorBox error={error} />
+
+      <p className="muted small" style={{ marginTop: 0 }}>
+        يبدأ يوم العمل {startLabel} وينتهي في الموعد نفسه من اليوم التالي، ووردية الليل كلها تتبع يوم فتحها.
+        يُقفل اليوم تلقائيًا بعد انتهائه وإغلاق كل وردياته ووصول كل طلبات أجهزته، وأرقامه المقفلة هي مرجع الترحيل اليومي.
+      </p>
+
+      <section className="kpis">
+        <div className="kpi"><span className="kpi-label">صافي المبيعات</span><strong className="kpi-value">{sar(tot.net)}</strong><span className="muted small">{tot.orders.toLocaleString('en-US')} طلب</span></div>
+        <div className="kpi"><span className="kpi-label">المرتجعات</span><strong className="kpi-value">{sar(tot.refunds)}</strong></div>
+        <div className="kpi"><span className="kpi-label">ضريبة المخرجات</span><strong className="kpi-value">{sar(tot.vat)}</strong></div>
+        <div className="kpi"><span className="kpi-label">عجز / زيادة الصندوق</span><strong className={`kpi-value ${diffCls(tot.cash)}`}>{sar(tot.cash)}</strong></div>
+        <div className="kpi"><span className="kpi-label">أيام مفتوحة</span><strong className="kpi-value">{tot.open}</strong>{tot.late > 0 && <span className="warn-text small">{tot.late} طلب وصل بعد الإقفال</span>}</div>
+      </section>
+
+      <div className="card mt">
+        <table>
+          <thead>
+            <tr><th>يوم العمل</th><th>الفرع</th><th>البداية</th><th>النهاية</th><th>الورديات</th><th>المبيعات</th><th>المرتجعات</th><th>الصافي</th><th>الضريبة</th><th>فرق الصندوق</th><th>الحالة</th></tr>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.id} className="clickable" onClick={() => setOpen(d)} title="التفاصيل">
+                <td><strong>{dayLabel(d.date)}</strong><div className="muted small" dir="ltr">{d.date}</div></td>
+                <td className="small">{bName(d.branchId)}</td>
+                <td className="small" dir="ltr">{time(d.firstOpenedAt)}</td>
+                <td className="small" dir="ltr">{time(d.lastClosedAt)}</td>
+                <td>{d.shifts}{d.openShifts > 0 && <span className="muted small"> ({d.openShifts} مفتوحة)</span>}</td>
+                <td>{sar(d.sales)}</td>
+                <td>{d.refunds ? sar(-d.refunds) : '—'}</td>
+                <td><strong>{sar(d.net)}</strong></td>
+                <td>{sar(d.netVat)}</td>
+                <td className={diffCls(d.cashDifference)}>{d.cashDifference ? sar(d.cashDifference) : '—'}</td>
+                <td>
+                  {d.status === 'CLOSED'
+                    ? <span className="badge b-ok">مقفل</span>
+                    : <span className={`badge ${d.date === data?.today ? 'b-wait' : 'b-warn'}`} title={d.waiting ?? ''}>مفتوح</span>}
+                  {d.status === 'OPEN' && d.waiting && <div className="muted small">{d.waiting}</div>}
+                  {d.lateOrders > 0 && <div className="warn-text small">{d.lateOrders} متأخر</div>}
+                </td>
+              </tr>
+            ))}
+            {!days.length && !loading && <tr><td colSpan={11} className="muted">لا توجد أيام عمل في هذه الفترة</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      {open && (
+        <Modal title={`${bName(open.branchId)} — يوم ${open.date}`} onClose={() => setOpen(null)}
+          footer={<button className="btn" onClick={() => setOpen(null)}>إغلاق</button>}>
+          <table className="kv">
+            <tbody>
+              <tr><th>الحالة</th><td>{open.status === 'CLOSED' ? `مقفل ${time(open.closedAt)}` : `مفتوح — ${open.waiting ?? ''}`}</td></tr>
+              <tr><th>حدود اليوم</th><td dir="ltr">{time(open.dayStart)} → {time(open.dayEnd)}</td></tr>
+              <tr><th>الطلبات المدفوعة</th><td>{open.orders} · {sar(open.sales)}</td></tr>
+              <tr><th>الصافي قبل الضريبة</th><td>{sar(open.subtotal - (open.refunds - open.refundVat))}</td></tr>
+              <tr><th>الخصومات (صافي)</th><td>{sar(open.discount)}</td></tr>
+              <tr><th>المرتجعات</th><td>{open.refundOrders} · {sar(open.refunds)}</td></tr>
+              <tr><th>الملغاة قبل الدفع</th><td>{open.voidedOrders} · {sar(open.voided)}</td></tr>
+              <tr><th>صافي المبيعات</th><td><strong>{sar(open.net)}</strong> (ضريبة {sar(open.netVat)})</td></tr>
+            </tbody>
+          </table>
+          <h3>حسب طريقة الدفع (بعد المرتجعات)</h3>
+          <table className="kv">
+            <tbody>
+              {Object.entries(open.byMethod).map(([m, v]) => <tr key={m}><th>{METHODS[m] ?? m}</th><td>{sar(v)}</td></tr>)}
+              {!Object.keys(open.byMethod).length && <tr><td className="muted">لا مدفوعات</td></tr>}
+            </tbody>
+          </table>
+          <h3>الصندوق ({open.shifts} وردية)</h3>
+          <table className="kv">
+            <tbody>
+              <tr><th>العهدة الافتتاحية</th><td>{sar(open.openingCash)}</td></tr>
+              <tr><th>النقد المتوقع (الورديات المغلقة)</th><td>{sar(open.expectedCash)}</td></tr>
+              <tr><th>النقد المعدود</th><td>{sar(open.countedCash)}</td></tr>
+              <tr><th>العجز / الزيادة</th><td className={diffCls(open.cashDifference)}><strong>{sar(open.cashDifference)}</strong></td></tr>
+            </tbody>
+          </table>
+          {open.lateOrders > 0 && <p className="warn-text small">{open.lateOrders} طلب وصل أو تغيّر بعد إقفال اليوم، والأرقام أعلاه تشمله.</p>}
+        </Modal>
+      )}
+    </Shell>
+  );
+}

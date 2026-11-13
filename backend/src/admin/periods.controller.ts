@@ -30,9 +30,17 @@ export function monthRange(month: string) {
   return { start, end: new Date(`${next}-01T00:00:00+03:00`) };
 }
 
+/**
+ * أيام العمل داخل فترة: حدود الشهر بتوقيت الرياض → نطاق تواريخ يوم العمل (منتصف ليل UTC).
+ * الشهر يُحسب بأيام العمل، فمبيعات ما بعد منتصف ليل آخر يوم تتبع الشهر نفسه.
+ */
+export function businessRange(start: Date, end: Date) {
+  return { gte: new Date(start.getTime() + 3 * 3600_000), lt: new Date(end.getTime() + 3 * 3600_000) };
+}
+
 /** ملخص مبيعات فرع لفترة (يُحفظ كلقطة عند الإقفال) */
 export async function salesSnapshot(prisma: PrismaService, branchId: string, start: Date, end: Date) {
-  const where: Prisma.OrderWhereInput = { branchId, createdAt: { gte: start, lt: end } };
+  const where: Prisma.OrderWhereInput = { branchId, businessDate: businessRange(start, end) };
   const [paid, voided, byMethod, refunds, refundByMethod] = await Promise.all([
     prisma.order.aggregate({ where: { ...where, status: 'PAID' }, _count: true, _sum: { total: true, subtotal: true, vatAmount: true, discount: true } }),
     prisma.order.aggregate({ where: { ...where, status: 'VOIDED' }, _count: true, _sum: { total: true } }),
@@ -171,7 +179,7 @@ export class PeriodsController {
     const branches = await this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } });
     return Promise.all(closes.map(async (c) => {
       const lateAgg = await this.prisma.order.aggregate({
-        where: { branchId: c.branchId, lateSync: true, createdAt: { gte: c.periodStart, lt: c.periodEnd } },
+        where: { branchId: c.branchId, lateSync: true, businessDate: businessRange(c.periodStart, c.periodEnd) },
         _count: true,
         _sum: { total: true },
       });
@@ -192,7 +200,7 @@ export class PeriodsController {
     const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId } });
     if (!c) throw new NotFoundException();
     const orders = await this.prisma.order.findMany({
-      where: { branchId: c.branchId, lateSync: true, createdAt: { gte: c.periodStart, lt: c.periodEnd } },
+      where: { branchId: c.branchId, lateSync: true, businessDate: businessRange(c.periodStart, c.periodEnd) },
       orderBy: { createdAt: 'asc' },
       select: { id: true, orderNumber: true, status: true, total: true, vatAmount: true, createdAt: true, syncedAt: true, device: { select: { name: true } } },
     });

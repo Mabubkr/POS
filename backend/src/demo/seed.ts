@@ -304,6 +304,14 @@ export async function seedCoffeeDemo(
   const HOURS: [number, number][] = [[7, 6], [8, 9], [9, 8], [10, 5], [11, 4], [12, 4], [13, 4], [14, 4], [15, 6], [16, 8], [17, 7], [18, 6], [19, 8], [20, 9], [21, 8], [22, 6], [23, 3]];
   let orders = 0;
   async function sell(day: string, branchId: string, deviceId: string, base: number) {
+    // وردية اليوم: تفتح 6:30 ص وتُغلق بعد منتصف الليل بعد عدّ النقد (وردية اليوم الحالي تبقى مفتوحة)
+    const isToday = day === today();
+    const shiftId = randomUUID();
+    const openedAt = at(day, 6, 30);
+    const opening = 50000;
+    await prisma.shift.create({ data: {
+      id: shiftId, branchId, deviceId, userId: cashiers[0].id, openedAt, openingCash: opening, businessDate: new Date(`${day}T00:00:00Z`),
+    } });
     const dow = new Date(`${day}T12:00:00Z`).getUTCDay();
     const factor = dow === 4 || dow === 5 ? 1.3 : dow === 6 ? 1.1 : 1;
     const count = Math.round(base * factor * between(0.85, 1.15));
@@ -331,7 +339,7 @@ export async function seedCoffeeDemo(
       if (created.getTime() > Date.now()) continue;
       const id = randomUUID();
       await prisma.order.create({ data: {
-        id, companyId: C, branchId, deviceId, userId: cashiers[Math.floor(rnd() * cashiers.length)].id,
+        id, companyId: C, branchId, deviceId, shiftId, businessDate: new Date(`${day}T00:00:00Z`), userId: cashiers[Math.floor(rnd() * cashiers.length)].id,
         orderNumber: k + 1, type, status: voided ? 'VOIDED' : 'PAID', subtotal, discount, discountById: discount ? U : null,
         vatAmount: vat, total, createdAt: created, paidAt: created, syncedAt: created, deliveryProviderId: provider?.id ?? null,
         voidedById: voided ? U : null, voidReason: voided ? 'طلب خاطئ' : null, voidedAt: voided ? created : null,
@@ -344,6 +352,13 @@ export async function seedCoffeeDemo(
       ids.push(id);
     }
     orders += ids.length;
+    if (!isToday) {
+      const cash = await prisma.payment.aggregate({ where: { method: 'CASH', order: { shiftId, status: 'PAID' } }, _sum: { amount: true } });
+      const expected = opening + (cash._sum.amount ?? 0);
+      // فرق صندوق بسيط في بعض الأيام (عجز أو زيادة)
+      const diff = rnd() < 0.15 ? pick([[-1000, 3], [-500, 4], [500, 2], [-2000, 1]]) : 0;
+      await prisma.shift.update({ where: { id: shiftId }, data: { closedAt: at(addDays(day, 1), 0, 5), expectedCash: expected, closingCash: expected + diff } });
+    }
   }
 
   async function stamp(marker: Date, day: string) {

@@ -15,7 +15,14 @@ export interface Session {
     id: string; name: string; logoUrl?: string | null;
     /** الخصائص المتاحة في باقة المنشأة */
     features?: string[]; isDemo?: boolean; plan?: string | null; subscriptionEndsAt?: string | null;
+    /** بداية يوم العمل بالدقائق بعد منتصف الليل */
+    dayCutoffMinutes?: number;
   };
+}
+
+/** يوم العمل الحالي (YYYY-MM-DD) بتوقيت الرياض بعد إزاحة بداية اليوم (4:00 ص افتراضيًا) */
+export function businessToday(cutoffMinutes = 240) {
+  return new Date(Date.now() + 3 * 3600_000 - cutoffMinutes * 60_000).toISOString().slice(0, 10);
 }
 
 /** هل الخاصية ضمن باقة المنشأة؟ (الجلسات القديمة بلا قائمة = كل شيء متاح) */

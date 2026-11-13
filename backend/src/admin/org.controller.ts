@@ -27,6 +27,7 @@ import {
   IsString,
   IsUUID,
   Matches,
+  Max,
   Min,
   MinLength,
 } from 'class-validator';
@@ -51,6 +52,8 @@ class CompanyDto {
   @IsOptional() @IsString() nameEn?: string;
   @IsOptional() @Matches(/^3\d{13}3$/, { message: 'الرقم الضريبي 15 رقمًا يبدأ وينتهي بـ 3' }) vatNumber?: string;
   @IsOptional() @IsString() crNumber?: string;
+  // بداية يوم العمل بالدقائق بعد منتصف الليل (0 حتى 12:00 ظهرًا)
+  @IsOptional() @IsInt() @Min(0) @Max(720) dayCutoffMinutes?: number;
 }
 
 class BranchDto {

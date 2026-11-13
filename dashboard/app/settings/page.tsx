@@ -4,10 +4,10 @@ import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import { api, del, imageSrc, put } from '../../lib/api';
 
-interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null }
+interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number }
 
 export default function SettingsPage() {
-  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '' });
+  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240 });
   const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -16,7 +16,7 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Company>('/admin/company')
       .then((c) => {
-        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '' });
+        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240 });
         setLogo(c.logoUrl);
       })
       .catch((e) => setError(e.message));
@@ -31,6 +31,7 @@ export default function SettingsPage() {
         nameEn: form.nameEn.trim() || undefined,
         vatNumber: form.vatNumber.trim() || undefined,
         crNumber: form.crNumber.trim() || undefined,
+        dayCutoffMinutes: form.dayCutoff,
       });
       setSaved(true);
     } catch (e) {
@@ -96,6 +97,14 @@ export default function SettingsPage() {
           <label>الرقم الضريبي (15 رقمًا)<input dir="ltr" inputMode="numeric" maxLength={15} value={form.vatNumber}
             onChange={(e) => setForm({ ...form, vatNumber: e.target.value.replace(/\D/g, '') })} /></label>
           <label>رقم السجل التجاري<input dir="ltr" value={form.crNumber} onChange={(e) => setForm({ ...form, crNumber: e.target.value })} /></label>
+          <label>بداية يوم العمل
+            <select value={form.dayCutoff} onChange={(e) => setForm({ ...form, dayCutoff: Number(e.target.value) })}>
+              {[0, 60, 120, 180, 240, 300, 360].map((m) => (
+                <option key={m} value={m}>{m === 0 ? '12:00 منتصف الليل (اليوم التقويمي)' : `${m / 60}:00 صباحًا`}</option>
+              ))}
+            </select>
+            <span className="muted small">مبيعات ما بعد منتصف الليل وقبل هذا الوقت تُحسب لليوم السابق في التقارير وإقفال اليوم. وردية الليل كلها تتبع يوم فتحها. التغيير يسري على الطلبات الجديدة.</span>
+          </label>
         </div>
         <ErrorBox error={error} />
         {saved && <div className="ok-box">تم الحفظ — تصل للكاشير خلال 5 دقائق أو عند إعادة تشغيله</div>}

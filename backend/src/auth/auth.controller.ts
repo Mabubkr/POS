@@ -126,6 +126,7 @@ export class AuthController {
       company: {
         id: user.company.id, name: user.company.name, logoUrl: user.company.logoUrl,
         features: state.features, isDemo: user.company.isDemo,
+        dayCutoffMinutes: user.company.dayCutoffMinutes,
         plan: user.company.planRef?.name ?? user.company.plan, subscriptionEndsAt: user.company.subscriptionEndsAt,
       },
     };

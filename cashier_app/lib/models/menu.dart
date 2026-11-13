@@ -102,6 +102,8 @@ class StoreInfo {
   final String? crNumber;
   final String branchName;
   final String? branchAddress;
+  /// بداية يوم العمل بالدقائق بعد منتصف الليل
+  final int dayCutoffMinutes;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
         brandName = j?['brandName'] ?? j?['companyName'] ?? '',
@@ -109,7 +111,8 @@ class StoreInfo {
         vatNumber = j?['vatNumber'],
         crNumber = j?['crNumber'],
         branchName = j?['branchName'] ?? '',
-        branchAddress = j?['branchAddress'];
+        branchAddress = j?['branchAddress'],
+        dayCutoffMinutes = j?['dayCutoffMinutes'] ?? 240;
 }
 
 /// مزود توصيل (هنقرستيشن، جاهز…)

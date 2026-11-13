@@ -10,6 +10,7 @@ import { PlatformModule } from './platform/platform.module';
 import { SupportModule } from './support/support.module';
 import { DemoModule } from './demo/demo.module';
 import { MenuQrModule } from './menu-qr/menu-qr.module';
+import { DaysModule } from './days/days.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { MenuQrModule } from './menu-qr/menu-qr.module';
     PrismaModule,
     ZatcaModule,
     InventoryModule,
+    DaysModule,
     SyncModule,
     AdminModule,
     PlatformModule,
