@@ -6,6 +6,7 @@ import { ZatcaEnv, generateCsr } from './csr';
 import { Credentials, FatooraApi, FatooraError, describe } from './fatoora-api';
 import { open, seal } from './secret-box';
 import { certificateFromToken, certificateInfo, signDocument } from './signer';
+import { sellerOf } from '../org/seller';
 import { INITIAL_PIH, UblDocument, UblSeller, hashXml, buildCanonicalXml } from './ubl';
 
 export interface Step { step: string; ok: boolean; detail?: string }
@@ -18,14 +19,22 @@ export interface Step { step: string; ok: boolean; detail?: string }
 export async function onboardDevice(prisma: PrismaService, companyId: string, deviceId: string, otp: string) {
   const device = await prisma.device.findFirst({
     where: { id: deviceId, branch: { companyId } },
-    include: { branch: { include: { company: true } } },
+    include: { branch: { include: { company: true, franchisee: true } } },
   });
   if (!device) throw new BadRequestException('الجهاز غير موجود');
   const company = device.branch.company;
   const branch = device.branch;
-  if (!company.vatNumber || !/^3\d{13}3$/.test(company.vatNumber)) {
-    throw new BadRequestException('أدخل الرقم الضريبي الصحيح للمنشأة أولًا');
+  // فرع الامتياز يُسجَّل لدى الهيئة برقم شركة الامتياز الضريبي (ورمز OTP من بوابتها)
+  const seller = sellerOf(branch);
+  if (branch.ownership === 'FRANCHISE' && !branch.franchisee) {
+    throw new BadRequestException('اختر شركة الامتياز لهذا الفرع أولًا');
   }
+  if (!seller.vatNumber || !/^3\d{13}3$/.test(seller.vatNumber)) {
+    throw new BadRequestException(seller.franchiseeId
+      ? `أدخل الرقم الضريبي الصحيح لشركة الامتياز «${seller.name}» أولًا`
+      : 'أدخل الرقم الضريبي الصحيح للمنشأة أولًا');
+  }
+  const vatNumber = seller.vatNumber;
   if (!/^\d{6}$/.test(otp)) throw new BadRequestException('رمز OTP من 6 أرقام');
 
   const env = company.zatcaEnv as ZatcaEnv;
@@ -37,8 +46,8 @@ export async function onboardDevice(prisma: PrismaService, companyId: string, de
     // 1) المفتاح وطلب الشهادة
     const csr = generateCsr({
       env,
-      vatNumber: company.vatNumber,
-      organizationName: company.name,
+      vatNumber,
+      organizationName: seller.name,
       organizationUnit: branch.name,
       commonName: `POS-${device.id.slice(0, 8)}`,
       serialNumber: `1-POS|2-1.0|3-${device.id}`,
@@ -62,8 +71,8 @@ export async function onboardDevice(prisma: PrismaService, companyId: string, de
     log.push({ step: 'شهادة الامتثال (Compliance CSID)', ok: true, detail: `requestID ${compliance.requestID}` });
 
     // 3) فحوصات المطابقة: ثلاثة مستندات نموذجية بسلسلة مستقلة عن فواتير الجهاز
-    const seller: UblSeller = {
-      name: company.name, vatNumber: company.vatNumber, crNumber: company.crNumber,
+    const sampleSeller: UblSeller = {
+      name: seller.name, vatNumber, crNumber: seller.crNumber,
       street: branch.street || 'Street', buildingNumber: branch.buildingNumber || '1234',
       district: branch.district || 'District', city: branch.city || 'Riyadh', postalCode: branch.postalCode || '12345',
     };
@@ -75,7 +84,7 @@ export async function onboardDevice(prisma: PrismaService, companyId: string, de
       const number = `CMP-${i + 1}`;
       if (i === 0) firstNumber = number;
       const sample: UblDocument = {
-        type, number, uuid: randomUUID(), issuedAt: new Date(), icv: i + 1, previousHash: pih, seller,
+        type, number, uuid: randomUUID(), issuedAt: new Date(), icv: i + 1, previousHash: pih, seller: sampleSeller,
         lines: [{ name: 'Compliance item', quantity: 1, net: 1000, vat: 150, taxRateBp: 1500 }],
         discountNet: 0, subtotal: 1000, vatAmount: 150, total: 1150, paymentMeansCode: '10',
         billingReference: type === 'INVOICE' ? undefined : firstNumber,

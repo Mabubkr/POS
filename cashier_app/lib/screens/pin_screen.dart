@@ -122,7 +122,7 @@ class _PinScreenState extends State<PinScreen> {
               Image.memory(widget.sync.logo!, height: 96, fit: BoxFit.contain),
               const SizedBox(height: 12),
             ] else if (widget.sync.menu != null) ...[
-              Text(widget.sync.menu!.store.companyName, style: Theme.of(context).textTheme.headlineMedium),
+              Text(widget.sync.menu!.store.brandName, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 12),
             ],
             Text('أدخل رمز الدخول', style: Theme.of(context).textTheme.headlineSmall),

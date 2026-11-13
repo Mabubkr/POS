@@ -6,9 +6,10 @@ import { ReportsController } from './reports.controller';
 import { ImportController } from './import.controller';
 import { PeriodsController } from './periods.controller';
 import { ChannelsController } from './channels.controller';
+import { StructureController } from './structure.controller';
 
 @Module({
-  controllers: [AuthController, MenuAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, ChannelsController],
+  controllers: [AuthController, MenuAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, ChannelsController, StructureController],
   providers: [AdminBootstrap],
 })
 export class AdminModule {}

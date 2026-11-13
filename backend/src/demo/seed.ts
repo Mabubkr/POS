@@ -133,6 +133,18 @@ export async function seedCoffeeDemo(
   const code = () => randomUUID().replace(/-/g, '').slice(0, 10);
   await prisma.branch.update({ where: { id: main.id }, data: { menuEnabled: true, menuCode: code() } });
   await prisma.branch.update({ where: { id: second.id }, data: { menuEnabled: true, menuCode: code() } });
+
+  // الهيكل التنظيمي: مناطق، وفرع الملقا امتياز تملكه شركة أخرى (فواتيره باسمها ورقمها الضريبي)
+  const central = await prisma.region.create({ data: { companyId: C, code: 'R-CENTRAL', name: 'المنطقة الوسطى', nameEn: 'Central', sortOrder: 1 } });
+  const north = await prisma.region.create({ data: { companyId: C, code: 'R-RUH-N', name: 'شمال الرياض', nameEn: 'North Riyadh', parentId: central.id, sortOrder: 1 } });
+  await prisma.region.create({ data: { companyId: C, code: 'R-WEST', name: 'المنطقة الغربية', nameEn: 'Western', sortOrder: 2 } });
+  await prisma.region.create({ data: { companyId: C, code: 'R-EAST', name: 'المنطقة الشرقية', nameEn: 'Eastern', sortOrder: 3 } });
+  const fr = await prisma.franchisee.create({ data: {
+    companyId: C, code: 'FR-001', name: 'مؤسسة الملقا للضيافة', vatNumber: '310987654300003', crNumber: '1010765432',
+    contactName: 'أبو فيصل', phone: '0550000000', royaltyBp: 600, marketingBp: 200, marketingThreshold: 15000000,
+  } });
+  await prisma.branch.update({ where: { id: main.id }, data: { code: 'BR-0001', regionId: north.id, costCenter: 'CC-1001', warehouseCode: 'WH-1001', paymentProvider: 'جيديا' } });
+  await prisma.branch.update({ where: { id: second.id }, data: { code: 'BR-0002', regionId: north.id, ownership: 'FRANCHISE', franchiseeId: fr.id, paymentProvider: 'نيوليب' } });
   await prisma.company.update({ where: { id: C }, data: { menuNote: 'الأسعار شاملة ضريبة القيمة المضافة 15%' } });
   const cashierRole = (await prisma.role.findFirst({ where: { companyId: C, name: 'كاشير' } }))
     ?? (await prisma.role.create({ data: { companyId: C, name: 'كاشير', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] } }));

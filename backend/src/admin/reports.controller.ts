@@ -1,5 +1,6 @@
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { branchSql, resolveBranches } from '../org/branch-filter';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 
@@ -19,7 +20,12 @@ export class ReportsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('branchId') branchId?: string,
+    @Query('regionId') regionId?: string,
+    @Query('ownership') ownership?: string,
+    @Query('franchiseeId') franchiseeId?: string,
   ) {
+    // الفرع أو المنطقة أو نوع الملكية أو شركة الامتياز → قائمة فروع
+    const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
     const day = /^\d{4}-\d{2}-\d{2}$/;
     const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
     const f = from ?? today;
@@ -32,7 +38,7 @@ export class ReportsController {
     const base: Prisma.OrderWhereInput = {
       companyId: a.companyId,
       createdAt: { gte: start, lt: end },
-      ...(branchId ? { branchId } : {}),
+      ...(ids ? { branchId: { in: ids } } : {}),
     };
     const paid: Prisma.OrderWhereInput = { ...base, status: 'PAID' };
     // المرتجعات (إشعارات دائنة) تُطرح من المبيعات في تاريخ المرتجع
@@ -55,7 +61,7 @@ export class ReportsController {
         orderBy: { _sum: { lineTotal: 'desc' } },
         take: 20,
       }),
-      this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } }),
+      this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true, regionId: true, ownership: true, region: { select: { name: true } } } }),
       this.prisma.user.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } }),
     ]);
     const [rTotals, rByBranch, rByUser, rByMethod, rByProduct, rByChannel] = await Promise.all([
@@ -71,7 +77,7 @@ export class ReportsController {
     const [unsynced, late, byChannel, providers] = await Promise.all([
       this.prisma.device.findMany({
         where: {
-          branch: { companyId: a.companyId }, type: 'CASHIER', apiTokenHash: { not: null }, ...(branchId ? { branchId } : {}),
+          branch: { companyId: a.companyId }, type: 'CASHIER', apiTokenHash: { not: null }, ...(ids ? { branchId: { in: ids } } : {}),
           OR: [{ pendingCount: { gt: 0 } }, { lastSyncAt: { lt: end } }, { lastSyncAt: null }],
         },
         select: { name: true, pendingCount: true, oldestPendingAt: true, lastSyncAt: true, branch: { select: { name: true } } },
@@ -97,7 +103,7 @@ export class ReportsController {
         AND status IN ('PAID', 'REFUNDED')
         AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-        ${branchId ? Prisma.sql`AND "branchId" = ${branchId}::uuid` : Prisma.empty}
+        ${branchSql(ids)}
       GROUP BY 1 ORDER BY 1`;
 
     const hourly = await this.prisma.$queryRaw<{ hour: number; orders: number; total: number }[]>`
@@ -109,14 +115,14 @@ export class ReportsController {
         AND status IN ('PAID', 'REFUNDED')
         AND "createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND "createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-        ${branchId ? Prisma.sql`AND "branchId" = ${branchId}::uuid` : Prisma.empty}
+        ${branchSql(ids)}
       GROUP BY 1 ORDER BY 1`;
 
     // ── التصنيفات + تكلفة المبيعات الفعلية (من استهلاك الوصفات) لنفس الطلبات
     const rangeSql = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status IN ('PAID', 'REFUNDED')
         AND o."createdAt" >= (${start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND o."createdAt" < (${end.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-        ${branchId ? Prisma.sql`AND o."branchId" = ${branchId}::uuid` : Prisma.empty}`;
+        ${branchSql(ids, 'o."branchId"')}`;
     const SIGN = Prisma.sql`(CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END)`;
     const [byCategory, cogsRow, coverageRow] = await Promise.all([
       this.prisma.$queryRaw<{ id: string; name: string; quantity: number; netSales: number }[]>`
@@ -188,6 +194,23 @@ export class ReportsController {
         recipeCoverage: itemsNet ? Number(coverageRow[0]?.covered ?? 0) / itemsNet : 0,
       },
       byBranch: byBranch.map((b) => ({ id: b.branchId, name: name(branches, b.branchId), orders: b._count, total: (b._sum.total ?? 0) - minus(rByBranch, 'branchId', b.branchId) })),
+      // تجميع الفروع حسب المنطقة ونوع الملكية (الفرع بلا منطقة تحت «بدون منطقة»)
+      ...(() => {
+        const info = new Map(branches.map((b) => [b.id, b]));
+        const byRegion = new Map<string, { id: string | null; name: string; orders: number; total: number }>();
+        const byOwnership = new Map<string, { ownership: string; orders: number; total: number }>();
+        for (const b of byBranch) {
+          const br = info.get(b.branchId);
+          const total = (b._sum.total ?? 0) - minus(rByBranch, 'branchId', b.branchId);
+          const rk = br?.regionId ?? '';
+          const r = byRegion.get(rk) ?? { id: br?.regionId ?? null, name: br?.region?.name ?? 'بدون منطقة', orders: 0, total: 0 };
+          r.orders += b._count; r.total += total; byRegion.set(rk, r);
+          const ok = br?.ownership ?? 'OWNED';
+          const o = byOwnership.get(ok) ?? { ownership: ok, orders: 0, total: 0 };
+          o.orders += b._count; o.total += total; byOwnership.set(ok, o);
+        }
+        return { byRegion: [...byRegion.values()].sort((x, y) => y.total - x.total), byOwnership: [...byOwnership.values()] };
+      })(),
       byUser: byUser.map((u) => ({ id: u.userId, name: name(users, u.userId), orders: u._count, total: (u._sum.total ?? 0) - minus(rByUser, 'userId', u.userId) })),
       byMethod: byMethod.map((m) => ({ method: m.method, total: (m._sum.amount ?? 0) - (rByMethod.find((r) => r.method === m.method)?._sum.amount ?? 0) })),
       topProducts: byProduct.map((p) => ({

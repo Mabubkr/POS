@@ -94,8 +94,10 @@ class ReceiptView extends StatelessWidget {
               child: Image.memory(logo!, height: 80, fit: BoxFit.contain),
             ),
           ),
-        Text(store.companyName, textAlign: TextAlign.center,
+        Text(store.brandName, textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black, fontSize: 22, fontWeight: FontWeight.bold)),
+        // فرع امتياز: البائع القانوني تحت العلامة التجارية
+        if (store.companyName != store.brandName) Text(store.companyName, textAlign: TextAlign.center, style: base),
         Text(store.branchName, textAlign: TextAlign.center, style: base),
         if (store.branchAddress != null) Text(store.branchAddress!, textAlign: TextAlign.center, style: base),
         if (store.vatNumber != null) Text('الرقم الضريبي: ${store.vatNumber}', textAlign: TextAlign.center, style: base),

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sellerOf } from '../org/seller';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { StockService } from '../inventory/stock.service';
@@ -27,7 +28,7 @@ export class SyncService {
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
           where: { id: device.branchId },
-          include: { company: true },
+          include: { company: true, franchisee: true },
         }),
         this.prisma.category.findMany({
           where: { companyId: device.companyId, isActive: true },
@@ -66,11 +67,13 @@ export class SyncService {
 
     return {
       serverTime: new Date().toISOString(),
+      // فرع الامتياز: الإيصال باسم شركة الامتياز ورقمها الضريبي (الشعار والعلامة التجارية للمنشأة)
       store: {
-        companyName: branch.company.name,
+        companyName: sellerOf(branch).name, // البائع القانوني
+        brandName: branch.company.name, // العلامة التجارية
         logoUrl: branch.company.logoUrl,
-        vatNumber: branch.company.vatNumber,
-        crNumber: branch.company.crNumber,
+        vatNumber: sellerOf(branch).vatNumber,
+        crNumber: sellerOf(branch).crNumber,
         branchName: branch.name,
         branchAddress: branch.address,
       },

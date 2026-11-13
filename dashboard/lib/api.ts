@@ -183,8 +183,50 @@ export interface Branch {
   buildingNumber: string | null;
   postalCode: string | null;
   isActive: boolean;
+  code: string | null;
+  regionId: string | null;
+  ownership: 'OWNED' | 'FRANCHISE';
+  franchiseeId: string | null;
+  costCenter: string | null;
+  warehouseCode: string | null;
+  cashAccount: string | null;
+  paymentProvider: string | null;
+  status: 'ACTIVE' | 'SUSPENDED' | 'CLOSED';
+  region?: { id: string; code: string; name: string } | null;
+  franchisee?: { id: string; code: string; name: string } | null;
   devices: Device[];
   tables: { id: string; name: string; area: string | null; seats: number }[];
+}
+
+export interface Region {
+  id: string; code: string; name: string; nameEn: string | null; parentId: string | null;
+  sortOrder: number; isActive: boolean; branchCount: number;
+}
+
+export interface Franchisee {
+  id: string; code: string; name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null;
+  contactName: string | null; phone: string | null; email: string | null;
+  royaltyBp: number; marketingBp: number; marketingThreshold: number | null; feePeriod: 'MONTHLY' | 'QUARTERLY';
+  notes: string | null; isActive: boolean;
+  branches: { id: string; name: string; code: string | null; status: string }[];
+}
+
+export const BRANCH_STATUS: Record<string, string> = { ACTIVE: 'نشط', SUSPENDED: 'موقوف مؤقتًا', CLOSED: 'مغلق' };
+export const OWNERSHIP: Record<string, string> = { OWNED: 'مملوك', FRANCHISE: 'امتياز' };
+
+/** المناطق مرتبة كشجرة (الأم ثم فروعها) مع العمق للمسافة البادئة */
+export function regionTree(list: Region[]): (Region & { depth: number })[] {
+  const out: (Region & { depth: number })[] = [];
+  const ids = new Set(list.map((r) => r.id));
+  const walk = (parent: string | null, depth: number) => {
+    for (const r of list.filter((x) => (x.parentId && ids.has(x.parentId) ? x.parentId : null) === parent)) {
+      if (out.some((o) => o.id === r.id) || depth > 10) continue;
+      out.push({ ...r, depth });
+      walk(r.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
 }
 
 export interface Role {

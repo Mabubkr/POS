@@ -7,7 +7,7 @@ import SetupGuide from '../components/SetupGuide';
 import {
   ColumnChart, Delta, KpiTile, RankBars, Segment, StackBar, TrendChart, TrendPoint,
 } from '../components/charts';
-import { api, Branch, sar } from '../lib/api';
+import { api, Branch, Region, regionTree, sar } from '../lib/api';
 
 interface Report {
   from: string;
@@ -19,6 +19,8 @@ interface Report {
   daily: { day: string; orders: number; total: number }[];
   hourly: { hour: number; orders: number; total: number }[];
   byBranch: { id: string; name: string; orders: number; total: number }[];
+  byRegion: { id: string | null; name: string; orders: number; total: number }[];
+  byOwnership: { ownership: 'OWNED' | 'FRANCHISE'; orders: number; total: number }[];
   byUser: { id: string; name: string; orders: number; total: number }[];
   byMethod: { method: string; total: number }[];
   topProducts: { id: string; name: string; quantity: number; netSales: number }[];
@@ -75,6 +77,10 @@ export default function DashboardPage() {
   const [to, setTo] = useState(riyadhToday());
   const [branchId, setBranchId] = useState('');
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [regionId, setRegionId] = useState('');
+  const [ownership, setOwnership] = useState('');
+  const [franchiseeId, setFranchiseeId] = useState('');
   const [cur, setCur] = useState<Report | null>(null);
   const [prev, setPrev] = useState<Report | null>(null);
   const [tab, setTab] = useState<Tab>('overview');
@@ -88,11 +94,15 @@ export default function DashboardPage() {
 
   useEffect(() => {
     api<Branch[]>('/admin/branches').then(setBranches).catch(() => undefined);
+    api<Region[]>('/admin/regions').then(setRegions).catch(() => undefined);
   }, []);
 
   useEffect(() => {
     if (len < 1) return;
-    const q = (f: string, t: string) => new URLSearchParams({ from: f, to: t, ...(branchId ? { branchId } : {}) });
+    const q = (f: string, t: string) => new URLSearchParams({
+      from: f, to: t, ...(branchId ? { branchId } : {}), ...(regionId ? { regionId } : {}),
+      ...(ownership ? { ownership } : {}), ...(franchiseeId ? { franchiseeId } : {}),
+    });
     setError(null);
     setLoading(true);
     Promise.all([
@@ -102,11 +112,34 @@ export default function DashboardPage() {
       .then(([c, p]) => { setCur(c); setPrev(p); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [from, to, branchId, len, prevFrom, prevTo]);
+  }, [from, to, branchId, regionId, ownership, franchiseeId, len, prevFrom, prevTo]);
 
   const ps = presets();
   const active = ps.find((p) => p.from === from && p.to === to)?.key;
-  const branchName = branchId ? branches.find((b) => b.id === branchId)?.name ?? '' : 'كل الفروع';
+  // الفلاتر المتاحة تظهر فقط عند وجود مناطق أو فروع امتياز
+  const tree = useMemo(() => regionTree(regions), [regions]);
+  const franchiseOpts = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const b of branches) if (b.franchisee) m.set(b.franchisee.id, b.franchisee.name);
+    return [...m.entries()];
+  }, [branches]);
+  const regionIds = useMemo(() => {
+    if (!regionId) return null;
+    const ids = new Set([regionId]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const r of regions) if (r.parentId && ids.has(r.parentId) && !ids.has(r.id)) { ids.add(r.id); grew = true; }
+    }
+    return ids;
+  }, [regionId, regions]);
+  const branchOpts = branches.filter((b) => (!regionIds || (b.regionId && regionIds.has(b.regionId)))
+    && (!ownership || b.ownership === ownership) && (!franchiseeId || b.franchiseeId === franchiseeId));
+  const scopeName = [
+    regionId && regions.find((r) => r.id === regionId)?.name,
+    ownership && (ownership === 'OWNED' ? 'الفروع المملوكة' : 'فروع الامتياز'),
+    franchiseeId && franchiseOpts.find(([id]) => id === franchiseeId)?.[1],
+  ].filter(Boolean).join(' · ');
+  const branchName = branchId ? branches.find((b) => b.id === branchId)?.name ?? '' : scopeName || 'كل الفروع';
   const rangeText = from === to ? from : `${from} ← ${to}`;
   const prevText = prevFrom === prevTo ? prevFrom : `${prevFrom} ← ${prevTo}`;
 
@@ -163,9 +196,28 @@ export default function DashboardPage() {
         </div>
         <label className="inline">من <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
         <label className="inline">إلى <input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+        {regions.length > 0 && (
+          <select value={regionId} onChange={(e) => { setRegionId(e.target.value); setBranchId(''); }} aria-label="المنطقة">
+            <option value="">كل المناطق</option>
+            {tree.map((r) => <option key={r.id} value={r.id}>{'\u00a0\u00a0'.repeat(r.depth)}{r.name}</option>)}
+          </select>
+        )}
+        {franchiseOpts.length > 0 && (
+          <select value={franchiseeId ? `F:${franchiseeId}` : ownership} aria-label="الملكية"
+            onChange={(e) => {
+              const v = e.target.value;
+              setBranchId('');
+              if (v.startsWith('F:')) { setOwnership('FRANCHISE'); setFranchiseeId(v.slice(2)); } else { setOwnership(v); setFranchiseeId(''); }
+            }}>
+            <option value="">المملوكة والامتياز</option>
+            <option value="OWNED">المملوكة فقط</option>
+            <option value="FRANCHISE">الامتياز فقط</option>
+            {franchiseOpts.map(([id, name]) => <option key={id} value={`F:${id}`}>امتياز: {name}</option>)}
+          </select>
+        )}
         <select value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label="الفرع">
-          <option value="">كل الفروع</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          <option value="">{scopeName ? `كل فروع النطاق (${branchOpts.length})` : 'كل الفروع'}</option>
+          {branchOpts.map((b) => <option key={b.id} value={b.id}>{b.code ? `${b.code} · ` : ''}{b.name}</option>)}
         </select>
         <span className="compare-note">مقارنة بـ {prevText}{loading ? ' · جارٍ التحميل…' : ''}</span>
       </div>
@@ -291,8 +343,28 @@ function SalesTab({ cur, prev, from, to, prevFrom, prevTo }: { cur: Report; prev
   const pd = dayList(prevFrom, prevTo);
   const days = dayList(from, to).map((d, i) => ({ d, c: dc.get(d), p: dp.get(pd[i]) }));
   const branches = cur.byBranch.map((b) => ({ key: b.id, label: b.name, value: b.total, sub: `${b.orders} طلب` }));
+  const showRegions = cur.byRegion.some((r) => r.id) && cur.byRegion.length > 1;
+  const showOwnership = cur.byOwnership.length > 1;
   return (
     <>
+      {(showRegions || showOwnership) && (
+        <section className="grid-2" style={{ marginTop: 0 }}>
+          {showRegions && (
+            <div className="card">
+              <h2>المبيعات حسب المنطقة</h2>
+              <RankBars rows={cur.byRegion.map((r) => ({ key: r.id ?? '-', label: r.name, value: r.total, sub: `${r.orders} طلب` }))} format={sar} />
+              <DataView title="المبيعات حسب المنطقة" head={['المنطقة', 'الطلبات', 'المبيعات', 'التغير']}
+                rows={cur.byRegion.map((r) => [r.name, num(r.orders), sar(r.total), <Delta key="d" cur={r.total} prev={prev.byRegion.find((x) => x.id === r.id)?.total ?? 0} />])} />
+            </div>
+          )}
+          {showOwnership && (
+            <div className="card">
+              <h2>المملوكة مقابل الامتياز</h2>
+              <RankBars rows={cur.byOwnership.map((o) => ({ key: o.ownership, label: o.ownership === 'OWNED' ? 'الفروع المملوكة' : 'فروع الامتياز', value: o.total, sub: `${o.orders} طلب` }))} format={sar} />
+            </div>
+          )}
+        </section>
+      )}
       <section className="grid-2" style={{ marginTop: 0 }}>
         <div className="card">
           <h2>المبيعات حسب الساعة</h2>

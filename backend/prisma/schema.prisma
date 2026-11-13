@@ -52,6 +52,61 @@ model Company {
   inventoryItems InventoryItem[]
   inventoryCategories InventoryCategory[]
   suppliers  Supplier[]
+  regions    Region[]
+  franchisees Franchisee[]
+}
+
+// ───────────────────────── الهيكل التنظيمي ─────────────────────────
+
+/// المنطقة (ومنطقة فرعية بـ parentId): الشركة ← المنطقة ← المدينة ← الفرع
+model Region {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  code      String   // ثابت، مثل R-CENTRAL
+  name      String
+  nameEn    String?
+  parentId  String?  @db.Uuid
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company   Company  @relation(fields: [companyId], references: [id])
+  parent    Region?  @relation("RegionTree", fields: [parentId], references: [id])
+  children  Region[] @relation("RegionTree")
+  branches  Branch[]
+
+  @@unique([companyId, code])
+  @@index([companyId])
+}
+
+/// شركة الامتياز («المستأجر»): كيان قانوني مستقل يظهر اسمه ورقمه الضريبي على فواتير فروعه
+model Franchisee {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  code        String
+  name        String   // الاسم القانوني كما في السجل التجاري
+  nameEn      String?
+  vatNumber   String?
+  crNumber    String?
+  contactName String?
+  phone       String?
+  email       String?
+  // المستحقات: نسبة على صافي المبيعات (قبل الضريبة)، ونسبة دعاية على كامل المبيعات إذا بلغت الحد
+  royaltyBp          Int     @default(0)  // 500 = 5%
+  marketingBp        Int     @default(0)
+  marketingThreshold Int?    // بالهللة لكل فترة؛ فارغ = تُحسب دائمًا
+  feePeriod          String  @default("MONTHLY") // MONTHLY | QUARTERLY
+  notes       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id])
+  branches    Branch[]
+
+  @@unique([companyId, code])
+  @@index([companyId])
 }
 
 model Branch {
@@ -69,11 +124,23 @@ model Branch {
   // المنيو الإلكتروني: رابط ثابت يُطبع في QR داخل الفرع
   menuCode    String?  @unique
   menuEnabled Boolean  @default(false)
+  // الهيكل التنظيمي والربط المحاسبي
+  code          String?  // ثابت لا يتغير بعد تعيينه، مثل BR-0001
+  regionId      String?  @db.Uuid
+  ownership     String   @default("OWNED") // OWNED (مملوك 100%) | FRANCHISE (امتياز)
+  franchiseeId  String?  @db.Uuid
+  costCenter    String?  // مركز التكلفة/الربحية في SAP (إلزامي للمملوك عند الربط)
+  warehouseCode String?  // المستودع (Plant / Storage Location)
+  cashAccount   String?  // حساب صندوق الفرع
+  paymentProvider String? // مزود أجهزة الشبكة
+  status        String   @default("ACTIVE") // ACTIVE | SUSPENDED (موقوف مؤقتًا) | CLOSED — لا يُحذف فرع
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   company   Company  @relation(fields: [companyId], references: [id])
+  region    Region?  @relation(fields: [regionId], references: [id])
+  franchisee Franchisee? @relation(fields: [franchiseeId], references: [id])
   devices   Device[]
   tables    DiningTable[]
   prices    BranchPrice[]
@@ -83,7 +150,10 @@ model Branch {
   zatcaDocuments ZatcaDocument[]
   stockLevels StockLevel[]
 
+  @@unique([companyId, code])
   @@index([companyId])
+  @@index([regionId])
+  @@index([franchiseeId])
 }
 
 // ───────────────────────── المستخدمون والصلاحيات ─────────────────────────

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Prisma, ZatcaDocType, ZatcaDocument } from '@prisma/client';
+import { sellerOf } from '../org/seller';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   INITIAL_PIH, UblDocument, buildCanonicalXml, buildQr, finalXml, hashXml,
@@ -14,7 +15,7 @@ const PAYMENT_MEANS: Record<string, string> = { CASH: '10', CARD: '48', ONLINE: 
 const MAX_ATTEMPTS = 8;
 
 type FullOrder = Prisma.OrderGetPayload<{
-  include: { items: true; payments: true; branch: { include: { company: true } } };
+  include: { items: true; payments: true; branch: { include: { company: true; franchisee: true } } };
 }>;
 
 @Injectable()
@@ -50,7 +51,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   private async ensureDocuments(orderId: string) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: true, payments: true, branch: { include: { company: true } } },
+      include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
     });
     if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED' && order.status !== 'REFUNDED')) return;
     if (order.branch.company.zatcaMode === 'OFF') return;
@@ -115,7 +116,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
 
   private toUbl(order: FullOrder, type: ZatcaDocType, icv: number, previousHash: string, billingReference?: string): UblDocument {
     const b = order.branch;
-    const c = b.company;
+    const c = sellerOf(b);
     const prefix = { INVOICE: 'INV', CREDIT_NOTE: 'CN', DEBIT_NOTE: 'DN' }[type];
     const mainPayment = [...order.payments].sort((x, y) => y.amount - x.amount)[0];
     return {
@@ -194,7 +195,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   async submit(doc: ZatcaDocument) {
     const order = await this.prisma.order.findUniqueOrThrow({
       where: { id: doc.orderId },
-      include: { items: true, payments: true, branch: { include: { company: true } } },
+      include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
     });
     const company = order.branch.company;
     if (company.zatcaMode === 'OFF') return;

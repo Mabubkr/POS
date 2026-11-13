@@ -21,6 +21,7 @@ import {
   IsBoolean,
   IsEmail,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -39,6 +40,12 @@ import { forgetUser } from '../auth/access';
 
 export { PERMISSIONS } from '../auth/permissions';
 
+/** تكرار كود فريد (فرع، منطقة، شركة امتياز) → رسالة واضحة */
+export function dupCode(e: unknown): never {
+  if ((e as { code?: string }).code === 'P2002') throw new BadRequestException('الكود مستخدم من قبل — اختر كودًا آخر');
+  throw e;
+}
+
 class CompanyDto {
   @IsString() @MinLength(1) name: string;
   @IsOptional() @IsString() nameEn?: string;
@@ -56,6 +63,16 @@ class BranchDto {
   @IsOptional() @Matches(/^\d{4}$/, { message: 'رقم المبنى 4 أرقام' }) buildingNumber?: string;
   @IsOptional() @Matches(/^\d{5}$/, { message: 'الرمز البريدي 5 أرقام' }) postalCode?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  // الهيكل التنظيمي
+  @IsOptional() @Matches(/^[A-Za-z0-9][A-Za-z0-9-]{0,19}$/, { message: 'كود الفرع حروف إنجليزية وأرقام وشرطة، حتى 20 خانة' }) code?: string;
+  @IsOptional() @IsUUID() regionId?: string | null;
+  @IsOptional() @IsIn(['OWNED', 'FRANCHISE']) ownership?: string;
+  @IsOptional() @IsUUID() franchiseeId?: string | null;
+  @IsOptional() @IsString() costCenter?: string;
+  @IsOptional() @IsString() warehouseCode?: string;
+  @IsOptional() @IsString() cashAccount?: string;
+  @IsOptional() @IsString() paymentProvider?: string;
+  @IsOptional() @IsIn(['ACTIVE', 'SUSPENDED', 'CLOSED']) status?: string;
 }
 
 class DeviceDto {
@@ -141,6 +158,8 @@ export class OrgAdminController {
           orderBy: { createdAt: 'asc' },
         },
         tables: { orderBy: { name: 'asc' } },
+        region: { select: { id: true, code: true, name: true } },
+        franchisee: { select: { id: true, code: true, name: true } },
       },
     }).then((list) =>
       list.map((b) => ({
@@ -157,14 +176,49 @@ export class OrgAdminController {
     if (c.maxBranches != null && (await this.prisma.branch.count({ where: { companyId: a.companyId, isActive: true } })) >= c.maxBranches) {
       throw new BadRequestException(`وصلت للحد الأقصى من الفروع في باقتك (${c.maxBranches}) — تواصل مع مزوّد النظام للترقية`);
     }
-    return this.prisma.branch.create({ data: { ...dto, companyId: a.companyId } });
+    const data = await this.branchData(a, dto, null);
+    return this.prisma.branch.create({ data: { ...data, name: dto.name, companyId: a.companyId } }).catch(dupCode);
   }
 
   @RequirePermission('org.branches')
   @Put('branches/:id')
   async updateBranch(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BranchDto) {
-    await this.ownBranch(a, id);
-    return this.prisma.branch.update({ where: { id }, data: dto });
+    const existing = await this.ownBranch(a, id);
+    const data = await this.branchData(a, dto, existing);
+    return this.prisma.branch.update({ where: { id }, data }).catch(dupCode);
+  }
+
+  /** يتحقق من حقول الهيكل التنظيمي ويحوّل الحالة إلى isActive (المغلق فقط غير نشط) */
+  private async branchData(a: AdminContext, dto: BranchDto, existing: { code: string | null; ownership: string; franchiseeId: string | null; status: string } | null) {
+    const { status: st, isActive, code, regionId, franchiseeId, ownership, ...rest } = dto;
+    const empty = (v?: string | null) => (v === undefined ? undefined : v?.trim() || null);
+    // كود الفرع ثابت: يُعيَّن مرة ولا يتغير (تحمله القيود والتقارير)
+    const newCode = empty(code)?.toUpperCase();
+    if (existing?.code && newCode !== undefined && newCode !== existing.code) {
+      throw new BadRequestException(`كود الفرع ${existing.code} ثابت ولا يتغير`);
+    }
+    const own = ownership ?? existing?.ownership ?? 'OWNED';
+    const fr = franchiseeId === undefined ? existing?.franchiseeId ?? null : franchiseeId;
+    if (own === 'FRANCHISE' && !fr) throw new BadRequestException('اختر شركة الامتياز لفرع الامتياز');
+    if (regionId) {
+      if (!(await this.prisma.region.count({ where: { id: regionId, companyId: a.companyId } }))) throw new BadRequestException('منطقة غير صحيحة');
+    }
+    if (own === 'FRANCHISE' && fr) {
+      if (!(await this.prisma.franchisee.count({ where: { id: fr, companyId: a.companyId } }))) throw new BadRequestException('شركة امتياز غير صحيحة');
+    }
+    const status = st ?? (isActive === undefined ? undefined : isActive ? (existing?.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE') : 'CLOSED');
+    return {
+      ...rest,
+      ...(newCode !== undefined && !existing?.code ? { code: newCode } : {}),
+      ...(regionId !== undefined ? { regionId: regionId || null } : {}),
+      ownership: own,
+      franchiseeId: own === 'FRANCHISE' ? fr : null,
+      costCenter: empty(dto.costCenter),
+      warehouseCode: empty(dto.warehouseCode),
+      cashAccount: empty(dto.cashAccount),
+      paymentProvider: empty(dto.paymentProvider),
+      ...(status ? { status, isActive: status !== 'CLOSED' } : {}),
+    };
   }
 
   // ───────────── الطاولات ─────────────

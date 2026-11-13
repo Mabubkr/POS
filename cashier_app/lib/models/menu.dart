@@ -93,7 +93,10 @@ class StaffUser {
 
 /// بيانات المنشأة والفرع للفاتورة ورمز ZATCA
 class StoreInfo {
+  /// البائع القانوني (شركة الامتياز في فروع الامتياز)
   final String companyName;
+  /// العلامة التجارية (اسم المنشأة)
+  final String brandName;
   final String? logoUrl;
   final String? vatNumber;
   final String? crNumber;
@@ -101,6 +104,7 @@ class StoreInfo {
   final String? branchAddress;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
+        brandName = j?['brandName'] ?? j?['companyName'] ?? '',
         logoUrl = j?['logoUrl'],
         vatNumber = j?['vatNumber'],
         crNumber = j?['crNumber'],
