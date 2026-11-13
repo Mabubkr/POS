@@ -10,7 +10,7 @@ import '../models/menu.dart';
 import 'escpos.dart';
 import 'zatca_qr.dart';
 
-const _typeLabels = {'DINE_IN': 'محلي', 'TAKEAWAY': 'سفري', 'DELIVERY': 'توصيل'};
+const _typeLabels = {'DRIVE_THRU': 'درايف ثرو', 'DINE_IN': 'محلي', 'TAKEAWAY': 'سفري', 'DELIVERY': 'توصيل'};
 const _methodLabels = {'CASH': 'نقدًا', 'CARD': 'بطاقة', 'ONLINE': 'أونلاين', 'OTHER': 'أخرى'};
 
 /// إعدادات الطابعة المحفوظة على الجهاز
@@ -110,6 +110,8 @@ class ReceiptView extends StatelessWidget {
         Text('طلب رقم ${order['orderNumber']}', textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black, fontSize: 28, fontWeight: FontWeight.bold)),
         row('النوع', '${_typeLabels[order['type']] ?? ''}${tableName != null ? ' — طاولة $tableName' : ''}'),
+        if (order['carPlate'] != null || order['carColor'] != null)
+          row('السيارة', [order['carColor'], order['carPlate']].whereType<String>().join(' ')),
         row('التاريخ', date),
         row('الكاشير', cashierName),
         if (refund && order['voidReason'] != null) row('السبب', '${order['voidReason']}'),

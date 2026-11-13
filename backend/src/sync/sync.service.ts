@@ -85,6 +85,7 @@ export class SyncService {
         companyName: sellerOf(branch).name, // البائع القانوني
         brandName: branch.company.name, // العلامة التجارية
         dayCutoffMinutes: branch.company.dayCutoffMinutes, // بداية يوم العمل
+        orderTypes: branch.company.orderTypes, // أنواع الطلب المفعّلة، والأول افتراضي
         logoUrl: branch.company.logoUrl,
         vatNumber: sellerOf(branch).vatNumber,
         crNumber: sellerOf(branch).crNumber,
@@ -123,10 +124,11 @@ export class SyncService {
    */
   async push(device: DeviceContext, dto: SyncPushDto) {
     const cutoff = await this.cutoffOf(device.companyId);
+    const dayCloses: { date: Date; at: Date }[] = [];
     for (const s of dto.shifts) {
       const owner = await this.prisma.shift.findUnique({
         where: { id: s.id },
-        select: { deviceId: true },
+        select: { deviceId: true, businessDate: true },
       });
       // لا نسمح لجهاز بتعديل وردية جهاز آخر
       if (owner && owner.deviceId !== device.deviceId) continue;
@@ -135,7 +137,10 @@ export class SyncService {
         closedAt: s.closedAt ? new Date(s.closedAt) : null,
         closingCash: s.closingCash ?? null,
         expectedCash: s.expectedCash ?? null,
+        endsDay: s.endsDay === true,
       };
+      // يوم الوردية: بعد إقفال اليوم بآخر وردية، أي وردية تُفتح بعده تتبع اليوم التالي ولو قبل بداية اليوم
+      const businessDate = owner?.businessDate ?? (await this.days.shiftDate(device.branchId, new Date(s.openedAt), cutoff));
       await this.prisma.shift.upsert({
         where: { id: s.id },
         create: {
@@ -145,12 +150,14 @@ export class SyncService {
           userId: s.userId,
           openedAt: new Date(s.openedAt),
           openingCash: s.openingCash,
-          businessDate: businessDateOf(new Date(s.openedAt), cutoff),
+          businessDate,
           ...data,
         },
         update: data,
       });
-      if (!owner) await this.days.touch(device.companyId, device.branchId, businessDateOf(new Date(s.openedAt), cutoff));
+      if (!owner) await this.days.touch(device.companyId, device.branchId, businessDate);
+      // إغلاق آخر وردية في اليوم = طلب إقفال يوم العمل (يُقفل فور إغلاق باقي الورديات ووصول الطلبات)
+      if (s.endsDay && s.closedAt) dayCloses.push({ date: businessDate, at: new Date(s.closedAt) });
     }
 
     const orders: OrderSyncResult[] = [];
@@ -171,6 +178,8 @@ export class SyncService {
         },
       });
     }
+    // بعد وصول طلبات الدفعة وتحديث ما بقي على الجهاز: إقفال اليوم بآخر وردية
+    for (const c of dayCloses) await this.days.requestClose(device.companyId, device.branchId, c.date, c.at);
     return { serverTime: new Date().toISOString(), orders };
   }
 
@@ -213,7 +222,7 @@ export class SyncService {
   ): Promise<OrderSyncResult> {
     const existing = await this.prisma.order.findUnique({
       where: { id: o.id },
-      select: { id: true, deviceId: true, status: true, businessDate: true },
+      select: { id: true, deviceId: true, status: true, businessDate: true, deliveredAt: true },
     });
 
     if (existing) {
@@ -245,6 +254,11 @@ export class SyncService {
         await this.zatca.onOrderSynced(o.id); // إشعار دائن عند الإلغاء
         await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
         await this.days.afterOrderChange(device.companyId, device.branchId, existing.businessDate, false);
+        return { id: o.id, result: 'accepted' };
+      }
+      // تسليم طلب الدرايف ثرو بعد دفعه: يُحدَّث وقت التسليم فقط
+      if (o.deliveredAt && !existing.deliveredAt) {
+        await this.prisma.order.update({ where: { id: o.id }, data: { deliveredAt: new Date(o.deliveredAt) } });
         return { id: o.id, result: 'accepted' };
       }
       return { id: o.id, result: 'duplicate' };
@@ -298,6 +312,11 @@ export class SyncService {
           deliveryProviderId: o.deliveryProviderId,
           lateSync,
           businessDate,
+          carPlate: o.carPlate?.trim() || null,
+          carColor: o.carColor?.trim() || null,
+          customerPhone: o.customerPhone?.trim() || null,
+          startedAt: o.startedAt ? new Date(o.startedAt) : null,
+          deliveredAt: o.deliveredAt ? new Date(o.deliveredAt) : null,
           items: {
             create: o.items.map((i) => ({
               id: i.id,

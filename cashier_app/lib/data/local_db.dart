@@ -43,7 +43,11 @@ class LocalDb {
     final path = await _dbPath();
     final db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
+      // 2: إقفال يوم العمل بآخر وردية (ends_day)
+      onUpgrade: (db, from, to) async {
+        if (from < 2) await db.execute('ALTER TABLE shifts ADD COLUMN ends_day INTEGER NOT NULL DEFAULT 0');
+      },
       onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)
@@ -70,6 +74,7 @@ class LocalDb {
             opening_cash INTEGER NOT NULL,
             closing_cash INTEGER,
             expected_cash INTEGER,
+            ends_day INTEGER NOT NULL DEFAULT 0,
             synced INTEGER NOT NULL DEFAULT 0
           )
         ''');
@@ -160,12 +165,14 @@ class LocalDb {
   }
 
   /// صافي النقد: مبيعات نقدية ناقص المرتجعات المدفوعة نقدًا
-  Future<int> cashSalesSince(String isoTime) async {
+  /// صافي النقد منذ وقت معيّن؛ مع shiftId يُحسب لطلبات تلك الوردية فقط
+  Future<int> cashSalesSince(String isoTime, {String? shiftId}) async {
     final r = await db.query('orders',
         columns: ['payload'], where: "created_at >= ? AND status IN ('PAID', 'REFUNDED')", whereArgs: [isoTime]);
     var sum = 0;
     for (final row in r) {
       final o = jsonDecode(row['payload'] as String);
+      if (shiftId != null && o['shiftId'] != shiftId) continue;
       final sign = o['status'] == 'REFUNDED' ? -1 : 1;
       for (final pay in o['payments'] as List) {
         if (pay['method'] == 'CASH') sum += sign * (pay['amount'] as int);
@@ -178,6 +185,25 @@ class LocalDb {
   Future<List<Map<String, dynamic>>> refundsOf(String orderId, String sinceIso) async {
     final all = await ordersSince(sinceIso);
     return all.where((o) => o['refundOfId'] == orderId && o['status'] == 'REFUNDED').toList();
+  }
+
+  /// طلبات الدرايف ثرو المدفوعة التي لم تُسلَّم بعد (الأقدم أولًا)
+  Future<List<Map<String, dynamic>>> awaitingDelivery(String sinceIso) async {
+    final all = await ordersSince(sinceIso);
+    return all
+        .where((o) => o['type'] == 'DRIVE_THRU' && o['status'] == 'PAID' && o['deliveredAt'] == null)
+        .toList()
+        .reversed
+        .toList();
+  }
+
+  /// تسليم الطلب: يُحدَّث على الجهاز ويُعاد إرساله للخادم
+  Future<void> markDelivered(Map<String, dynamic> order) async {
+    final o = Map<String, dynamic>.from(order)
+      ..remove('_synced')
+      ..remove('_syncError')
+      ..['deliveredAt'] = DateTime.now().toUtc().toIso8601String();
+    await saveOrder(o);
   }
 
   // ───── الطلبات المعلّقة والمفضلة (على هذا الجهاز فقط) ─────
@@ -221,10 +247,24 @@ class LocalDb {
           'opening_cash': s['openingCash'],
           'closing_cash': s['closingCash'],
           'expected_cash': s['expectedCash'],
+          'ends_day': s['endsDay'] == true ? 1 : 0,
           'synced': 0,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+
+  /// الورديات المفتوحة على هذا الجهاز (الأقدم أولًا)
+  Future<List<Map<String, dynamic>>> openShifts() async {
+    final r = await db.query('shifts', where: 'closed_at IS NULL', orderBy: 'opened_at');
+    return r
+        .map((s) => <String, dynamic>{
+              'id': s['id'],
+              'userId': s['user_id'],
+              'openedAt': s['opened_at'],
+              'openingCash': s['opening_cash'],
+            })
+        .toList();
+  }
 
   Future<List<Map<String, dynamic>>> pendingShifts() async {
     final r = await db.query('shifts', where: 'synced = 0');
@@ -237,6 +277,7 @@ class LocalDb {
               'openingCash': s['opening_cash'],
               if (s['closing_cash'] != null) 'closingCash': s['closing_cash'],
               if (s['expected_cash'] != null) 'expectedCash': s['expected_cash'],
+              if (s['ends_day'] == 1) 'endsDay': true,
             })
         .toList();
   }

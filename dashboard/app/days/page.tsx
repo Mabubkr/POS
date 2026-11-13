@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import ScopeFilters, { Scope, emptyScope, scopeQuery } from '../../components/ScopeFilters';
-import { api, Branch, businessToday, getSession, sar } from '../../lib/api';
+import { api, Branch, businessToday, getSession, post, sar } from '../../lib/api';
 
 interface Day {
   id: string; branchId: string; date: string; status: 'OPEN' | 'CLOSED'; closedAt: string | null; lateOrders: number;
@@ -34,13 +34,14 @@ export default function DaysPage() {
   const [open, setOpen] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     setLoading(true);
     setError(null);
     api<Resp>(`/admin/business-days?${new URLSearchParams({ from, to, ...scopeQuery(scope) })}`)
       .then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false));
-  }, [from, to, scope]);
+  }, [from, to, scope, reload]);
 
   const bName = (id: string) => {
     const b = branches.find((x) => x.id === id);
@@ -115,7 +116,17 @@ export default function DaysPage() {
 
       {open && (
         <Modal title={`${bName(open.branchId)} — يوم ${open.date}`} onClose={() => setOpen(null)}
-          footer={<button className="btn" onClick={() => setOpen(null)}>إغلاق</button>}>
+          footer={<>
+            <ErrorBox error={error} />
+            {open.status === 'OPEN' && open.waiting === 'اليوم لم ينتهِ بعد' && (
+              <button className="btn primary" onClick={async () => {
+                if (!confirm('إقفال يوم العمل الآن؟ أي وردية تُفتح بعده في الفرع تتبع اليوم التالي.')) return;
+                try { await post(`/admin/business-days/${open.id}/close`, {}); setOpen(null); setReload((n) => n + 1); }
+                catch (e) { setError((e as Error).message); }
+              }}>إقفال اليوم الآن</button>
+            )}
+            <button className="btn" onClick={() => setOpen(null)}>إغلاق</button>
+          </>}>
           <table className="kv">
             <tbody>
               <tr><th>الحالة</th><td>{open.status === 'CLOSED' ? `مقفل ${time(open.closedAt)}` : `مفتوح — ${open.waiting ?? ''}`}</td></tr>

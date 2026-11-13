@@ -6,7 +6,7 @@ import { api, Category, post, Product, put, sar } from '../../lib/api';
 import { sarToHalalas } from '../../lib/inventory';
 
 interface Provider { id: string; name: string; markupBp: number; commissionBp: number; isActive: boolean; sortOrder: number }
-interface ChannelPrice { productId: string; orderType: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'; providerId: string | null; price: number }
+interface ChannelPrice { productId: string; orderType: 'DRIVE_THRU' | 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'; providerId: string | null; price: number }
 type Col = { key: string; label: string; orderType: ChannelPrice['orderType']; providerId: string | null; markupBp?: number };
 
 const pct = (bp: number) => `${(bp / 100).toFixed(bp % 100 ? 2 : 0)}%`;
@@ -37,6 +37,7 @@ export default function ChannelsPage() {
   useEffect(() => { load(); }, [load]);
 
   const cols: Col[] = useMemo(() => [
+    { key: 'DRIVE_THRU', label: 'درايف ثرو', orderType: 'DRIVE_THRU', providerId: null },
     { key: 'DINE_IN', label: 'محلي', orderType: 'DINE_IN', providerId: null },
     { key: 'TAKEAWAY', label: 'سفري', orderType: 'TAKEAWAY', providerId: null },
     { key: 'DELIVERY', label: 'توصيل خاص', orderType: 'DELIVERY', providerId: null },

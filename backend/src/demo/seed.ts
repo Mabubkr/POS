@@ -145,7 +145,10 @@ export async function seedCoffeeDemo(
   } });
   await prisma.branch.update({ where: { id: main.id }, data: { code: 'BR-0001', regionId: north.id, costCenter: 'CC-1001', warehouseCode: 'WH-1001', paymentProvider: 'جيديا' } });
   await prisma.branch.update({ where: { id: second.id }, data: { code: 'BR-0002', regionId: north.id, ownership: 'FRANCHISE', franchiseeId: fr.id, paymentProvider: 'نيوليب' } });
-  await prisma.company.update({ where: { id: C }, data: { menuNote: 'الأسعار شاملة ضريبة القيمة المضافة 15%' } });
+  await prisma.company.update({ where: { id: C }, data: {
+    menuNote: 'الأسعار شاملة ضريبة القيمة المضافة 15%',
+    orderTypes: ['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'],
+  } });
   const cashierRole = (await prisma.role.findFirst({ where: { companyId: C, name: 'كاشير' } }))
     ?? (await prisma.role.create({ data: { companyId: C, name: 'كاشير', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] } }));
   const cashiers = await Promise.all(['سارة', 'خالد', 'نورة', 'فهد'].map((name) => prisma.user.create({ data: { companyId: C, roleId: cashierRole.id, name } })));
@@ -317,7 +320,7 @@ export async function seedCoffeeDemo(
     const count = Math.round(base * factor * between(0.85, 1.15));
     const ids: string[] = [];
     for (let k = 0; k < count; k++) {
-      const type = pick<'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'>([['DINE_IN', 25], ['TAKEAWAY', 55], ['DELIVERY', 20]]);
+      const type = pick<'DRIVE_THRU' | 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'>([['DRIVE_THRU', 40], ['DINE_IN', 15], ['TAKEAWAY', 27], ['DELIVERY', 18]]);
       const provider = type === 'DELIVERY' ? pick<(typeof providers)[number] | null>([[providers[0], 50], [providers[1], 35], [null, 15]]) : null;
       const n = pick([[1, 45], [2, 35], [3, 15], [4, 5]]);
       const lines: { p: (typeof products)[number]; q: number; unit: number; mod?: (typeof saleMods)[number] }[] = [];
@@ -342,6 +345,13 @@ export async function seedCoffeeDemo(
         id, companyId: C, branchId, deviceId, shiftId, businessDate: new Date(`${day}T00:00:00Z`), userId: cashiers[Math.floor(rnd() * cashiers.length)].id,
         orderNumber: k + 1, type, status: voided ? 'VOIDED' : 'PAID', subtotal, discount, discountById: discount ? U : null,
         vatAmount: vat, total, createdAt: created, paidAt: created, syncedAt: created, deliveryProviderId: provider?.id ?? null,
+        // وقت الخدمة: أخذ الطلب 30–150 ث، والتحضير والتسليم 1–6 د (أبطأ في الذروة)
+        startedAt: new Date(created.getTime() - Math.round(between(30, 150)) * 1000),
+        ...(type === 'DRIVE_THRU' && !voided ? {
+          carPlate: `${pick([['أ ب ح', 2], ['ر س ع', 2], ['ك ل م', 1], ['ط ه د', 1]])} ${Math.floor(between(1000, 9999))}`,
+          carColor: pick([['أبيض', 5], ['أسود', 3], ['فضي', 3], ['رمادي', 2], ['أحمر', 1], ['أزرق', 1]]),
+          deliveredAt: new Date(created.getTime() + Math.round(between(60, [8, 9, 19, 20, 21].includes(created.getUTCHours() + 3) ? 360 : 240)) * 1000),
+        } : {}),
         voidedById: voided ? U : null, voidReason: voided ? 'طلب خاطئ' : null, voidedAt: voided ? created : null,
         items: { create: items.map((i) => ({ id: randomUUID(), productId: i.p.id, nameSnapshot: i.p.name, quantity: i.q, unitPrice: i.unit, taxRateBp: 1500, lineTotal: i.net,
           modifiers: i.mod ? [{ id: i.mod.id, name: i.mod.name, price: i.mod.price }] : undefined })) },

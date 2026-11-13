@@ -223,4 +223,60 @@ export class ReportsController {
       })),
     };
   }
+
+  /**
+   * وقت الخدمة (التشغيل — درايف ثرو): من أول صنف حتى الدفع (أخذ الطلب)، ومن الدفع حتى التسليم،
+   * والإجمالي من أول صنف حتى التسليم. بالثواني، للطلبات المدفوعة فقط.
+   */
+  @Get('service-time')
+  async serviceTime(
+    @CurrentAdmin() a: AdminContext,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('branchId') branchId?: string,
+    @Query('regionId') regionId?: string,
+    @Query('ownership') ownership?: string,
+    @Query('franchiseeId') franchiseeId?: string,
+    @Query('type') type?: string,
+  ) {
+    const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
+    const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { dayCutoffMinutes: true } });
+    const today = ymd(businessDateOf(new Date(), co.dayCutoffMinutes));
+    const f = from ?? today, t = to ?? today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
+    if (type && !['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'].includes(type)) throw new BadRequestException('نوع الطلب غير صحيح');
+    const where = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status = 'PAID' AND o."startedAt" IS NOT NULL
+      AND o."paidAt" >= o."startedAt" AND o."businessDate" BETWEEN ${f}::date AND ${t}::date
+      ${type ? Prisma.sql`AND o.type = ${type}::"OrderType"` : Prisma.empty} ${branchSql(ids, 'o."branchId"')}`;
+    // أوقات غير منطقية (طلب نُسي مفتوحًا ساعات) تُستبعد من المتوسطات: حد 60 دقيقة لكل مرحلة
+    const take = Prisma.sql`EXTRACT(EPOCH FROM (o."paidAt" - o."startedAt"))`;
+    const hand = Prisma.sql`EXTRACT(EPOCH FROM (o."deliveredAt" - o."paidAt"))`;
+    const total = Prisma.sql`EXTRACT(EPOCH FROM (o."deliveredAt" - o."startedAt"))`;
+    const ok = Prisma.sql`o."deliveredAt" IS NOT NULL AND o."deliveredAt" >= o."paidAt" AND ${total} <= 3600`;
+    const metrics = Prisma.sql`
+      COUNT(*)::int AS orders,
+      COUNT(*) FILTER (WHERE o."carPlate" IS NOT NULL)::int AS cars,
+      COUNT(*) FILTER (WHERE ${ok})::int AS delivered,
+      COALESCE(ROUND(AVG(${take}) FILTER (WHERE ${take} <= 3600)), 0)::int AS "avgTake",
+      COALESCE(ROUND(AVG(${hand}) FILTER (WHERE ${ok})), 0)::int AS "avgHandover",
+      COALESCE(ROUND(AVG(${total}) FILTER (WHERE ${ok})), 0)::int AS "avgTotal",
+      COALESCE(ROUND(percentile_cont(0.9) WITHIN GROUP (ORDER BY ${total}) FILTER (WHERE ${ok})), 0)::int AS "p90Total",
+      COUNT(*) FILTER (WHERE ${ok} AND ${total} > 300)::int AS "over5min"`;
+    type M = { orders: number; cars: number; delivered: number; avgTake: number; avgHandover: number; avgTotal: number; p90Total: number; over5min: number };
+    const [totals, byBranch, byHour, byType] = await Promise.all([
+      this.prisma.$queryRaw<M[]>`SELECT ${metrics} FROM "Order" o WHERE ${where}`,
+      this.prisma.$queryRaw<(M & { branchId: string })[]>`SELECT o."branchId", ${metrics} FROM "Order" o WHERE ${where} GROUP BY 1 ORDER BY "avgTotal" DESC`,
+      this.prisma.$queryRaw<(M & { hour: number })[]>`
+        SELECT EXTRACT(HOUR FROM o."startedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh')::int AS hour, ${metrics}
+        FROM "Order" o WHERE ${where} GROUP BY 1 ORDER BY 1`,
+      this.prisma.$queryRaw<(M & { type: string })[]>`SELECT o.type::text AS type, ${metrics} FROM "Order" o WHERE ${where} GROUP BY 1 ORDER BY 2 DESC`,
+    ]);
+    const branches = await this.prisma.branch.findMany({ where: { id: { in: byBranch.map((b) => b.branchId) } }, select: { id: true, name: true, code: true } });
+    return {
+      from: f, to: t,
+      totals: totals[0],
+      byBranch: byBranch.map((b) => ({ ...b, name: branches.find((x) => x.id === b.branchId)?.name ?? '', code: branches.find((x) => x.id === b.branchId)?.code ?? null })),
+      byHour, byType,
+    };
+  }
 }

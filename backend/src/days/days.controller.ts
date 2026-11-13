@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { resolveBranches } from '../org/branch-filter';
@@ -32,5 +32,17 @@ export class DaysController {
     await this.days.closeEligible();
     const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
     return { today, ...(await this.days.list(a.companyId, dateOnly(f), dateOnly(t), ids)) };
+  }
+
+  /** إقفال اليوم الآن دون انتظار نهاية وقته (إن أُغلقت كل وردياته ووصلت كل طلبات أجهزته) */
+  @Post(':id/close')
+  @RequirePermission('periods.close')
+  async close(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const day = await this.prisma.businessDay.findFirst({ where: { id, companyId: a.companyId } });
+    if (!day) throw new NotFoundException('اليوم غير موجود');
+    if (day.status === 'CLOSED') return day;
+    const why = await this.days.blocker(day.branchId, day.date, 0, new Date(), true);
+    if (why) throw new BadRequestException(`لا يمكن إقفال اليوم: ${why}`);
+    return this.days.requestClose(a.companyId, day.branchId, day.date, new Date());
   }
 }

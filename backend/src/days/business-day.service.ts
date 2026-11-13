@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { dayBounds, ymd } from '../org/business-day';
+import { businessDateOf, dayBounds, ymd } from '../org/business-day';
 
 export interface DaySnapshot {
   orders: number; sales: number; subtotal: number; vat: number; discount: number;
@@ -30,6 +30,36 @@ export class BusinessDayService {
       where: { branchId_date: { branchId, date } },
       create: { companyId, branchId, date },
       update: {},
+    });
+  }
+
+  /**
+   * يوم العمل لوردية جديدة: يوم وقت فتحها بعد إزاحة بداية اليوم، إلا إذا أُقفل ذلك اليوم
+   * بآخر وردية قبل فتحها (مثل إقفال الساعة 2 فجرًا) فتتبع اليوم التالي.
+   */
+  async shiftDate(branchId: string, openedAt: Date, cutoffMinutes: number): Promise<Date> {
+    const base = businessDateOf(openedAt, cutoffMinutes);
+    const closed = await this.prisma.businessDay.findFirst({
+      where: { branchId, date: { gte: base }, closeRequestedAt: { lte: openedAt } },
+      orderBy: { date: 'desc' },
+      select: { date: true },
+    });
+    return closed ? new Date(closed.date.getTime() + 24 * 3600_000) : base;
+  }
+
+  /** إغلاق آخر وردية (أو طلب المدير): يُقفل اليوم الآن إن لم يبقَ ما يمنع */
+  async requestClose(companyId: string, branchId: string, date: Date, at: Date) {
+    await this.touch(companyId, branchId, date);
+    const day = await this.prisma.businessDay.update({
+      where: { branchId_date: { branchId, date } },
+      data: { closeRequestedAt: at },
+    });
+    if (day.status === 'CLOSED') return day;
+    if (await this.blocker(branchId, date, 0, new Date(), true)) return day;
+    const snapshot = await this.snapshot(branchId, date);
+    return this.prisma.businessDay.update({
+      where: { id: day.id },
+      data: { status: 'CLOSED', closedAt: new Date(), snapshot: snapshot as unknown as Prisma.InputJsonValue },
     });
   }
 
@@ -84,9 +114,9 @@ export class BusinessDayService {
    * سبب بقاء اليوم مفتوحًا (أو null إن أمكن إقفاله الآن).
    * الأجهزة: أي جهاز للفرع عليه طلبات لم تُرسل، أو له وردية مفتوحة في هذا اليوم.
    */
-  async blocker(branchId: string, date: Date, cutoffMinutes: number, now = new Date()): Promise<string | null> {
+  async blocker(branchId: string, date: Date, cutoffMinutes: number, now = new Date(), closeRequested = false): Promise<string | null> {
     const { end } = dayBounds(date, cutoffMinutes);
-    if (now < end) return 'اليوم لم ينتهِ بعد';
+    if (!closeRequested && now < end) return 'اليوم لم ينتهِ بعد';
     const open = await this.prisma.shift.count({ where: { branchId, businessDate: date, closedAt: null } });
     if (open) return `${open} وردية لم تُغلق`;
     const pending = await this.prisma.device.count({ where: { branchId, apiTokenHash: { not: null }, pendingCount: { gt: 0 } } });
@@ -120,7 +150,7 @@ export class BusinessDayService {
           cutoff = (await this.prisma.company.findUnique({ where: { id: day.companyId }, select: { dayCutoffMinutes: true } }))?.dayCutoffMinutes ?? 240;
           cutoffs.set(day.companyId, cutoff);
         }
-        if (await this.blocker(day.branchId, day.date, cutoff, now)) continue;
+        if (await this.blocker(day.branchId, day.date, cutoff, now, !!day.closeRequestedAt)) continue;
         const snapshot = await this.snapshot(day.branchId, day.date);
         await this.prisma.businessDay.update({
           where: { id: day.id },
@@ -151,7 +181,8 @@ export class BusinessDayService {
       rows.push({
         id: d.id, branchId: d.branchId, date: ymd(d.date), status: d.status, closedAt: d.closedAt, lateOrders: d.lateOrders,
         dayStart: start, dayEnd: end,
-        waiting: d.status === 'OPEN' ? await this.blocker(d.branchId, d.date, cutoff) : null,
+        waiting: d.status === 'OPEN' ? await this.blocker(d.branchId, d.date, cutoff, new Date(), !!d.closeRequestedAt) : null,
+        closeRequestedAt: d.closeRequestedAt,
         ...live,
       });
     }

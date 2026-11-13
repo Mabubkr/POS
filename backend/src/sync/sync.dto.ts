@@ -7,6 +7,7 @@ import {
   IsEnum,
   IsInt,
   IsOptional,
+  MaxLength,
   IsString,
   IsUUID,
   Min,
@@ -62,6 +63,12 @@ export class SyncOrderDto {
   @IsOptional() @IsUUID() voidedById?: string;
   @IsOptional() @IsString() voidReason?: string;
   @IsOptional() @IsDateString() voidedAt?: string;
+  // الدرايف ثرو ووقت الخدمة
+  @IsOptional() @IsString() @MaxLength(20) carPlate?: string;
+  @IsOptional() @IsString() @MaxLength(30) carColor?: string;
+  @IsOptional() @IsString() @MaxLength(20) customerPhone?: string;
+  @IsOptional() @IsDateString() startedAt?: string;
+  @IsOptional() @IsDateString() deliveredAt?: string;
 
   @IsArray() @ValidateNested({ each: true }) @Type(() => SyncOrderItemDto)
   items: SyncOrderItemDto[];
@@ -78,6 +85,8 @@ export class SyncShiftDto {
   @IsInt() @Min(0) openingCash: number;
   @IsOptional() @IsInt() closingCash?: number;
   @IsOptional() @IsInt() expectedCash?: number;
+  /** آخر وردية في اليوم: إغلاقها يُقفل يوم العمل */
+  @IsOptional() @IsBoolean() endsDay?: boolean;
 }
 
 /** دفعة مزامنة واحدة من الجهاز: الورديات أولًا ثم الطلبات */

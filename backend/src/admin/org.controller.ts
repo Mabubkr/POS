@@ -17,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { deleteUpload, saveUpload } from '../storage/files';
 import { DeviceType } from '@prisma/client';
 import {
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -54,6 +55,8 @@ class CompanyDto {
   @IsOptional() @IsString() crNumber?: string;
   // بداية يوم العمل بالدقائق بعد منتصف الليل (0 حتى 12:00 ظهرًا)
   @IsOptional() @IsInt() @Min(0) @Max(720) dayCutoffMinutes?: number;
+  // أنواع الطلب المفعّلة في الكاشير بالترتيب (الأول افتراضي)
+  @IsOptional() @IsArray() @ArrayMinSize(1) @IsIn(['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'], { each: true }) orderTypes?: string[];
 }
 
 class BranchDto {
@@ -120,7 +123,10 @@ export class OrgAdminController {
 
   @Put('company')
   updateCompany(@CurrentAdmin() a: AdminContext, @Body() dto: CompanyDto) {
-    return this.prisma.company.update({ where: { id: a.companyId }, data: dto });
+    return this.prisma.company.update({
+      where: { id: a.companyId },
+      data: { ...dto, ...(dto.orderTypes ? { orderTypes: [...new Set(dto.orderTypes)] } : {}) },
+    });
   }
 
   /** شعار المنشأة: PNG أو JPG حتى 1 ميجابايت (يفضّل مربعًا بخلفية شفافة) */

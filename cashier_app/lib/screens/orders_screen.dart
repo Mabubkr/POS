@@ -8,7 +8,7 @@ import '../models/menu.dart';
 import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
 
-const _typeLabels = {'DINE_IN': 'محلي', 'TAKEAWAY': 'سفري', 'DELIVERY': 'توصيل'};
+const _typeLabels = {'DRIVE_THRU': 'درايف ثرو', 'DINE_IN': 'محلي', 'TAKEAWAY': 'سفري', 'DELIVERY': 'توصيل'};
 const _methodLabels = {'CASH': 'نقدًا', 'CARD': 'بطاقة', 'ONLINE': 'أونلاين', 'OTHER': 'أخرى'};
 const _uuid = Uuid();
 
@@ -208,6 +208,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
+  /// المدة بين وقتين «دقائق:ثوانٍ»
+  String _span(dynamic a, dynamic b) {
+    if (a == null || b == null) return '—';
+    final s = DateTime.parse(b).difference(DateTime.parse(a)).inSeconds;
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
   Widget _row(String label, String value, {bool bold = false}) {
     final style = bold ? const TextStyle(fontWeight: FontWeight.bold) : null;
     return Padding(
@@ -246,6 +253,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
               for (final p in o['payments'] as List)
                 _row('الدفع: ${_methodLabels[p['method']] ?? p['method']}', formatSar(p['amount'])),
               _row('الكاشير', staff[o['userId']] ?? '—'),
+              if (o['carPlate'] != null || o['carColor'] != null)
+                _row('السيارة', [o['carColor'], o['carPlate']].whereType<String>().join(' ')),
+              if (o['customerPhone'] != null) _row('جوال العميل', '${o['customerPhone']}'),
+              if (o['startedAt'] != null) ...[
+                _row('أخذ الطلب', _span(o['startedAt'], o['paidAt'])),
+                if (o['deliveredAt'] != null) _row('التسليم بعد الدفع', _span(o['paidAt'], o['deliveredAt'])),
+                if (o['deliveredAt'] != null) _row('وقت الخدمة الإجمالي', _span(o['startedAt'], o['deliveredAt']), bold: true),
+              ],
               if (o['status'] == 'VOIDED' || isRefund) ...[
                 const Divider(),
                 _row(isRefund ? 'المرتجع بموافقة' : 'ملغى بموافقة', staff[o['voidedById']] ?? '—'),
@@ -289,6 +304,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
               );
             },
           ),
+          if (o['type'] == 'DRIVE_THRU' && o['status'] == 'PAID' && o['deliveredAt'] == null)
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.check_circle),
+              label: const Text('تم التسليم'),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await widget.sync.db.markDelivered(o);
+                widget.sync.pushNow();
+                await _load();
+              },
+            ),
           if (o['status'] == 'PAID' && refundedTotal < (o['total'] as int))
             TextButton.icon(
               icon: const Icon(Icons.assignment_return),

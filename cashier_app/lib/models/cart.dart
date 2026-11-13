@@ -4,7 +4,14 @@ import 'menu.dart';
 
 const _uuid = Uuid();
 
-enum OrderType { DINE_IN, TAKEAWAY, DELIVERY }
+enum OrderType { DRIVE_THRU, DINE_IN, TAKEAWAY, DELIVERY }
+
+const orderTypeLabels = {
+  OrderType.DRIVE_THRU: 'درايف ثرو',
+  OrderType.TAKEAWAY: 'سفري',
+  OrderType.DINE_IN: 'محلي',
+  OrderType.DELIVERY: 'توصيل',
+};
 
 class CartLine {
   final String id = _uuid.v4();
@@ -34,8 +41,17 @@ class CartLine {
 /// بحيث: subtotal + vat == total دائمًا (وهذا ما يتحقق منه الخادم).
 class Cart {
   final List<CartLine> lines = [];
-  OrderType type = OrderType.TAKEAWAY;
+  /// النوع الافتراضي لكل طلب جديد (أول نوع مفعّل في إعدادات المنشأة)
+  OrderType defaultType = OrderType.TAKEAWAY;
+  late OrderType type = defaultType;
   DiningTable? table;
+
+  // ───── الدرايف ثرو ووقت الخدمة ─────
+  String carPlate = '';
+  String? carColor;
+  String customerPhone = '';
+  /// وقت إضافة أول صنف (بداية الطلب)
+  DateTime? startedAt;
   DeliveryProvider? provider; // لطلبات التوصيل عبر تطبيق
 
   int priceOf(Product p) => channelPrice(p, type.name, type == OrderType.DELIVERY ? provider : null);
@@ -93,6 +109,7 @@ class Cart {
   }
 
   void add(Product p, List<Modifier> mods) {
+    startedAt ??= DateTime.now();
     // دمج الصنف المكرر بنفس الإضافات في سطر واحد
     for (final l in lines) {
       if (l.product.id == p.id &&
@@ -109,7 +126,11 @@ class Cart {
     clearDiscount();
     table = null;
     provider = null;
-    type = OrderType.TAKEAWAY;
+    type = defaultType;
+    carPlate = '';
+    carColor = null;
+    customerPhone = '';
+    startedAt = null;
   }
 
   // ───── تعليق الطلب: حفظ السلة كما هي واسترجاعها لاحقًا ─────
@@ -121,6 +142,10 @@ class Cart {
         if (discountPercent != null) 'discountPercent': discountPercent,
         'discountFixed': discountFixed,
         if (discountById != null) 'discountById': discountById,
+        if (carPlate.isNotEmpty) 'carPlate': carPlate,
+        if (carColor != null) 'carColor': carColor,
+        if (customerPhone.isNotEmpty) 'customerPhone': customerPhone,
+        if (startedAt != null) 'startedAt': startedAt!.toIso8601String(),
         'lines': [
           for (final l in lines)
             {
@@ -137,7 +162,7 @@ class Cart {
   /// يُرجع أسماء الأصناف التي لم تعد في المنيو (لتنبيه الكاشير).
   List<String> restore(Map<String, dynamic> h, Menu menu) {
     clear();
-    final t = OrderType.values.firstWhere((x) => x.name == h['type'], orElse: () => OrderType.TAKEAWAY);
+    final t = OrderType.values.firstWhere((x) => x.name == h['type'], orElse: () => defaultType);
     DeliveryProvider? prov;
     for (final p in menu.deliveryProviders) {
       if (p.id == h['providerId']) prov = p;
@@ -171,6 +196,10 @@ class Cart {
     discountFixed = h['discountFixed'] as int? ?? 0;
     discountById = h['discountById'] as String?;
     if (!hasDiscount) clearDiscount();
+    carPlate = h['carPlate'] as String? ?? '';
+    carColor = h['carColor'] as String?;
+    customerPhone = h['customerPhone'] as String? ?? '';
+    startedAt = h['startedAt'] == null ? null : DateTime.parse(h['startedAt'] as String);
     return missing;
   }
 }

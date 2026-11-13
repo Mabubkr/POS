@@ -17,6 +17,7 @@ export interface NavGroup { key: string; label: string; icon: string; items: Nav
 export const NAV_GROUPS: NavGroup[] = [
   { key: 'home', label: 'لوحة القيادة', icon: 'reports', items: [
     { href: '/', label: 'لوحة القيادة', perm: ['reports.view'] },
+    { href: '/service-time', label: 'وقت الخدمة', perm: ['reports.view'] },
   ] },
   { key: 'menu', label: 'المنيو', icon: 'products', items: [
     { href: '/products', label: 'المنتجات', perm: ['menu.products'] },

@@ -40,6 +40,8 @@ model Company {
   menuNote   String?  // ملاحظة أسفل المنيو الإلكتروني (مثل: الأسعار شاملة الضريبة)
   // بداية يوم العمل بالدقائق بعد منتصف الليل (240 = 4:00 ص): مبيعات ما بعد منتصف الليل تتبع اليوم السابق
   dayCutoffMinutes Int @default(240)
+  // أنواع الطلب المفعّلة في الكاشير بالترتيب، والأول هو الافتراضي (مثل: درايف ثرو أولًا)
+  orderTypes String[] @default(["TAKEAWAY", "DINE_IN", "DELIVERY"])
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -425,6 +427,7 @@ model Shift {
   expectedCash Int?      // المحسوب من المبيعات النقدية
   // يوم العمل = يوم فتح الوردية (بعد إزاحة بداية اليوم)، فوردية الليل كلها تتبع يومًا واحدًا
   businessDate DateTime  @db.Date
+  endsDay      Boolean   @default(false) // آخر وردية في اليوم: إغلاقها يُقفل يوم العمل ولو بعد منتصف الليل
 
   branch       Branch    @relation(fields: [branchId], references: [id])
   user         User      @relation(fields: [userId], references: [id])
@@ -439,6 +442,7 @@ model Shift {
 enum OrderType {
   DINE_IN
   TAKEAWAY
+  DRIVE_THRU
   DELIVERY
 }
 
@@ -497,6 +501,12 @@ model Order {
   lateSync       Boolean  @default(false)
   // يوم العمل: يوم ورديته، أو من وقت الطلب إن لم تكن له وردية
   businessDate   DateTime @db.Date
+  // الدرايف ثرو وقياس وقت الخدمة
+  carPlate       String?
+  carColor       String?
+  customerPhone  String?
+  startedAt      DateTime? // أول صنف في الطلب
+  deliveredAt    DateTime? // تسليم الطلب للعميل
   deliveryProviderId String? @db.Uuid
 
   branch      Branch      @relation(fields: [branchId], references: [id])
@@ -526,6 +536,7 @@ model BusinessDay {
   closedAt   DateTime?
   snapshot   Json?
   lateOrders Int       @default(0) // طلبات وصلت أو تغيّرت بعد الإقفال
+  closeRequestedAt DateTime? // أُغلقت آخر وردية (أو طلب المدير الإقفال): يُقفل دون انتظار نهاية الوقت
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -31,12 +33,22 @@ class _SalesScreenState extends State<SalesScreen> {
   List<Map<String, dynamic>> _held = [];
   List<String> _pinned = [];
   List<String> _top = [];
+  /// طلبات الدرايف ثرو المدفوعة بانتظار التسليم
+  List<Map<String, dynamic>> _awaiting = [];
+  /// يتغير مع كل سلة جديدة (لإعادة تهيئة حقول السيارة والجوال)
+  int _cartGen = 0;
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
     widget.sync.addListener(_onSync);
+    _applyOrderTypes();
     _loadQuick();
+    // تحديث عدّاد وقت الانتظار على شرائط التسليم
+    _tick = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted && _awaiting.isNotEmpty) setState(() {});
+    });
     PrinterSettings.load(widget.sync.db).then((p) {
       if (mounted) setState(() => _printer = p);
     });
@@ -45,10 +57,43 @@ class _SalesScreenState extends State<SalesScreen> {
   @override
   void dispose() {
     widget.sync.removeListener(_onSync);
+    _tick?.cancel();
     super.dispose();
   }
 
-  void _onSync() => setState(() {});
+  void _onSync() => setState(_applyOrderTypes);
+
+  /// أنواع الطلب المفعّلة في إعدادات المنشأة بالترتيب؛ الأول افتراضي لكل طلب جديد
+  List<OrderType> get _types {
+    final names = widget.sync.menu?.store.orderTypes ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY'];
+    final list = [for (final n in names) ...OrderType.values.where((t) => t.name == n)];
+    return list.isEmpty ? [OrderType.TAKEAWAY] : list;
+  }
+
+  void _applyOrderTypes() {
+    final types = _types;
+    cart.defaultType = types.first;
+    // سلة فارغة: إن عُطّل النوع الحالي يُستخدم الافتراضي
+    if (cart.isEmpty && !types.contains(cart.type)) cart.setChannel(types.first, null);
+  }
+
+  /// يوم العمل الحالي على الجهاز (للطلبات بانتظار التسليم)
+  String get _dayStartIso {
+    final now = DateTime.now();
+    final cutoff = widget.sync.menu?.store.dayCutoffMinutes ?? 240;
+    var start = DateTime(now.year, now.month, now.day).add(Duration(minutes: cutoff));
+    if (now.isBefore(start)) start = start.subtract(const Duration(days: 1));
+    // طلب الليلة السابقة قد يبقى بانتظار التسليم بعد بداية اليوم: نوسّع ساعتين للخلف
+    return start.subtract(const Duration(hours: 2)).toUtc().toIso8601String();
+  }
+
+  Future<void> _deliver(Map<String, dynamic> o) async {
+    await widget.sync.db.markDelivered(o);
+    widget.sync.pushNow();
+    await _loadQuick();
+    final car = [o['carColor'], o['carPlate']].whereType<String>().join(' ');
+    _snack('سُلّم الطلب ${o['orderNumber']}${car.isEmpty ? '' : ' — $car'}');
+  }
 
   /// الطلبات المعلّقة + المفضلة المثبتة + الأكثر بيعًا آخر 14 يومًا (من هذا الجهاز)
   Future<void> _loadQuick() async {
@@ -57,8 +102,10 @@ class _SalesScreenState extends State<SalesScreen> {
     final held = await db.heldOrders();
     final pinned = await db.pinnedProducts();
     final top = await db.topProducts(since);
+    final awaiting = await db.awaitingDelivery(_dayStartIso);
     if (!mounted) return;
     setState(() {
+      _awaiting = awaiting;
       _held = held;
       _pinned = pinned;
       _top = top;
@@ -124,6 +171,7 @@ class _SalesScreenState extends State<SalesScreen> {
     setState(() {
       _held = list;
       cart.clear();
+      _cartGen++;
     });
     _snack('عُلّق الطلب${name.isEmpty ? '' : ' «$name»'} — السلة جاهزة لعميل جديد');
   }
@@ -150,6 +198,7 @@ class _SalesScreenState extends State<SalesScreen> {
     setState(() {
       _held = list;
       missing = cart.restore((picked['cart'] as Map).cast<String, dynamic>(), menu);
+      _cartGen++;
     });
     if (missing.isNotEmpty) _snack('أصناف لم تعد في المنيو ولم تُسترجع: ${missing.join('، ')}');
   }
@@ -181,6 +230,11 @@ class _SalesScreenState extends State<SalesScreen> {
       _snack('اختر الطاولة أولًا');
       return;
     }
+    final phone = cart.customerPhone.replaceAll(RegExp(r'\s'), '');
+    if (phone.isNotEmpty && !RegExp(r'^(\+?966|0)?5\d{8}$').hasMatch(phone)) {
+      _snack('رقم الجوال غير صحيح (مثال: 0501234567)');
+      return;
+    }
     final now = DateTime.now().toUtc().toIso8601String();
     final orderNumber = await widget.sync.db.nextOrderNumber();
     final order = <String, dynamic>{
@@ -199,6 +253,10 @@ class _SalesScreenState extends State<SalesScreen> {
       'total': cart.total,
       'createdAt': now,
       'paidAt': now,
+      if (cart.startedAt != null) 'startedAt': cart.startedAt!.toUtc().toIso8601String(),
+      if (cart.carPlate.trim().isNotEmpty) 'carPlate': cart.carPlate.trim(),
+      if (cart.carColor != null) 'carColor': cart.carColor,
+      if (phone.isNotEmpty) 'customerPhone': phone,
       'items': [
         for (final l in cart.lines)
           {
@@ -222,7 +280,10 @@ class _SalesScreenState extends State<SalesScreen> {
     widget.sync.pushNow(); // بدون await: المزامنة في الخلفية
     final tableName = cart.table?.name;
     if (!mounted) return;
-    setState(cart.clear);
+    setState(() {
+      cart.clear();
+      _cartGen++;
+    });
     _loadQuick();
 
     // TODO: توجيه الأصناف لطابعات الأقسام حسب kitchenStation
@@ -287,7 +348,7 @@ class _SalesScreenState extends State<SalesScreen> {
 
   Future<void> _closeShift() async {
     final opened = widget.shift['openedAt'] as String;
-    final cashSales = await widget.sync.db.cashSalesSince(opened);
+    final cashSales = await widget.sync.db.cashSalesSince(opened, shiftId: widget.shift['id'] as String);
     final expected = (widget.shift['openingCash'] as int) + cashSales;
     if (!mounted) return;
     if (!cart.isEmpty || _held.isNotEmpty) {
@@ -310,25 +371,36 @@ class _SalesScreenState extends State<SalesScreen> {
       if (!mounted) return;
     }
     final c = TextEditingController();
+    var endsDay = false;
     final counted = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('إغلاق الوردية'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('النقد المتوقع في الدرج: ${formatSar(expected)}'),
-          TextField(
-            controller: c,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'النقد المعدود فعليًا (ريال)'),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ((double.tryParse(c.text) ?? 0) * 100).round()),
-            child: const Text('إغلاق'),
-          ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('إغلاق الوردية'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('النقد المتوقع في الدرج: ${formatSar(expected)}'),
+            TextField(
+              controller: c,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'النقد المعدود فعليًا (ريال)'),
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: endsDay,
+              onChanged: (v) => setD(() => endsDay = v ?? false),
+              title: const Text('آخر وردية اليوم — إقفال يوم العمل'),
+              subtitle: const Text('يُقفل اليوم فور الإغلاق ولو بعد منتصف الليل، وأي وردية تُفتح بعدها تتبع اليوم التالي.'),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ((double.tryParse(c.text) ?? 0) * 100).round()),
+              child: Text(endsDay ? 'إغلاق وإقفال اليوم' : 'إغلاق'),
+            ),
+          ],
+        ),
       ),
     );
     if (counted == null) return;
@@ -337,6 +409,7 @@ class _SalesScreenState extends State<SalesScreen> {
       'closedAt': DateTime.now().toUtc().toIso8601String(),
       'closingCash': counted,
       'expectedCash': expected,
+      if (endsDay) 'endsDay': true,
     });
     widget.sync.pushNow();
     if (!mounted) return;
@@ -550,13 +623,122 @@ class _SalesScreenState extends State<SalesScreen> {
     return v == null ? null : Color(0xFF000000 | v);
   }
 
+  static const _carColors = <String, Color>{
+    'أبيض': Color(0xFFFFFFFF),
+    'أسود': Color(0xFF111111),
+    'فضي': Color(0xFFC0C4C8),
+    'رمادي': Color(0xFF6B7075),
+    'أحمر': Color(0xFFC62828),
+    'أزرق': Color(0xFF1E5AA8),
+    'أخضر': Color(0xFF2E7D32),
+    'بيج': Color(0xFFD8C7A3),
+  };
+
+  String _waited(Map<String, dynamic> o) {
+    final s = DateTime.now().difference(DateTime.parse(o['paidAt'] ?? o['createdAt'])).inSeconds;
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// شريط الطلبات المدفوعة بانتظار التسليم: ضغطة = تم التسليم
+  Widget _awaitingStrip() {
+    final theme = Theme.of(context);
+    return Container(
+      color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.4),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('بانتظار التسليم (${_awaiting.length}) — اضغط عند التسليم', style: theme.textTheme.labelMedium),
+        const SizedBox(height: 4),
+        SizedBox(
+          height: 40,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final o in _awaiting)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: ActionChip(
+                  avatar: CircleAvatar(
+                    backgroundColor: _carColors[o['carColor']] ?? theme.colorScheme.surfaceContainerHighest,
+                    child: const Icon(Icons.directions_car, size: 14, color: Colors.grey),
+                  ),
+                  label: Text([
+                    '#${o['orderNumber']}',
+                    if (o['carPlate'] != null) o['carPlate'],
+                    _waited(o),
+                  ].join(' · ')),
+                  onPressed: () => _deliver(o),
+                ),
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  /// بيانات الدرايف ثرو: رقم السيارة ولونها وجوال العميل (اختيارية)
+  Widget _driveThruFields() {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+      child: Column(children: [
+        Row(children: [
+          Expanded(
+            child: TextFormField(
+              key: ValueKey('plate$_cartGen'),
+              initialValue: cart.carPlate,
+              maxLength: 12,
+              decoration: const InputDecoration(isDense: true, counterText: '', labelText: 'رقم السيارة', prefixIcon: Icon(Icons.directions_car, size: 18)),
+              onChanged: (v) => cart.carPlate = v,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextFormField(
+              key: ValueKey('phone$_cartGen'),
+              initialValue: cart.customerPhone,
+              keyboardType: TextInputType.phone,
+              maxLength: 13,
+              decoration: const InputDecoration(isDense: true, counterText: '', labelText: 'جوال العميل', prefixIcon: Icon(Icons.phone, size: 18)),
+              onChanged: (v) => cart.customerPhone = v,
+            ),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          for (final e in _carColors.entries)
+            Tooltip(
+              message: e.key,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => setState(() => cart.carColor = cart.carColor == e.key ? null : e.key),
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: e.value,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: cart.carColor == e.key ? theme.colorScheme.primary : theme.colorScheme.outlineVariant,
+                      width: cart.carColor == e.key ? 3 : 1,
+                    ),
+                  ),
+                  child: cart.carColor == e.key
+                      ? Icon(Icons.check, size: 16, color: e.value.computeLuminance() > 0.5 ? Colors.black : Colors.white)
+                      : null,
+                ),
+              ),
+            ),
+          if (cart.carColor != null) Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(cart.carColor!, style: theme.textTheme.bodySmall),
+          ),
+        ]),
+      ]),
+    );
+  }
+
   Widget _cartPanel(Menu menu) {
-    const labels = {
-      OrderType.TAKEAWAY: 'سفري',
-      OrderType.DINE_IN: 'محلي',
-      OrderType.DELIVERY: 'توصيل',
-    };
+    final types = _types;
     return Column(children: [
+      if (_awaiting.isNotEmpty) _awaitingStrip(),
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
         child: Row(children: [
@@ -587,13 +769,15 @@ class _SalesScreenState extends State<SalesScreen> {
       Padding(
         padding: const EdgeInsets.all(8),
         child: SegmentedButton<OrderType>(
+          showSelectedIcon: false,
           segments: [
-            for (final t in OrderType.values) ButtonSegment(value: t, label: Text(labels[t]!)),
+            for (final t in {...types, cart.type}) ButtonSegment(value: t, label: Text(orderTypeLabels[t]!)),
           ],
           selected: {cart.type},
           onSelectionChanged: (s) => setState(() => cart.setChannel(s.first, cart.provider)),
         ),
       ),
+      if (cart.type == OrderType.DRIVE_THRU) _driveThruFields(),
       if (cart.type == OrderType.DELIVERY)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),

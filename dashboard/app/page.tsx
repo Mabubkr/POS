@@ -35,7 +35,7 @@ interface Report {
   byChannel: { type: string; providerId: string | null; provider: string | null; orders: number; total: number; commission: number }[];
 }
 
-const TYPES: Record<string, string> = { DINE_IN: 'محلي', TAKEAWAY: 'سفري', DELIVERY: 'توصيل خاص' };
+const TYPES: Record<string, string> = { DRIVE_THRU: 'درايف ثرو', DINE_IN: 'محلي', TAKEAWAY: 'سفري', DELIVERY: 'توصيل خاص' };
 const METHODS: Record<string, string> = { CASH: 'نقدًا', CARD: 'بطاقة', ONLINE: 'أونلاين', OTHER: 'أخرى' };
 const SERIES = Array.from({ length: 8 }, (_, i) => `var(--series-${i + 1})`);
 
@@ -178,8 +178,8 @@ export default function DashboardPage() {
   const channelColor = useMemo(() => {
     const ids = Array.from(new Set([...(cur?.byChannel ?? []), ...(prev?.byChannel ?? [])]
       .filter((c) => c.providerId).map((c) => `${c.provider}|${c.providerId}`))).sort();
-    const map = new Map<string, string>([['DINE_IN', SERIES[0]], ['TAKEAWAY', SERIES[1]], ['DELIVERY', SERIES[2]]]);
-    ids.forEach((k, i) => map.set(k.split('|')[1], i + 3 < 8 ? SERIES[i + 3] : 'var(--series-prev)'));
+    const map = new Map<string, string>([['DRIVE_THRU', SERIES[0]], ['TAKEAWAY', SERIES[1]], ['DINE_IN', SERIES[2]], ['DELIVERY', SERIES[3]]]);
+    ids.forEach((k, i) => map.set(k.split('|')[1], i + 4 < 8 ? SERIES[i + 4] : 'var(--series-prev)'));
     return (c: { type: string; providerId: string | null }) => map.get(c.providerId ?? c.type) ?? 'var(--series-prev)';
   }, [cur, prev]);
 

@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/money.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import 'sales_screen.dart';
@@ -60,6 +61,23 @@ class _PinScreenState extends State<PinScreen> {
       return;
     }
     final StaffUser staff = user;
+    setState(() => _pin = '');
+
+    // وردية واحدة مفتوحة على الجهاز: وردية الموظف نفسه تُستأنف، وورديات غيره تُغلق أولًا
+    final open = await widget.sync.db.openShifts();
+    final own = open.where((s) => s['userId'] == staff.id).toList();
+    final others = open.where((s) => s['userId'] != staff.id).toList();
+    for (final s in [...others, ...own.take(own.isEmpty ? 0 : own.length - 1)]) {
+      if (!mounted) return;
+      if (!await _closeStale(s, users)) return;
+    }
+    if (own.isNotEmpty) {
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => SalesScreen(sync: widget.sync, user: staff, shift: own.last),
+      ));
+      return;
+    }
     final openingCash = await _askOpeningCash();
     if (openingCash == null || !mounted) return;
 
@@ -71,10 +89,52 @@ class _PinScreenState extends State<PinScreen> {
     };
     await widget.sync.db.saveShift(shift);
     if (!mounted) return;
-    setState(() => _pin = '');
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => SalesScreen(sync: widget.sync, user: staff, shift: shift),
     ));
+  }
+
+  /// إغلاق وردية موظف آخر بقيت مفتوحة على الجهاز (بعدّ النقد إن أمكن). false = أُلغي الدخول.
+  Future<bool> _closeStale(Map<String, dynamic> s, List<StaffUser> users) async {
+    final name = users.where((u) => u.id == s['userId']).map((u) => u.name).firstOrNull ?? 'موظف';
+    final expected = (s['openingCash'] as int) + await widget.sync.db.cashSalesSince(s['openedAt'] as String, shiftId: s['id'] as String);
+    if (!mounted) return false;
+    final opened = DateTime.parse(s['openedAt'] as String).toLocal();
+    final c = TextEditingController();
+    final counted = await showDialog<int?>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text('وردية $name ما زالت مفتوحة'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('فُتحت ${opened.day}/${opened.month} ${opened.hour.toString().padLeft(2, '0')}:${opened.minute.toString().padLeft(2, '0')}. '
+              'لا تُفتح وردية جديدة على الجهاز قبل إغلاقها.'),
+          const SizedBox(height: 8),
+          Text('النقد المتوقع في الدرج: ${formatSar(expected)}'),
+          TextField(
+            controller: c,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'النقد المعدود فعليًا (ريال) — اتركه فارغًا إن لم يُعدّ'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, -1), child: const Text('رجوع')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, c.text.trim().isEmpty ? -2 : ((double.tryParse(c.text) ?? 0) * 100).round()),
+            child: const Text('إغلاق الوردية'),
+          ),
+        ],
+      ),
+    );
+    if (counted == null || counted == -1) return false;
+    await widget.sync.db.saveShift({
+      ...s,
+      'closedAt': DateTime.now().toUtc().toIso8601String(),
+      'expectedCash': expected,
+      if (counted >= 0) 'closingCash': counted,
+    });
+    widget.sync.pushNow();
+    return true;
   }
 
   Future<int?> _askOpeningCash() {

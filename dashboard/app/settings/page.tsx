@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import { api, del, imageSrc, put } from '../../lib/api';
 
-interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number }
+interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[] }
+
+const ORDER_TYPES: [string, string][] = [['DRIVE_THRU', 'درايف ثرو'], ['TAKEAWAY', 'سفري'], ['DINE_IN', 'محلي'], ['DELIVERY', 'توصيل']];
 
 export default function SettingsPage() {
-  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240 });
+  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[] });
   const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -16,7 +18,7 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Company>('/admin/company')
       .then((c) => {
-        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240 });
+        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] });
         setLogo(c.logoUrl);
       })
       .catch((e) => setError(e.message));
@@ -32,6 +34,7 @@ export default function SettingsPage() {
         vatNumber: form.vatNumber.trim() || undefined,
         crNumber: form.crNumber.trim() || undefined,
         dayCutoffMinutes: form.dayCutoff,
+        orderTypes: form.orderTypes,
       });
       setSaved(true);
     } catch (e) {
@@ -103,8 +106,31 @@ export default function SettingsPage() {
                 <option key={m} value={m}>{m === 0 ? '12:00 منتصف الليل (اليوم التقويمي)' : `${m / 60}:00 صباحًا`}</option>
               ))}
             </select>
-            <span className="muted small">مبيعات ما بعد منتصف الليل وقبل هذا الوقت تُحسب لليوم السابق في التقارير وإقفال اليوم. وردية الليل كلها تتبع يوم فتحها. التغيير يسري على الطلبات الجديدة.</span>
+            <span className="muted small">إن أُغلقت آخر وردية مع «إقفال يوم العمل» يُقفل اليوم فورًا ولو بعد منتصف الليل، وما يُفتح بعدها يتبع اليوم التالي. بدونه: مبيعات ما بعد منتصف الليل وقبل هذا الوقت تُحسب لليوم السابق في التقارير وإقفال اليوم. وردية الليل كلها تتبع يوم فتحها. التغيير يسري على الطلبات الجديدة.</span>
           </label>
+          <div>
+            <strong className="small">أنواع الطلب في الكاشير</strong>
+            <p className="muted small" style={{ margin: '2px 0 6px' }}>المفعّلة تظهر في الكاشير بهذا الترتيب، والأول هو النوع الافتراضي لكل طلب جديد.</p>
+            <div className="chips">
+              {ORDER_TYPES.map(([k, label]) => {
+                const i = form.orderTypes.indexOf(k);
+                const on = i >= 0;
+                return (
+                  <span key={k} className={`chip ${on ? 'on' : ''}`}>
+                    <label className="inline check" style={{ margin: 0 }}>
+                      <input type="checkbox" checked={on} disabled={on && form.orderTypes.length === 1}
+                        onChange={() => setForm({ ...form, orderTypes: on ? form.orderTypes.filter((x) => x !== k) : [...form.orderTypes, k] })} />
+                      {label}{i === 0 ? ' (افتراضي)' : ''}
+                    </label>
+                    {on && i > 0 && (
+                      <button className="chip-x" title="اجعله الافتراضي" aria-label={`اجعل ${label} الافتراضي`}
+                        onClick={() => setForm({ ...form, orderTypes: [k, ...form.orderTypes.filter((x) => x !== k)] })}>★</button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
         </div>
         <ErrorBox error={error} />
         {saved && <div className="ok-box">تم الحفظ — تصل للكاشير خلال 5 دقائق أو عند إعادة تشغيله</div>}

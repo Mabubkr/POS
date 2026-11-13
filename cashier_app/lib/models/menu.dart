@@ -104,6 +104,8 @@ class StoreInfo {
   final String? branchAddress;
   /// بداية يوم العمل بالدقائق بعد منتصف الليل
   final int dayCutoffMinutes;
+  /// أنواع الطلب المفعّلة بالترتيب (الأول افتراضي)
+  final List<String> orderTypes;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
         brandName = j?['brandName'] ?? j?['companyName'] ?? '',
@@ -112,7 +114,8 @@ class StoreInfo {
         crNumber = j?['crNumber'],
         branchName = j?['branchName'] ?? '',
         branchAddress = j?['branchAddress'],
-        dayCutoffMinutes = j?['dayCutoffMinutes'] ?? 240;
+        dayCutoffMinutes = j?['dayCutoffMinutes'] ?? 240,
+        orderTypes = List<String>.from(j?['orderTypes'] ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY']);
 }
 
 /// مزود توصيل (هنقرستيشن، جاهز…)
