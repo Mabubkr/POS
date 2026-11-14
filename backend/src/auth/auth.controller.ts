@@ -9,12 +9,15 @@ import {
   OnModuleInit,
   Post,
   Put,
+  Req,
   BadRequestException,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin } from './admin-auth.guard';
 import { hashPassword, signJwt, verifyPassword } from './crypto';
 import { hasLegacy, normalizePermissions } from './permissions';
@@ -94,16 +97,19 @@ export class AdminBootstrap implements OnModuleInit {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
   @Post('login')
   @HttpCode(200)
-  async login(@Body() dto: LoginDto) {
+  async login(@Body() dto: LoginDto, @Req() req: Request) {
     const user = await this.prisma.user.findFirst({
       where: { email: dto.email.toLowerCase(), isActive: true },
       include: { role: true, company: true },
     });
+    const ip = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim() ?? req.ip ?? null;
     if (!user || !verifyPassword(dto.password, user.passwordHash)) {
+      // محاولة فاشلة لمستخدم معروف تُسجَّل في منشأته (تنبيه لمحاولات التخمين)
+      if (user) await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login_failed', label: 'محاولة دخول فاشلة (كلمة مرور خاطئة)', entity: 'user', entityId: user.id, entityName: user.name, ip });
       throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
     }
     const state = await companyState(this.prisma, user.companyId);
@@ -111,6 +117,7 @@ export class AuthController {
     const permissions = normalizePermissions(user.role.permissions);
     const token = signJwt({ sub: user.id, companyId: user.companyId, permissions, tv: user.tokenVersion });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login', label: 'تسجيل دخول للوحة التحكم', entity: 'user', entityId: user.id, entityName: user.name, ip });
     return { token, ...(await this.sessionOf(user.id)) };
   }
 

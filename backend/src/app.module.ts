@@ -1,3 +1,4 @@
+import { AuditModule } from './audit/audit.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './prisma/prisma.module';
@@ -16,6 +17,7 @@ import { DaysModule } from './days/days.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
+    AuditModule,
     ZatcaModule,
     InventoryModule,
     DaysModule,

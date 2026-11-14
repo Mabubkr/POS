@@ -1286,3 +1286,23 @@ model CashMovement {
   @@index([branchId, businessDate])
   @@index([shiftId])
 }
+
+/// سجل التدقيق: من غيّر ماذا ومتى في لوحة التحكم (الأسعار، الصلاحيات، الإعدادات…)
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @db.Uuid
+  userId     String?  @db.Uuid   // فارغ لفريق المنصة أو محاولة دخول فاشلة لبريد غير معروف
+  userName   String?             // لقطة الاسم وقت الحدث
+  action     String              // product.update, role.update, auth.login…
+  label      String              // وصف عربي للحدث
+  entity     String?             // product, role, user…
+  entityId   String?
+  entityName String?             // لقطة اسم الكيان (لاتيه، كاشير…)
+  changes    Json?               // [{ f, from, to }]
+  meta       Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([companyId, entity, entityId])
+}
