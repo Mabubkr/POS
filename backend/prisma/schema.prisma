@@ -1306,3 +1306,29 @@ model AuditLog {
   @@index([companyId, createdAt])
   @@index([companyId, entity, entityId])
 }
+
+/// كشف مستحقات شركة امتياز لفترة (إتاوة + دعاية وإعلان)، يُصدر في نهاية الفترة وتُبنى عليه فاتورة SAP
+model FranchiseStatement {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  franchiseeId  String    @db.Uuid
+  number        String    // FS-2026-0001
+  period        String    // 2026-10 أو 2026-Q4
+  periodStart   DateTime  @db.Date
+  periodEnd     DateTime  @db.Date // شامل
+  snapshot      Json      // المبيعات والنسب والمستحق لكل فرع لحظة الإصدار
+  netSales      Int
+  royalty       Int
+  marketing     Int
+  vat           Int
+  total         Int
+  sapInvoiceNo  String?   // رقم فاتورة المستحقات في SAP
+  issuedAt      DateTime  @default(now())
+  issuedById    String    @db.Uuid
+  voidedAt      DateTime?
+  voidedById    String?   @db.Uuid
+  voidReason    String?
+
+  @@index([companyId, period])
+  @@index([franchiseeId, periodStart])
+}

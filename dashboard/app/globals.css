@@ -888,3 +888,10 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .report-table td[dir="ltr"] { white-space: nowrap; }
 .report-table td.num, .report-table th.num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .report-table tfoot td { border-top: 2px solid var(--border, #d9dde3); background: var(--surface-2); }
+
+/* كشف مستحقات الامتياز */
+.statement .grid { display: flex; flex-wrap: wrap; gap: 12px; }
+.statement .grid > div { flex: 1 1 220px; border: 1px solid var(--border, #d9dde3); border-radius: 8px; padding: 10px 12px; }
+.statement h1 { font-size: 18px; margin: 0 0 6px; }
+.statement .tot td, .statement .tot th { font-weight: 700; background: var(--surface-2); }
+.statement td.num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }

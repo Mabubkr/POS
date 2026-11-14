@@ -193,6 +193,11 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'POST', path: '/admin/inventory/production/orders/:id/complete', action: 'production.complete', label: 'إتمام أمر تحضير', entity: 'production', id: pid },
   { method: 'DELETE', path: '/admin/inventory/production/orders/:id', action: 'production.delete', label: 'حذف أمر تحضير', entity: 'production', id: pid },
 
+  // مستحقات الامتياز
+  { method: 'POST', path: '/admin/franchise-fees/issue', action: 'franchise.statement_issue', label: 'إصدار كشف مستحقات امتياز', entity: 'franchisee', id: (c) => c.body?.franchiseeId, meta: (c) => ({ number: c.res?.number, period: c.res?.period, total: c.res?.total }) },
+  { method: 'PUT', path: '/admin/franchise-fees/:id/sap', action: 'franchise.statement_sap', label: 'رقم فاتورة SAP لكشف امتياز', entity: 'franchiseStatement', id: pid, meta: (c) => ({ number: c.res?.number, sapInvoiceNo: c.body?.sapInvoiceNo }) },
+  { method: 'DELETE', path: '/admin/franchise-fees/:id', action: 'franchise.statement_void', label: 'إلغاء كشف مستحقات امتياز', entity: 'franchiseStatement', id: pid, meta: (c) => ({ number: c.res?.number, reason: c.body?.reason }) },
+
   // الإقفالات
   { method: 'POST', path: '/admin/business-days/:id/close', action: 'day.close', label: 'إقفال يوم عمل يدويًا', entity: 'businessDay', id: pid },
   { method: 'POST', path: '/admin/periods/close', action: 'period.close', label: 'إقفال فترة محاسبية', entity: 'period', id: rid, meta: (c) => ({ from: c.body?.from, to: c.body?.to, branchId: c.body?.branchId }) },

@@ -41,6 +41,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [
     { href: '/days', label: 'نهاية اليوم', perm: ['reports.view', 'periods.close'] },
     { href: '/periods', label: 'إقفال الأشهر والمزامنة', perm: ['periods.close'] },
+    { href: '/franchise-fees', label: 'مستحقات الامتياز', perm: ['franchise.fees'] },
     { href: '/zatca', label: 'الفوترة الإلكترونية', perm: ['zatca.view', 'zatca.manage'], feature: 'zatca' },
   ] },
   { key: 'admin', label: 'الإعدادات', icon: 'settings', items: [
