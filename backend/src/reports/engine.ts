@@ -1,0 +1,261 @@
+import { Prisma } from '@prisma/client';
+
+/**
+ * محرك التقارير: كل تقرير = مصدر بيانات (أسطر، فواتير، مدفوعات) + أبعاد تجميع + مقاييس + فلاتر.
+ * التعبيرات كلها من قوائم ثابتة هنا (لا نص من المستخدم داخل SQL)، والقيم تمر كمعاملات.
+ */
+
+export type ColType = 'text' | 'int' | 'money' | 'pct' | 'date' | 'datetime' | 'time' | 'hour' | 'qty';
+export interface Col { key: string; label: string; type: ColType; total?: boolean }
+
+/** الفلاتر بعد التحقق */
+export interface F {
+  companyId: string;
+  from: Date;
+  to: Date;
+  branchIds: string[] | null;
+  userId?: string;
+  deviceId?: string;
+  type?: string;
+  categoryId?: string;
+  product?: string; // اسم أو كود
+  tenderId?: string;
+  hourFrom?: number;
+  hourTo?: number;
+  invoice?: string;
+  customer?: string;
+  includeRefunds: boolean; // المرتجع يُطرح (افتراضي)
+  refundsOnly?: boolean;
+  discountOnly?: boolean;
+}
+
+/** تاريخ يوم العمل كقيمة date صريحة (لا يتأثر بالمنطقة الزمنية لجلسة قاعدة البيانات) */
+export const day = (d: Date) => Prisma.sql`${d.toISOString().slice(0, 10)}::date`;
+
+/** أنواع الطلب بالعربية */
+export const TYPE_LABEL = Prisma.sql`CASE x.type WHEN 'DRIVE_THRU' THEN 'درايف ثرو' WHEN 'TAKEAWAY' THEN 'سفري' WHEN 'DINE_IN' THEN 'محلي' WHEN 'DELIVERY' THEN 'توصيل' ELSE x.type::text END`;
+/** ساعة الطلب بتوقيت الرياض (createdAt مخزّن UTC) */
+export const HOUR = Prisma.sql`EXTRACT(HOUR FROM (x."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh'))::int`;
+/** رقم الفاتورة الظاهر: عدّاد الفاتورة على الجهاز، أو رقم الطلب */
+export const INVOICE_NO = Prisma.sql`COALESCE(x."invoiceCounter", x."orderNumber")::text`;
+
+export interface Dim { sql: Prisma.Sql; col: Col; facts: Fact[] }
+export type Fact = 'line' | 'order' | 'payment';
+
+const ALL: Fact[] = ['line', 'order', 'payment'];
+export const DIMS: Record<string, Dim> = {
+  tenant: { sql: Prisma.sql`COALESCE(fr.name, 'مملوك')`, col: { key: 'tenant', label: 'المستأجر', type: 'text' }, facts: ALL },
+  branchCode: { sql: Prisma.sql`b.code`, col: { key: 'branchCode', label: 'رقم المتجر', type: 'text' }, facts: ALL },
+  branch: { sql: Prisma.sql`b.name`, col: { key: 'branch', label: 'اسم المتجر', type: 'text' }, facts: ALL },
+  warehouse: { sql: Prisma.sql`b."warehouseCode"`, col: { key: 'warehouse', label: 'كود المخزن', type: 'text' }, facts: ALL },
+  region: { sql: Prisma.sql`rg.name`, col: { key: 'region', label: 'المنطقة', type: 'text' }, facts: ALL },
+  date: { sql: Prisma.sql`x."businessDate"`, col: { key: 'date', label: 'يوم العمل', type: 'date' }, facts: ALL },
+  hour: { sql: HOUR, col: { key: 'hour', label: 'الساعة', type: 'hour' }, facts: ALL },
+  type: { sql: TYPE_LABEL, col: { key: 'type', label: 'طريقة البيع', type: 'text' }, facts: ALL },
+  cashier: { sql: Prisma.sql`u.name`, col: { key: 'cashier', label: 'الكاشير', type: 'text' }, facts: ALL },
+  device: { sql: Prisma.sql`d.name`, col: { key: 'device', label: 'الجهاز', type: 'text' }, facts: ALL },
+  category: { sql: Prisma.sql`COALESCE(c.name, '—')`, col: { key: 'category', label: 'الفئة', type: 'text' }, facts: ['line'] },
+  productCode: { sql: Prisma.sql`p.sku`, col: { key: 'productCode', label: 'كود المنتج', type: 'text' }, facts: ['line'] },
+  product: { sql: Prisma.sql`COALESCE(p.name, x."nameSnapshot")`, col: { key: 'product', label: 'الصنف', type: 'text' }, facts: ['line'] },
+  tenderCode: { sql: Prisma.sql`COALESCE(t.code, pay.method::text)`, col: { key: 'tenderCode', label: 'كود طريقة الدفع', type: 'text' }, facts: ['payment'] },
+  tender: { sql: Prisma.sql`COALESCE(t.name, pay.method::text)`, col: { key: 'tender', label: 'طريقة الدفع', type: 'text' }, facts: ['payment'] },
+  customer: { sql: Prisma.sql`COALESCE(cu.name, cu.phone, x."customerPhone")`, col: { key: 'customer', label: 'العميل', type: 'text' }, facts: ALL },
+};
+
+export interface Measure { sql: Prisma.Sql; col: Col }
+const m = (key: string, label: string, type: ColType, sql: Prisma.Sql, total = true): Measure => ({ sql, col: { key, label, type, total } });
+
+/**
+ * المقاييس. x.s = 1 للبيع و-1 للمرتجع (المرتجع يُطرح في يومه).
+ * في الأسطر: الخصم والضريبة يُوزَّعان على الأسطر بنسبة صافي كل سطر، فتطابق مجاميعها الفاتورة تمامًا.
+ */
+export const MEASURES: Record<Fact, Record<string, Measure>> = {
+  line: {
+    qty: m('qty', 'الكمية المباعة', 'qty', Prisma.sql`SUM(x.s * x.quantity)`),
+    gross: m('gross', 'السعر قبل الخصم', 'money', Prisma.sql`SUM(x.s * x.gross)`),
+    discount: m('discount', 'الخصم', 'money', Prisma.sql`SUM(x.s * x.disc)`),
+    net: m('net', 'الصافي قبل الضريبة', 'money', Prisma.sql`SUM(x.s * x.net)`),
+    vat: m('vat', 'ض.ق.م', 'money', Prisma.sql`SUM(x.s * x.vat)`),
+    total: m('total', 'الإجمالي شامل الضريبة', 'money', Prisma.sql`SUM(x.s * (x.net + x.vat))`),
+    cost: m('cost', 'التكلفة', 'money', Prisma.sql`SUM(x.s * x.quantity * COALESCE(pc.unit_cost, 0))`),
+    profit: m('profit', 'الربح الإجمالي', 'money', Prisma.sql`SUM(x.s * (x.net - x.quantity * COALESCE(pc.unit_cost, 0)))`),
+    margin: m('margin', 'هامش الربح', 'pct', Prisma.sql`CASE WHEN SUM(x.s * x.net) = 0 THEN NULL ELSE SUM(x.s * (x.net - x.quantity * COALESCE(pc.unit_cost, 0))) / SUM(x.s * x.net) END`, false),
+    invoices: m('invoices', 'عدد الفواتير', 'int', Prisma.sql`COUNT(DISTINCT x.oid) FILTER (WHERE x.s = 1)`),
+  },
+  order: {
+    invoices: m('invoices', 'عدد الفواتير', 'int', Prisma.sql`COUNT(*) FILTER (WHERE x.s = 1)`),
+    refunds: m('refunds', 'عدد المرتجعات', 'int', Prisma.sql`COUNT(*) FILTER (WHERE x.s = -1)`),
+    gross: m('gross', 'الإجمالي قبل الخصم', 'money', Prisma.sql`SUM(x.s * (x.subtotal + x.discount))`),
+    discount: m('discount', 'الخصم', 'money', Prisma.sql`SUM(x.s * x.discount)`),
+    net: m('net', 'صافي المبيعات', 'money', Prisma.sql`SUM(x.s * x.subtotal)`),
+    vat: m('vat', 'ض.ق.م', 'money', Prisma.sql`SUM(x.s * x."vatAmount")`),
+    total: m('total', 'الإجمالي شامل الضريبة', 'money', Prisma.sql`SUM(x.s * x.total)`),
+    avg: m('avg', 'متوسط الفاتورة', 'money', Prisma.sql`SUM(x.s * x.total) / NULLIF(COUNT(*) FILTER (WHERE x.s = 1), 0)`, false),
+    refundTotal: m('refundTotal', 'قيمة المرتجع', 'money', Prisma.sql`SUM(x.total) FILTER (WHERE x.s = -1)`),
+  },
+  payment: {
+    count: m('count', 'عدد العمليات', 'int', Prisma.sql`COUNT(*) FILTER (WHERE x.s = 1)`),
+    amount: m('amount', 'الإجمالي', 'money', Prisma.sql`SUM(x.s * pay.amount)`),
+  },
+};
+
+/** شروط الطلبات المشتركة (على الجدول o) */
+export function orderWhere(f: F) {
+  const parts: Prisma.Sql[] = [
+    Prisma.sql`o."companyId" = ${f.companyId}::uuid`,
+    Prisma.sql`o."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}`,
+    f.refundsOnly ? Prisma.sql`o.status = 'REFUNDED'` : f.includeRefunds ? Prisma.sql`o.status IN ('PAID', 'REFUNDED')` : Prisma.sql`o.status = 'PAID'`,
+  ];
+  if (f.branchIds) parts.push(Prisma.sql`o."branchId" = ANY(${f.branchIds}::uuid[])`);
+  if (f.userId) parts.push(Prisma.sql`o."userId" = ${f.userId}::uuid`);
+  if (f.deviceId) parts.push(Prisma.sql`o."deviceId" = ${f.deviceId}::uuid`);
+  if (f.type) parts.push(Prisma.sql`o.type::text = ${f.type}`);
+  if (f.discountOnly) parts.push(Prisma.sql`o.discount > 0`);
+  if (f.invoice) parts.push(Prisma.sql`(o."invoiceCounter"::text = ${f.invoice} OR o."orderNumber"::text = ${f.invoice})`);
+  if (f.customer) {
+    const q = `%${f.customer}%`;
+    parts.push(Prisma.sql`(o."customerPhone" ILIKE ${q} OR EXISTS (SELECT 1 FROM "Customer" c2 WHERE c2.id = o."customerId" AND (c2.name ILIKE ${q} OR c2.phone ILIKE ${q})))`);
+  }
+  if (f.hourFrom != null || f.hourTo != null) {
+    const h = Prisma.sql`EXTRACT(HOUR FROM (o."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh'))`;
+    if (f.hourFrom != null) parts.push(Prisma.sql`${h} >= ${f.hourFrom}`);
+    if (f.hourTo != null) parts.push(Prisma.sql`${h} <= ${f.hourTo}`);
+  }
+  if (f.tenderId) parts.push(Prisma.sql`EXISTS (SELECT 1 FROM "Payment" p2 WHERE p2."orderId" = o.id AND p2."tenderId" = ${f.tenderId}::uuid)`);
+  return Prisma.join(parts, ' AND ');
+}
+
+/** شرط أسطر الصنف/الفئة (على أعمدة p) */
+function lineWhere(f: F) {
+  const parts: Prisma.Sql[] = [];
+  if (f.categoryId) parts.push(Prisma.sql`p."categoryId" = ${f.categoryId}::uuid`);
+  if (f.product) {
+    const q = `%${f.product}%`;
+    parts.push(Prisma.sql`(p.name ILIKE ${q} OR p.sku ILIKE ${q} OR x."nameSnapshot" ILIKE ${q})`);
+  }
+  return parts;
+}
+
+/** للفواتير والمدفوعات: الطلب يحتوي صنفًا/فئة مطابقة */
+function orderHasLine(f: F) {
+  if (!f.categoryId && !f.product) return Prisma.empty;
+  const parts: Prisma.Sql[] = [];
+  if (f.categoryId) parts.push(Prisma.sql`p3."categoryId" = ${f.categoryId}::uuid`);
+  if (f.product) {
+    const q = `%${f.product}%`;
+    parts.push(Prisma.sql`(p3.name ILIKE ${q} OR p3.sku ILIKE ${q} OR i3."nameSnapshot" ILIKE ${q})`);
+  }
+  return Prisma.sql`AND EXISTS (SELECT 1 FROM "OrderItem" i3 LEFT JOIN "Product" p3 ON p3.id = i3."productId" WHERE i3."orderId" = o.id AND ${Prisma.join(parts, ' AND ')})`;
+}
+
+/** تكلفة وحدة المنتج من وصفته بمتوسط تكلفة الأصناف الحالي (كل الفروع) */
+const PRODUCT_COST = Prisma.sql`
+  ic AS (
+    SELECT "itemId", CASE WHEN SUM(quantity) > 0 THEN SUM(value) / SUM(quantity) ELSE MAX("lastCost") END AS avg
+    FROM "StockLevel" GROUP BY "itemId"
+  ),
+  pc AS (
+    SELECT r."productId", SUM(r.quantity * COALESCE(ic.avg, 0)) AS unit_cost
+    FROM "RecipeLine" r LEFT JOIN ic ON ic."itemId" = r."itemId" GROUP BY r."productId"
+  )`;
+
+const JOINS = Prisma.sql`
+  JOIN "Branch" b ON b.id = x."branchId"
+  LEFT JOIN "Franchisee" fr ON fr.id = b."franchiseeId"
+  LEFT JOIN "Region" rg ON rg.id = b."regionId"
+  JOIN "User" u ON u.id = x."userId"
+  LEFT JOIN "Device" d ON d.id = x."deviceId"
+  LEFT JOIN "Customer" cu ON cu.id = x."customerId"`;
+
+/** مصدر البيانات لكل نوع: CTE باسم x */
+export function source(fact: Fact, f: F, needCost = false): { cte: Prisma.Sql; from: Prisma.Sql; where: Prisma.Sql } {
+  const ow = orderWhere(f);
+  if (fact === 'line') {
+    const lw = lineWhere(f);
+    return {
+      cte: Prisma.sql`WITH ${needCost ? Prisma.sql`${PRODUCT_COST},` : Prisma.empty} x AS (
+        SELECT o.id AS oid, o."branchId", o."userId", o."deviceId", o."customerId", o."customerPhone", o.type, o.status,
+          o."businessDate", o."createdAt", o."orderNumber", o."invoiceCounter",
+          CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END AS s,
+          i."productId", i."nameSnapshot", i.quantity, i."unitPrice", i."lineTotal" AS gross,
+          i."lineTotal"::numeric * o.subtotal / NULLIF(SUM(i."lineTotal") OVER (PARTITION BY o.id), 0) AS net,
+          i."lineTotal"::numeric * o.discount / NULLIF(SUM(i."lineTotal") OVER (PARTITION BY o.id), 0) AS disc,
+          i."lineTotal"::numeric * o."vatAmount" / NULLIF(SUM(i."lineTotal") OVER (PARTITION BY o.id), 0) AS vat
+        FROM "Order" o JOIN "OrderItem" i ON i."orderId" = o.id
+        WHERE ${ow}
+      )`,
+      from: Prisma.sql`FROM x ${JOINS}
+        LEFT JOIN "Product" p ON p.id = x."productId"
+        LEFT JOIN "Category" c ON c.id = p."categoryId"
+        ${needCost ? Prisma.sql`LEFT JOIN pc ON pc."productId" = x."productId"` : Prisma.empty}`,
+      where: lw.length ? Prisma.sql`WHERE ${Prisma.join(lw, ' AND ')}` : Prisma.empty,
+    };
+  }
+  if (fact === 'order') {
+    return {
+      cte: Prisma.sql`WITH x AS (
+        SELECT o.*, CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END AS s
+        FROM "Order" o WHERE ${ow} ${orderHasLine(f)}
+      )`,
+      from: Prisma.sql`FROM x ${JOINS}`,
+      where: Prisma.empty,
+    };
+  }
+  return {
+    cte: Prisma.sql`WITH x AS (
+      SELECT o.*, CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END AS s
+      FROM "Order" o WHERE ${ow} ${orderHasLine(f)}
+    )`,
+    from: Prisma.sql`FROM x JOIN "Payment" pay ON pay."orderId" = x.id LEFT JOIN "Tender" t ON t.id = pay."tenderId" ${JOINS}`,
+    where: f.tenderId ? Prisma.sql`WHERE pay."tenderId" = ${f.tenderId}::uuid` : Prisma.empty,
+  };
+}
+
+export interface AggSpec { fact: Fact; dims: string[]; measures: string[]; orderBy?: string; desc?: boolean; limit?: number }
+
+/** تجميع عام: الأبعاد المختارة × المقاييس */
+export function aggregateSql(spec: AggSpec, f: F) {
+  const needCost = spec.measures.some((k) => ['cost', 'profit', 'margin'].includes(k));
+  const s = source(spec.fact, f, needCost);
+  const dims = spec.dims.map((k) => DIMS[k]);
+  const ms = spec.measures.map((k) => MEASURES[spec.fact][k]);
+  const select = [
+    ...dims.map((d) => Prisma.sql`${d.sql} AS ${Prisma.raw(`"${d.col.key}"`)}`),
+    ...ms.map((x) => Prisma.sql`${x.sql} AS ${Prisma.raw(`"${x.col.key}"`)}`),
+  ];
+  const group = dims.length ? Prisma.sql`GROUP BY ${Prisma.join(dims.map((d) => d.sql))}` : Prisma.empty;
+  const order = spec.orderBy
+    ? Prisma.raw(`ORDER BY "${spec.orderBy}" ${spec.desc ? 'DESC' : 'ASC'} NULLS LAST`)
+    : dims.length ? Prisma.raw(`ORDER BY ${dims.map((_, i) => i + 1).join(', ')}`) : Prisma.empty;
+  const limit = Prisma.raw(`LIMIT ${Math.min(spec.limit ?? 20000, 20000) + 1}`);
+  return {
+    sql: Prisma.sql`${s.cte} SELECT ${Prisma.join(select)} ${s.from} ${s.where} ${group} ${order} ${limit}`,
+    columns: [...dims.map((d) => d.col), ...ms.map((x) => x.col)],
+  };
+}
+
+/** يحوّل قيم Postgres (Decimal/bigint/Date) إلى أرقام ونصوص قابلة للعرض */
+export function normalize(rows: Record<string, unknown>[], columns: Col[]) {
+  return rows.map((r) => {
+    const o: Record<string, unknown> = {};
+    for (const c of columns) {
+      const v = r[c.key];
+      if (v == null) o[c.key] = null;
+      else if (v instanceof Date) o[c.key] = c.type === 'date' ? v.toISOString().slice(0, 10) : v.toISOString();
+      else if (typeof v === 'bigint') o[c.key] = Number(v);
+      else if (v instanceof Prisma.Decimal) o[c.key] = c.type === 'pct' || c.type === 'qty' ? Number(v) : Math.round(Number(v));
+      else if (typeof v === 'number' && c.type === 'money') o[c.key] = Math.round(v);
+      else o[c.key] = v;
+    }
+    return o;
+  });
+}
+
+export function totalsOf(rows: Record<string, unknown>[], columns: Col[]) {
+  const t: Record<string, number> = {};
+  for (const c of columns) {
+    if (!c.total || !['money', 'int', 'qty'].includes(c.type)) continue;
+    t[c.key] = rows.reduce((s, r) => s + (Number(r[c.key]) || 0), 0);
+  }
+  return t;
+}
