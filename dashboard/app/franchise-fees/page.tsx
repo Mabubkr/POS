@@ -7,6 +7,8 @@ import { api, post, put, sar } from '../../lib/api';
 interface BranchFee {
   branchId: string; code: string | null; name: string; invoices: number; sales: number; refunds: number; net: number;
   royalty: number; marketingBase: number; marketing: number; reached: boolean;
+  /** فرع انتقلت ملكيته خلال الفترة: أيام ملكية هذه الشركة وحد الدعاية المتناسب */
+  owned?: { from: string; to: string }[]; threshold?: number | null;
 }
 interface Statement {
   franchisee: { id: string; code: string; name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null };
@@ -208,13 +210,16 @@ function StatementModal({ row, company, feeVatBp, month, onClose, onChanged }: {
           <tbody>
             {s.branches.map((b) => (
               <tr key={b.branchId}>
-                <td>{b.code ? <span className="mono">{b.code} · </span> : null}{b.name}</td>
+                <td>
+                  {b.code ? <span className="mono">{b.code} · </span> : null}{b.name}
+                  {b.owned && <div className="muted small">جزء من الفترة: {b.owned.map((w) => `${w.from} ← ${w.to}`).join('، ')}</div>}
+                </td>
                 <td className="num">{b.invoices.toLocaleString('en-US')}</td>
                 <td className="num">{sar(b.sales)}</td>
                 <td className="num">{b.refunds ? sar(-b.refunds) : '—'}</td>
                 <td className="num"><strong>{sar(b.net)}</strong></td>
                 <td className="num">{sar(b.royalty)}</td>
-                <td>{s.threshold == null ? '—' : b.reached ? 'نعم' : `لا (${Math.round((b.net / (s.threshold || 1)) * 100)}%)`}</td>
+                <td>{s.threshold == null ? '—' : b.reached ? 'نعم' : `لا (${Math.round((b.net / ((b.owned ? b.threshold : s.threshold) || 1)) * 100)}%)`}{b.owned && b.threshold != null && <div className="muted small">الحد المتناسب {sar(b.threshold)}</div>}</td>
                 <td className="num">{sar(b.marketing)}</td>
               </tr>
             ))}

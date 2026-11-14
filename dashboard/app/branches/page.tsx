@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
+import OwnershipModal from '../../components/OwnershipModal';
 import {
-  API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, Region, api, del, post, put, regionTree,
+  API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, REGION_LEVEL, Region, RegionLevel, api, del, post, put, regionTree,
 } from '../../lib/api';
 
 type Tab = 'branches' | 'regions' | 'franchisees';
@@ -20,7 +21,7 @@ const emptyBranch: BranchForm = {
   costCenter: '', warehouseCode: '', cashAccount: '', paymentProvider: '',
 };
 
-interface RegionForm { id?: string; code: string; name: string; nameEn: string; parentId: string; sortOrder: string; isActive: boolean }
+interface RegionForm { id?: string; code: string; name: string; nameEn: string; parentId: string; level: RegionLevel; sortOrder: string; isActive: boolean }
 
 interface FranchiseeForm {
   id?: string; code: string; name: string; nameEn: string; vatNumber: string; crNumber: string;
@@ -57,6 +58,7 @@ export default function BranchesPage() {
   const [regionForm, setRegionForm] = useState<RegionForm | null>(null);
   const [frForm, setFrForm] = useState<FranchiseeForm | null>(null);
   const [devicesOf, setDevicesOf] = useState<string | null>(null);
+  const [transferOf, setTransferOf] = useState<string | null>(null);
   const [token, setToken] = useState<NewToken | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -160,7 +162,7 @@ export default function BranchesPage() {
     if (!regionForm) return;
     const body = {
       code: regionForm.code.trim(), name: regionForm.name.trim(), nameEn: t(regionForm.nameEn),
-      parentId: regionForm.parentId || null, sortOrder: parseInt(regionForm.sortOrder) || 0, isActive: regionForm.isActive,
+      parentId: regionForm.parentId || null, level: regionForm.level, sortOrder: parseInt(regionForm.sortOrder) || 0, isActive: regionForm.isActive,
     };
     if (!body.code || !body.name) return setError('الكود والاسم مطلوبان');
     if (await run(() => (regionForm.id ? put(`/admin/regions/${regionForm.id}`, body) : post('/admin/regions', body)))) setRegionForm(null);
@@ -187,7 +189,7 @@ export default function BranchesPage() {
       title="الفروع والأجهزة"
       actions={
         tab === 'branches' ? <button className="btn primary" onClick={() => { setError(null); setForm({ ...emptyBranch, regionId: fRegion && fRegion !== '-' ? fRegion : '' }); }}>+ فرع جديد</button>
-          : tab === 'regions' ? <button className="btn primary" onClick={() => { setError(null); setRegionForm({ code: '', name: '', nameEn: '', parentId: '', sortOrder: '0', isActive: true }); }}>+ منطقة</button>
+          : tab === 'regions' ? <button className="btn primary" onClick={() => { setError(null); setRegionForm({ code: '', name: '', nameEn: '', parentId: '', level: 'REGION', sortOrder: '0', isActive: true }); }}>+ منطقة</button>
             : <button className="btn primary" onClick={() => { setError(null); setFrForm({ ...emptyFranchisee }); }}>+ شركة امتياز</button>
       }
     >
@@ -246,6 +248,7 @@ export default function BranchesPage() {
                       <td className="row-actions">
                         <button className="btn small" onClick={() => { setError(null); editBranch(b); }}>تعديل</button>
                         <button className="btn ghost small" onClick={() => setDevicesOf(b.id)}>الأجهزة</button>
+                        <button className="btn ghost small" onClick={() => setTransferOf(b.id)}>الملكية</button>
                       </td>
                     </tr>
                   );
@@ -259,21 +262,25 @@ export default function BranchesPage() {
 
       {tab === 'regions' && (
         <div className="card">
-          <p className="muted small" style={{ marginTop: 0 }}>الشركة ← المنطقة ← المنطقة الفرعية ← الفرع. المدينة والحي من عنوان الفرع. تُستخدم المناطق في فلاتر لوحة القيادة والتقارير.</p>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            الشركة ← المنطقة ← المدينة ← الحي ← الفرع. حدّد مستوى كل عقدة (منطقة / مدينة / حي) لتجميع المبيعات عليه في تقرير «المبيعات حسب المنطقة والمدينة والحي».
+            فلتر أي عقدة يشمل كل ما تحتها.
+          </p>
           <table>
-            <thead><tr><th>الكود</th><th>المنطقة</th><th>تتبع</th><th>الفروع</th><th>الحالة</th><th></th></tr></thead>
+            <thead><tr><th>الكود</th><th>المنطقة</th><th>المستوى</th><th>تتبع</th><th>الفروع</th><th>الحالة</th><th></th></tr></thead>
             <tbody>
               {tree.map((r) => (
                 <tr key={r.id} className={r.isActive ? '' : 'dim'}>
                   <td dir="ltr" className="mono">{r.code}</td>
                   <td style={{ paddingInlineStart: 12 + r.depth * 22 }}><strong>{r.name}</strong>{r.nameEn && <span className="muted small"> · {r.nameEn}</span>}</td>
+                  <td className="small">{REGION_LEVEL[r.level ?? 'REGION']}</td>
                   <td className="small">{r.parentId ? regionName(r.parentId) : <span className="muted">—</span>}</td>
                   <td>{r.branchCount}</td>
                   <td>{r.isActive ? <span className="badge b-ok">نشطة</span> : <span className="badge b-wait">موقوفة</span>}</td>
-                  <td><button className="btn small" onClick={() => { setError(null); setRegionForm({ id: r.id, code: r.code, name: r.name, nameEn: r.nameEn ?? '', parentId: r.parentId ?? '', sortOrder: String(r.sortOrder), isActive: r.isActive }); }}>تعديل</button></td>
+                  <td><button className="btn small" onClick={() => { setError(null); setRegionForm({ id: r.id, code: r.code, name: r.name, nameEn: r.nameEn ?? '', parentId: r.parentId ?? '', level: r.level ?? 'REGION', sortOrder: String(r.sortOrder), isActive: r.isActive }); }}>تعديل</button></td>
                 </tr>
               ))}
-              {!regions.length && <tr><td colSpan={6} className="muted">لا توجد مناطق بعد. أضف المناطق ثم اربط كل فرع بمنطقته.</td></tr>}
+              {!regions.length && <tr><td colSpan={7} className="muted">لا توجد مناطق بعد. أضف المناطق ثم اربط كل فرع بمنطقته.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -344,6 +351,13 @@ export default function BranchesPage() {
             </label>
 
             <h3>الملكية</h3>
+            {form.id && (
+              <div className="warn-box small">
+                بعد أول بيع لا يُغيَّر المالك من هنا: استخدم{' '}
+                <button type="button" className="btn small" onClick={() => { const id = form.id!; setForm(null); setTransferOf(id); }}>نقل ملكية الفرع</button>{' '}
+                بتاريخ النقل ومرجع موافقة الشركة، حتى تبقى المبيعات والفواتير السابقة باسم المالك السابق.
+              </div>
+            )}
             <div className="row-2">
               {(['OWNED', 'FRANCHISE'] as const).map((o) => (
                 <label key={o} className={`mode ${form.ownership === o ? 'on' : ''}`}>
@@ -407,6 +421,11 @@ export default function BranchesPage() {
               <label>الاسم *<input value={regionForm.name} onChange={(e) => setRegionForm({ ...regionForm, name: e.target.value })} /></label>
               <label>بالإنجليزية<input dir="ltr" value={regionForm.nameEn} onChange={(e) => setRegionForm({ ...regionForm, nameEn: e.target.value })} /></label>
             </div>
+            <label>المستوى
+              <select value={regionForm.level} onChange={(e) => setRegionForm({ ...regionForm, level: e.target.value as RegionLevel })}>
+                {Object.entries(REGION_LEVEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
             <label>تتبع منطقة (اختياري، لمنطقة فرعية)
               <select value={regionForm.parentId} onChange={(e) => setRegionForm({ ...regionForm, parentId: e.target.value })}>
                 <option value="">— منطقة رئيسية —</option>
@@ -504,6 +523,10 @@ export default function BranchesPage() {
             <button className="btn small" onClick={() => addTable(deviceBranch)}>+ طاولة</button>
           </div>
         </Modal>
+      )}
+
+      {transferOf && list.find((b) => b.id === transferOf) && (
+        <OwnershipModal branch={list.find((b) => b.id === transferOf)!} franchisees={franchisees} onClose={() => setTransferOf(null)} onDone={load} />
       )}
 
       {token && (

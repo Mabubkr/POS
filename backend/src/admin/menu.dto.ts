@@ -21,6 +21,8 @@ export class CategoryDto {
   @IsOptional() @IsInt() sortOrder?: number;
   @IsOptional() @Matches(/^#[0-9a-fA-F]{6}$/) color?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  /** كود الفئة CAT-0001: يُولَّد تلقائيًا، ويمكن إدخاله يدويًا عند التأسيس، ثم لا يتغير */
+  @IsOptional() @IsString() code?: string;
 }
 
 export class ProductDto {

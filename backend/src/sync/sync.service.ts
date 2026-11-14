@@ -3,6 +3,8 @@ import { PaymentMethod, Prisma } from '@prisma/client';
 import { ensureTenders } from '../org/tenders';
 import { CASH_REASONS } from '../org/cash';
 import { sellerOf } from '../org/seller';
+import { applyDueTransfers } from '../org/ownership';
+import { branchToken, deviceNumber, invoiceTemplate } from '../org/invoice-number';
 import { businessDateOf } from '../org/business-day';
 import { BusinessDayService } from '../days/business-day.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,11 +53,13 @@ export class SyncService {
    */
   async getMenu(device: DeviceContext) {
     await ensureTenders(this.prisma, device.companyId);
+    // نقل ملكية حلّ تاريخه: الإيصال يُطبع باسم المالك الجديد ورقمه الضريبي
+    await applyDueTransfers(this.prisma, device.companyId);
     const [branch, categories, products, modifierGroups, tables, users] =
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
           where: { id: device.branchId },
-          include: { company: true, franchisee: true },
+          include: { company: true, franchisee: true, region: { select: { code: true } } },
         }),
         this.prisma.category.findMany({
           where: { companyId: device.companyId, isActive: true },
@@ -105,6 +109,12 @@ export class SyncService {
         crNumber: sellerOf(branch).crNumber,
         branchName: branch.name,
         branchAddress: branch.address,
+        // رقم الفاتورة: الجهاز يعوّض {SEQ} بتسلسله، ويكمل من آخر رقم وصل للخادم (بعد إعادة التثبيت)
+        invoiceTemplate: invoiceTemplate(branch.company.invoiceNumberFormat, {
+          region: branch.region?.code ?? null, branch: branchToken(branch),
+          device: await deviceNumber(this.prisma, device.deviceId, device.branchId),
+        }),
+        lastInvoiceSeq: (await this.prisma.order.aggregate({ where: { deviceId: device.deviceId }, _max: { invoiceSeq: true } }))._max.invoiceSeq ?? 0,
       },
       categories,
       products: products
@@ -299,6 +309,8 @@ export class SyncService {
               status: o.status,
               paidAt: o.paidAt ? new Date(o.paidAt) : null,
               invoiceCounter: o.invoiceCounter,
+              invoiceSeq: o.invoiceSeq,
+              invoiceNumber: o.invoiceNumber,
               invoiceHash: o.invoiceHash,
               previousInvoiceHash: o.previousInvoiceHash,
               qrCode: o.qrCode,
@@ -363,6 +375,8 @@ export class SyncService {
           createdAt: new Date(o.createdAt),
           paidAt: o.paidAt ? new Date(o.paidAt) : null,
           invoiceCounter: o.invoiceCounter,
+          invoiceSeq: o.invoiceSeq,
+          invoiceNumber: o.invoiceNumber,
           invoiceHash: o.invoiceHash,
           previousInvoiceHash: o.previousInvoiceHash,
           qrCode: o.qrCode,

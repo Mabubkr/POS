@@ -6,6 +6,8 @@ import { api, Branch, Franchisee, loadPermissions, PermissionGroup, post, put, R
 
 interface UserForm {
   id?: string;
+  code: string;
+  codeLocked?: boolean;
   name: string;
   email: string;
   password: string;
@@ -82,6 +84,7 @@ export default function UsersPage() {
     if (f.dataScope === 'FRANCHISEE' && !f.scopeFranchiseeId) return setError('اختر شركة الامتياز التي يراها المستخدم');
     const body = {
       name: f.name.trim(),
+      ...(f.codeLocked ? {} : { code: f.code.trim() || undefined }),
       email: f.email.trim() || undefined,
       password: f.password || undefined,
       pin: f.pin || undefined,
@@ -118,7 +121,7 @@ export default function UsersPage() {
       actions={<>
         <button className="btn" onClick={() => setRoleForm({ name: '', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] })}>+ دور</button>
         <button className="btn primary" onClick={() => setUserForm({
-          name: '', email: '', password: '', pin: '', roleId: roles[0]?.id ?? '', branchIds: branches.map((b) => b.id), isActive: true,
+          code: '', name: '', email: '', password: '', pin: '', roleId: roles[0]?.id ?? '', branchIds: branches.map((b) => b.id), isActive: true,
           dataScope: 'ALL', scopeRegionId: '', scopeFranchiseeId: '',
         })}>+ موظف</button>
       </>}
@@ -126,10 +129,11 @@ export default function UsersPage() {
       <ErrorBox error={userForm || roleForm ? null : error} />
       <div className="card">
         <table>
-          <thead><tr><th>الاسم</th><th>الدور</th><th>الفروع</th><th>يرى في اللوحة</th><th>الدخول</th><th>الحالة</th><th></th></tr></thead>
+          <thead><tr><th>الكود</th><th>الاسم</th><th>الدور</th><th>الفروع</th><th>يرى في اللوحة</th><th>الدخول</th><th>الحالة</th><th></th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className={u.isActive ? '' : 'dim'}>
+                <td dir="ltr" className="mono small">{u.code ?? '—'}</td>
                 <td><strong>{u.name}</strong>{u.email && <div className="muted small" dir="ltr">{u.email}</div>}</td>
                 <td>{u.role.name}</td>
                 <td className="small">{u.branchIds.map(branchName).join('، ')}</td>
@@ -138,7 +142,7 @@ export default function UsersPage() {
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
                 <td>
                   <button className="btn small" onClick={() => setUserForm({
-                    id: u.id, name: u.name, email: u.email ?? '', password: '', pin: '', roleId: u.roleId,
+                    id: u.id, code: u.code ?? '', codeLocked: !!u.code, name: u.name, email: u.email ?? '', password: '', pin: '', roleId: u.roleId,
                     branchIds: u.branchIds, isActive: u.isActive, hasPin: u.hasPin, hasPassword: u.hasPassword,
                     dataScope: u.dataScope ?? 'ALL', scopeRegionId: u.scopeRegionId ?? '', scopeFranchiseeId: u.scopeFranchiseeId ?? '',
                   })}>تعديل</button>
@@ -175,7 +179,13 @@ export default function UsersPage() {
             <button className="btn primary" disabled={busy} onClick={saveUser}>حفظ</button>
           </>}>
           <div className="fields">
-            <label>الاسم *<input value={userForm.name} onChange={(e) => setUserForm({ ...userForm, name: e.target.value })} /></label>
+            <div className="row-2">
+              <label>الاسم *<input value={userForm.name} onChange={(e) => setUserForm({ ...userForm, name: e.target.value })} /></label>
+              <label>كود البائع {userForm.codeLocked ? '(ثابت)' : '(فارغ = تلقائي)'}
+                <input dir="ltr" value={userForm.code} disabled={userForm.codeLocked} placeholder="EMP-0001" maxLength={32}
+                  onChange={(e) => setUserForm({ ...userForm, code: e.target.value.toUpperCase() })} />
+              </label>
+            </div>
             <label>الدور *
               <select value={userForm.roleId} onChange={(e) => setUserForm({ ...userForm, roleId: e.target.value })}>
                 {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}

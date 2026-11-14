@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { AggSpec, aggregateSql, Col, day, F, INVOICE_NO, normalize, orderWhere, totalsOf, TYPE_LABEL } from './engine';
+import { AggSpec, aggregateSql, Col, day, F, INVOICE_NO, OWNER_AT, normalize, orderWhere, totalsOf, TYPE_LABEL } from './engine';
 
 export interface Result {
   columns: Col[];
@@ -57,7 +57,7 @@ async function invoices(c: Ctx, opts: { refunds?: boolean } = {}): Promise<Resul
     : Prisma.empty;
   const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
     SELECT COALESCE(fr.name, 'مملوك') AS tenant, x."createdAt" AS "createdAt", x."businessDate" AS date, ${TYPE_LABEL} AS type,
-      ${INVOICE_NO} AS invoice, ref."invoiceCounter"::text AS "refInvoice", b."warehouseCode" AS warehouse, b.name AS branch,
+      ${INVOICE_NO} AS invoice, COALESCE(ref."invoiceNumber", ref."invoiceCounter"::text) AS "refInvoice", b."warehouseCode" AS warehouse, b.name AS branch,
       COALESCE(cu.name, cu.phone, x."customerPhone") AS customer,
       CASE WHEN x.status = 'REFUNDED' THEN -1 ELSE 1 END * (x.subtotal + x.discount) AS gross,
       CASE WHEN x.status = 'REFUNDED' THEN -1 ELSE 1 END * x.discount AS discount,
@@ -66,7 +66,7 @@ async function invoices(c: Ctx, opts: { refunds?: boolean } = {}): Promise<Resul
       u.name AS cashier,
       (SELECT string_agg(COALESCE(t.name, pm.method::text), ' + ') FROM "Payment" pm LEFT JOIN "Tender" t ON t.id = pm."tenderId" WHERE pm."orderId" = x.id) AS tenders
     FROM "Order" x
-    JOIN "Branch" b ON b.id = x."branchId" LEFT JOIN "Franchisee" fr ON fr.id = b."franchiseeId"
+    JOIN "Branch" b ON b.id = x."branchId" ${OWNER_AT}
     JOIN "User" u ON u.id = x."userId" LEFT JOIN "Customer" cu ON cu.id = x."customerId"
     LEFT JOIN "Order" ref ON ref.id = x."refundOfId"
     WHERE ${orderWhereAs(f)} ${lineFilter}
@@ -103,7 +103,7 @@ async function lines(c: Ctx, tenantSummary = false): Promise<Result> {
     SELECT COALESCE(fr.name, 'مملوك') AS tenant, b.code AS "branchCode", b."warehouseCode" AS warehouse, b.name AS branch, ${INVOICE_NO} AS invoice,
       x."createdAt" AS "createdAt", p.sku AS "productCode", COALESCE(p.name, x."nameSnapshot") AS product,
       x."unitPrice" AS price, x.s * x.quantity AS qty, x.s * x.net AS net, x.s * x.quantity * x."unitPrice" AS total
-    FROM x JOIN "Branch" b ON b.id = x."branchId" LEFT JOIN "Franchisee" fr ON fr.id = b."franchiseeId"
+    FROM x JOIN "Branch" b ON b.id = x."branchId" ${OWNER_AT}
     LEFT JOIN "Product" p ON p.id = x."productId"
     WHERE TRUE
       ${f.categoryId ? Prisma.sql`AND p."categoryId" = ${f.categoryId}::uuid` : Prisma.empty}
@@ -215,7 +215,7 @@ export const REPORTS: ReportDef[] = [
   {
     id: '01', group: G.summary, title: 'إجمالي المبيعات', desc: 'ملخص الفترة: إجمالي المبيعات والضريبة والخصم والصافي، مع تفصيل اختياري.',
     filters: [...SCOPE, 'category', 'product'],
-    groupBy: [{ key: '', label: 'بدون تفصيل' }, { key: 'branch', label: 'حسب المتجر' }, { key: 'region', label: 'حسب المنطقة' }, { key: 'tenant', label: 'حسب المستأجر' }, { key: 'type', label: 'حسب طريقة البيع' }],
+    groupBy: [{ key: '', label: 'بدون تفصيل' }, { key: 'branch', label: 'حسب المتجر' }, { key: 'region', label: 'حسب المنطقة' }, { key: 'area', label: 'حسب المنطقة الرئيسية' }, { key: 'city', label: 'حسب المدينة' }, { key: 'district', label: 'حسب الحي' }, { key: 'tenant', label: 'حسب المستأجر' }, { key: 'type', label: 'حسب طريقة البيع' }],
     run: async (c) => {
       const g = c.q.groupBy;
       const r = await agg(c, { fact: 'order', dims: g ? (g === 'branch' ? ['branchCode', 'branch'] : [g]) : [], measures: ['invoices', 'refunds', 'gross', 'discount', 'net', 'vat', 'total', 'avg'] });
@@ -225,6 +225,26 @@ export const REPORTS: ReportDef[] = [
         { label: 'صافي المبيعات', value: t.net ?? 0, type: 'money' }, { label: 'ض.ق.م', value: t.vat ?? 0, type: 'money' },
         { label: 'الإجمالي شامل الضريبة', value: t.total ?? 0, type: 'money' }, { label: 'عدد الفواتير', value: t.invoices ?? 0, type: 'int' },
       ] };
+    },
+  },
+  {
+    id: '46', group: G.summary, title: 'المبيعات حسب المنطقة والمدينة والحي', desc: 'صافي المبيعات مجمّعًا على مستوى من شجرة المناطق، مع حصة كل منها ومتوسط الفاتورة.',
+    filters: [...SCOPE, 'type'],
+    groupBy: [{ key: 'area', label: 'المنطقة الرئيسية' }, { key: 'city', label: 'المدينة' }, { key: 'district', label: 'الحي' }],
+    run: async (c) => {
+      const lv = ['area', 'city', 'district'].includes(c.q.groupBy ?? '') ? c.q.groupBy! : 'area';
+      const dims = lv === 'district' ? ['city', 'district'] : lv === 'city' ? ['area', 'city'] : ['area'];
+      const r = await agg(c, { fact: 'order', dims, measures: ['invoices', 'net', 'total', 'avg'], orderBy: 'net', desc: true });
+      const sum = r.rows.reduce((n, x) => n + Number(x.net ?? 0), 0);
+      const rows = r.rows.map((x) => ({ ...x, share: sum ? Number(x.net ?? 0) / sum : 0 }));
+      const branches = await c.prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT COUNT(DISTINCT o."branchId") AS n FROM "Order" o WHERE ${orderWhere(c.f)}`;
+      return {
+        ...r, rows, columns: [...r.columns, col('share', 'الحصة', 'pct')],
+        chart: { x: lv, y: 'net', kind: 'bar' },
+        note: 'المستوى يُحدَّد في «الهيكل التنظيمي» لكل عقدة في شجرة المناطق؛ الفروع التي لا تقع تحت مستوى معيّن تظهر «—».',
+        kpis: [{ label: 'صافي المبيعات', value: r.totals?.net ?? 0, type: 'money' }, { label: 'الفروع البائعة', value: Number(branches[0]?.n ?? 0), type: 'int' }],
+      };
     },
   },
   {

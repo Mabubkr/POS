@@ -33,7 +33,7 @@ export class DaysController {
     // نقفل ما انتهى قبل العرض حتى لا يظهر يوم مكتمل كمفتوح
     await this.days.closeEligible();
     const ids = intersect(await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId }), a.branchIds);
-    return { today, ...(await this.days.list(a.companyId, dateOnly(f), dateOnly(t), ids)) };
+    return { today, ...(await this.days.list(a.companyId, dateOnly(f), dateOnly(t), ids, a.since)) };
   }
 
   /** حركات النقد في يوم عمل (إيداعات، مصروفات نثرية، فكة) بمن سجّلها ووافق عليها */

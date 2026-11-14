@@ -50,8 +50,11 @@ export class MenuAdminController {
 
   @RequirePermission('menu.categories')
   @Post('categories')
-  createCategory(@CurrentAdmin() a: AdminContext, @Body() dto: CategoryDto) {
-    return this.prisma.category.create({ data: { ...dto, companyId: a.companyId } });
+  async createCategory(@CurrentAdmin() a: AdminContext, @Body() dto: CategoryDto) {
+    const taken = async (c: string) => !!(await this.prisma.category.count({ where: { companyId: a.companyId, code: c } }));
+    const code = dto.code?.trim() ? checkCode(dto.code, 'CAT') : await nextCode(this.prisma, a.companyId, 'CAT', taken);
+    if (dto.code?.trim() && (await taken(code))) throw new BadRequestException(`الكود ${code} مستخدم لفئة أخرى`);
+    return this.prisma.category.create({ data: { ...dto, code, companyId: a.companyId } });
   }
 
   @RequirePermission('menu.categories')
@@ -61,8 +64,16 @@ export class MenuAdminController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CategoryDto,
   ) {
-    await this.ownCategory(a, id);
-    return this.prisma.category.update({ where: { id }, data: dto });
+    const old = await this.ownCategory(a, id);
+    keepCode(old.code, dto.code);
+    const { code, ...rest } = dto;
+    let newCode: string | undefined;
+    if (!old.code) {
+      const taken = async (c: string) => !!(await this.prisma.category.count({ where: { companyId: a.companyId, code: c, id: { not: id } } }));
+      newCode = code?.trim() ? checkCode(code, 'CAT') : await nextCode(this.prisma, a.companyId, 'CAT', taken);
+      if (code?.trim() && (await taken(newCode))) throw new BadRequestException(`الكود ${newCode} مستخدم لفئة أخرى`);
+    }
+    return this.prisma.category.update({ where: { id }, data: { ...rest, ...(newCode ? { code: newCode } : {}) } });
   }
 
   /** الحذف = إخفاء (isActive=false) حتى لا تنكسر التقارير والطلبات القديمة */

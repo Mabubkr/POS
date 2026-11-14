@@ -134,6 +134,7 @@ export interface Category {
   sortOrder: number;
   color: string | null;
   isActive: boolean;
+  code?: string | null;
   _count?: { products: number };
 }
 
@@ -218,8 +219,10 @@ export interface Branch {
 
 export interface Region {
   id: string; code: string; name: string; nameEn: string | null; parentId: string | null;
-  sortOrder: number; isActive: boolean; branchCount: number;
+  level: RegionLevel; sortOrder: number; isActive: boolean; branchCount: number;
 }
+export type RegionLevel = 'REGION' | 'CITY' | 'DISTRICT';
+export const REGION_LEVEL: Record<RegionLevel, string> = { REGION: 'منطقة', CITY: 'مدينة', DISTRICT: 'حي' };
 
 export interface Franchisee {
   id: string; code: string; name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null;
@@ -256,6 +259,7 @@ export interface Role {
 
 export interface User {
   id: string;
+  code?: string | null;
   name: string;
   email: string | null;
   roleId: string;

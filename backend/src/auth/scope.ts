@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -17,6 +18,8 @@ export interface ScopeInfo {
   branchIds: string[] | null;
   franchiseeId: string | null;
   label: string;
+  /** فروع اشترتها شركة الامتياز بنقل: لا تُعرض مبيعاتها قبل تاريخ الشراء (تخص المالك السابق) */
+  since?: Record<string, string> | null;
 }
 
 const cache = new Map<string, { at: number; v: ScopeInfo }>();
@@ -40,7 +43,13 @@ export async function scopeOf(prisma: PrismaService, userId: string): Promise<Sc
   } else if (u && u.dataScope === 'FRANCHISEE' && u.scopeFranchiseeId) {
     const f = await prisma.franchisee.findUnique({ where: { id: u.scopeFranchiseeId }, select: { name: true } });
     const b = await prisma.branch.findMany({ where: { companyId: u.companyId, franchiseeId: u.scopeFranchiseeId }, select: { id: true } });
-    v = { scope: 'FRANCHISEE', branchIds: b.map((x) => x.id), franchiseeId: u.scopeFranchiseeId, label: `امتياز: ${f?.name ?? ''}` };
+    const acq = await prisma.$queryRaw<{ branchId: string; from: string }[]>`
+      SELECT "branchId", to_char("fromDate", 'YYYY-MM-DD') AS "from" FROM "BranchOwnership"
+      WHERE "franchiseeId" = ${u.scopeFranchiseeId}::uuid AND "toDate" IS NULL AND "fromDate" > DATE '2000-01-01'`;
+    v = {
+      scope: 'FRANCHISEE', branchIds: b.map((x) => x.id), franchiseeId: u.scopeFranchiseeId, label: `امتياز: ${f?.name ?? ''}`,
+      since: acq.length ? Object.fromEntries(acq.map((r) => [r.branchId, r.from])) : null,
+    };
   } else if (u && u.dataScope === 'BRANCHES') {
     v = { scope: 'BRANCHES', branchIds: u.branches.map((x) => x.branchId), franchiseeId: null, label: `${u.branches.length} فرع محدد` };
   }
@@ -104,3 +113,21 @@ export const BRANCH_OF: [RegExp, (db: PrismaService, id: string) => Promise<(str
   }],
   [/^\/admin\/menu-qr\/branches\/:id/, async (_db, id) => [id]],
 ];
+
+/** شرط SQL: استبعاد مبيعات فروع مشتراة قبل تاريخ الشراء (لمستخدمي شركة الامتياز) */
+export function sinceSql(since: Record<string, string> | null | undefined, branchCol: string, dateCol: string) {
+  const e = Object.entries(since ?? {});
+  if (!e.length) return Prisma.empty;
+  return Prisma.sql` AND NOT (${Prisma.join(e.map(([b, d]) => Prisma.sql`(${Prisma.raw(branchCol)} = ${b}::uuid AND ${Prisma.raw(dateCol)} < ${d}::date)`), ' OR ')})`;
+}
+
+export function sinceCond(since: Record<string, string> | null | undefined, branchCol: string, dateCol: string) {
+  const e = Object.entries(since ?? {});
+  return e.length ? Prisma.sql`NOT (${Prisma.join(e.map(([b, d]) => Prisma.sql`(${Prisma.raw(branchCol)} = ${b}::uuid AND ${Prisma.raw(dateCol)} < ${d}::date)`), ' OR ')})` : null;
+}
+
+/** نفس الشرط لاستعلامات Prisma */
+export function sinceWhere(since: Record<string, string> | null | undefined) {
+  const e = Object.entries(since ?? {});
+  return e.length ? { NOT: e.map(([b, d]) => ({ branchId: b, businessDate: { lt: new Date(`${d}T00:00:00Z`) } })) } : {};
+}

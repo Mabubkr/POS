@@ -283,8 +283,10 @@ class _SalesScreenState extends State<SalesScreen> {
     }
     final now = DateTime.now().toUtc().toIso8601String();
     final orderNumber = await widget.sync.db.nextOrderNumber();
+    final invoice = await widget.sync.nextInvoice();
     final order = <String, dynamic>{
       'id': _uuid.v4(),
+      ...invoice,
       'shiftId': widget.shift['id'],
       'userId': widget.user.id,
       if (cart.table != null) 'tableId': cart.table!.id,

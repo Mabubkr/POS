@@ -8,6 +8,8 @@ const COLORS = ['#0F766E', '#2563EB', '#7C3AED', '#DB2777', '#DC2626', '#EA580C'
 
 interface Form {
   id?: string;
+  code: string;
+  codeLocked: boolean;
   name: string;
   nameEn: string;
   sortOrder: string;
@@ -34,6 +36,7 @@ export default function CategoriesPage() {
     try {
       const body = {
         name: form.name.trim(),
+        ...(form.codeLocked ? {} : { code: form.code.trim() || undefined }),
         nameEn: form.nameEn.trim() || undefined,
         sortOrder: parseInt(form.sortOrder) || 0,
         color: form.color || undefined,
@@ -65,7 +68,7 @@ export default function CategoriesPage() {
       title="التصنيفات"
       actions={
         <button className="btn primary" onClick={() =>
-          setForm({ name: '', nameEn: '', sortOrder: String(list.length + 1), color: COLORS[list.length % COLORS.length], isActive: true })}>
+          setForm({ code: '', codeLocked: false, name: '', nameEn: '', sortOrder: String(list.length + 1), color: COLORS[list.length % COLORS.length], isActive: true })}>
           + تصنيف جديد
         </button>
       }
@@ -73,11 +76,12 @@ export default function CategoriesPage() {
       <ErrorBox error={form ? null : error} />
       <div className="card">
         <table>
-          <thead><tr><th></th><th>الاسم</th><th>بالإنجليزية</th><th>الترتيب</th><th>المنتجات</th><th>الحالة</th><th></th></tr></thead>
+          <thead><tr><th></th><th>الكود</th><th>الاسم</th><th>بالإنجليزية</th><th>الترتيب</th><th>المنتجات</th><th>الحالة</th><th></th></tr></thead>
           <tbody>
             {list.map((c) => (
               <tr key={c.id} className={c.isActive ? '' : 'dim'}>
                 <td><span className="swatch" style={{ background: c.color ?? '#94a3b8' }} /></td>
+                <td dir="ltr" className="mono small">{c.code ?? '—'}</td>
                 <td><strong>{c.name}</strong></td>
                 <td dir="ltr">{c.nameEn}</td>
                 <td>{c.sortOrder}</td>
@@ -85,13 +89,13 @@ export default function CategoriesPage() {
                 <td>{c.isActive ? 'نشط' : 'موقوف'}</td>
                 <td className="row-actions">
                   <button className="btn small" onClick={() => setForm({
-                    id: c.id, name: c.name, nameEn: c.nameEn ?? '', sortOrder: String(c.sortOrder), color: c.color ?? '', isActive: c.isActive,
+                    id: c.id, code: c.code ?? '', codeLocked: !!c.code, name: c.name, nameEn: c.nameEn ?? '', sortOrder: String(c.sortOrder), color: c.color ?? '', isActive: c.isActive,
                   })}>تعديل</button>
                   {c.isActive && <button className="btn ghost small" onClick={() => deactivate(c)}>إيقاف</button>}
                 </td>
               </tr>
             ))}
-            {!list.length && <tr><td colSpan={7} className="muted">لا توجد تصنيفات بعد</td></tr>}
+            {!list.length && <tr><td colSpan={8} className="muted">لا توجد تصنيفات بعد</td></tr>}
           </tbody>
         </table>
       </div>
@@ -107,6 +111,10 @@ export default function CategoriesPage() {
           </>}
         >
           <div className="fields">
+            <label>كود الفئة {form.codeLocked ? '(ثابت)' : '(اتركه فارغًا للتوليد التلقائي)'}
+              <input dir="ltr" value={form.code} disabled={form.codeLocked} placeholder="CAT-0001" maxLength={32}
+                onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
+            </label>
             <label>الاسم بالعربية *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
             <label>الاسم بالإنجليزية<input dir="ltr" value={form.nameEn} onChange={(e) => setForm({ ...form, nameEn: e.target.value })} /></label>
             <label>ترتيب العرض<input type="number" dir="ltr" value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: e.target.value })} /></label>

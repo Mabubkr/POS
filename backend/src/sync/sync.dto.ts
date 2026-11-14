@@ -56,6 +56,8 @@ export class SyncOrderDto {
   @IsDateString() createdAt: string;
   @IsOptional() @IsDateString() paidAt?: string;
   @IsOptional() @IsInt() invoiceCounter?: number;
+  @IsOptional() @IsInt() @Min(1) invoiceSeq?: number;
+  @IsOptional() @IsString() @MaxLength(40) invoiceNumber?: string;
   @IsOptional() @IsString() invoiceHash?: string;
   @IsOptional() @IsString() previousInvoiceHash?: string;
   @IsOptional() @IsString() qrCode?: string;

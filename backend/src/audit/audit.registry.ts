@@ -140,6 +140,11 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'POST', path: '/admin/company/logo', action: 'company.logo', label: 'تغيير شعار المنشأة', entity: 'company', id: (c) => c.companyId },
   { method: 'DELETE', path: '/admin/company/logo', action: 'company.logo', label: 'حذف شعار المنشأة', entity: 'company', id: (c) => c.companyId },
   ...crud('/admin/branches', 'branch', 'فرع', branch),
+  {
+    method: 'POST', path: '/admin/branches/:id/transfer', action: 'branch.transfer', label: 'نقل ملكية فرع', entity: 'branch', id: pid, load: branch,
+    meta: (c) => ({ ownership: c.body?.ownership, franchiseeId: c.body?.franchiseeId ?? null, effectiveDate: c.body?.effectiveDate, approvalRef: c.body?.approvalRef }),
+  },
+  { method: 'DELETE', path: '/admin/branches/:id/transfer/:tid', action: 'branch.transfer_cancel', label: 'إلغاء نقل ملكية مجدول', entity: 'branch', id: pid, load: branch },
   { method: 'POST', path: '/admin/branches/:id/tables', action: 'table.create', label: 'إضافة طاولة', entity: 'branch', id: pid, meta: (c) => ({ name: c.body?.name }) },
   { method: 'DELETE', path: '/admin/tables/:id', action: 'table.delete', label: 'حذف طاولة', entity: 'table', id: pid },
   { method: 'POST', path: '/admin/devices', action: 'device.create', label: 'إضافة جهاز كاشير', entity: 'device', id: rid, load: generic('device') },

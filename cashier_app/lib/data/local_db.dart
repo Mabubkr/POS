@@ -141,6 +141,27 @@ class LocalDb {
     });
   }
 
+  /// تسلسل الفاتورة على هذا الجهاز: لا يُصفَّر ولا يتكرر (جزء من رقم الفاتورة)
+  Future<int> nextInvoiceSeq() async {
+    return db.transaction((txn) async {
+      final r = await txn.query('kv', where: 'key = ?', whereArgs: ['inv_seq']);
+      final n = (r.isEmpty ? 0 : int.parse(r.first['value'] as String)) + 1;
+      await txn.insert('kv', {'key': 'inv_seq', 'value': '$n'}, conflictAlgorithm: ConflictAlgorithm.replace);
+      return n;
+    });
+  }
+
+  /// بعد إعادة التثبيت: يكمل التسلسل من آخر رقم وصل للخادم (لا ينزل أبدًا)
+  Future<void> bumpInvoiceSeq(int serverLast) async {
+    await db.transaction((txn) async {
+      final r = await txn.query('kv', where: 'key = ?', whereArgs: ['inv_seq']);
+      final cur = r.isEmpty ? 0 : int.parse(r.first['value'] as String);
+      if (serverLast > cur) {
+        await txn.insert('kv', {'key': 'inv_seq', 'value': '$serverLast'}, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
   // ───── الطلبات ─────
 
   Future<void> saveOrder(Map<String, dynamic> order) => db.insert(

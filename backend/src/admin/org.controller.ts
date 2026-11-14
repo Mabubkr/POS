@@ -1,9 +1,13 @@
 import { DATA_SCOPES, DataScope, forgetScope } from '../auth/scope';
+import { cancelTransfer, resetOwnership, transferBranch } from '../org/ownership';
+import { checkCode, keepCode, nextCode } from '../org/codes';
+import { checkInvoiceFormat, DEFAULT_INVOICE_FORMAT, nextDeviceNumber } from '../org/invoice-number';
 import {
   BadRequestException,
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -30,6 +34,7 @@ import {
   IsUUID,
   Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
@@ -58,6 +63,8 @@ class CompanyDto {
   @IsOptional() @IsInt() @Min(0) @Max(720) dayCutoffMinutes?: number;
   // أنواع الطلب المفعّلة في الكاشير بالترتيب (الأول افتراضي)
   @IsOptional() @IsArray() @ArrayMinSize(1) @IsIn(['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'], { each: true }) orderTypes?: string[];
+  // صيغة رقم الفاتورة، مثل {BRANCH}-{DEVICE}-{SEQ}
+  @IsOptional() @IsString() invoiceNumberFormat?: string;
 }
 
 class BranchDto {
@@ -111,6 +118,8 @@ class UserDto {
   @IsOptional() @IsIn(DATA_SCOPES) dataScope?: DataScope;
   @IsOptional() @IsUUID() scopeRegionId?: string | null;
   @IsOptional() @IsUUID() scopeFranchiseeId?: string | null;
+  /** كود الموظف/البائع EMP-0001: تلقائي، أو يدوي عند التأسيس، ثم ثابت */
+  @IsOptional() @IsString() code?: string;
 }
 
 /** حقول نطاق البيانات بعد التحقق */
@@ -121,6 +130,14 @@ function scopeData(dto: UserDto) {
     scopeRegionId: s === 'REGION' ? dto.scopeRegionId ?? null : null,
     scopeFranchiseeId: s === 'FRANCHISEE' ? dto.scopeFranchiseeId ?? null : null,
   };
+}
+
+class TransferDto {
+  @IsIn(['OWNED', 'FRANCHISE']) ownership: 'OWNED' | 'FRANCHISE';
+  @IsOptional() @IsUUID() franchiseeId?: string | null;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) effectiveDate: string;
+  @IsString() @MinLength(2) @MaxLength(60) approvalRef: string;
+  @IsOptional() @IsString() @MaxLength(300) notes?: string;
 }
 
 @Controller('admin')
@@ -140,7 +157,11 @@ export class OrgAdminController {
   updateCompany(@CurrentAdmin() a: AdminContext, @Body() dto: CompanyDto) {
     return this.prisma.company.update({
       where: { id: a.companyId },
-      data: { ...dto, ...(dto.orderTypes ? { orderTypes: [...new Set(dto.orderTypes)] } : {}) },
+      data: {
+        ...dto,
+        ...(dto.orderTypes ? { orderTypes: [...new Set(dto.orderTypes)] } : {}),
+        ...(dto.invoiceNumberFormat !== undefined ? { invoiceNumberFormat: checkInvoiceFormat(dto.invoiceNumberFormat || DEFAULT_INVOICE_FORMAT) } : {}),
+      },
     });
   }
 
@@ -201,7 +222,11 @@ export class OrgAdminController {
       throw new BadRequestException(`وصلت للحد الأقصى من الفروع في باقتك (${c.maxBranches}) — تواصل مع مزوّد النظام للترقية`);
     }
     const data = await this.branchData(a, dto, null);
-    return this.prisma.branch.create({ data: { ...data, name: dto.name, companyId: a.companyId } }).catch(dupCode);
+    return this.prisma.$transaction(async (tx) => {
+      const b = await tx.branch.create({ data: { ...data, name: dto.name, companyId: a.companyId } });
+      await resetOwnership(tx, a.companyId, b.id, b.ownership, b.franchiseeId);
+      return b;
+    }).catch(dupCode);
   }
 
   @RequirePermission('org.branches')
@@ -209,7 +234,60 @@ export class OrgAdminController {
   async updateBranch(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BranchDto) {
     const existing = await this.ownBranch(a, id);
     const data = await this.branchData(a, dto, existing);
-    return this.prisma.branch.update({ where: { id }, data }).catch(dupCode);
+    const ownerChanged = data.ownership !== existing.ownership || (data.franchiseeId ?? null) !== (existing.franchiseeId ?? null);
+    if (ownerChanged) {
+      // بعد أول بيع: تغيير المالك نقلٌ بتاريخ (حتى لا تُنسب مبيعات سابقة للمالك الجديد)
+      const sold = await this.prisma.order.count({ where: { branchId: id } });
+      const history = await this.prisma.branchOwnership.count({ where: { branchId: id } });
+      if (sold || history > 1) throw new BadRequestException('للفرع مبيعات: غيّر المالك من «نقل ملكية الفرع» بتاريخ النقل وموافقة الشركة');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const b = await tx.branch.update({ where: { id }, data });
+      if (ownerChanged) await resetOwnership(tx, a.companyId, id, b.ownership, b.franchiseeId);
+      return b;
+    }).catch(dupCode);
+  }
+
+  /** سجل ملكية الفرع (الحالي والسابق والمجدول) */
+  @RequirePermission('org.branches')
+  @Get('branches/:id/ownership')
+  async ownershipHistory(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownBranch(a, id);
+    const [list, devices] = await Promise.all([
+      this.prisma.branchOwnership.findMany({
+        where: { branchId: id }, orderBy: { fromDate: 'desc' },
+        include: { franchisee: { select: { id: true, code: true, name: true, vatNumber: true } } },
+      }),
+      this.prisma.device.count({ where: { branchId: id, zatcaStatus: { not: 'NONE' } } }),
+    ]);
+    const users = await this.prisma.user.findMany({ where: { id: { in: list.map((x) => x.createdById).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
+    return {
+      zatcaDevices: devices,
+      history: list.map((x) => ({
+        id: x.id, ownership: x.ownership, franchisee: x.franchisee,
+        from: x.fromDate.toISOString().slice(0, 10) === '2000-01-01' ? null : x.fromDate.toISOString().slice(0, 10),
+        to: x.toDate?.toISOString().slice(0, 10) ?? null,
+        approvalRef: x.approvalRef, notes: x.notes, createdAt: x.createdAt,
+        createdBy: users.find((u) => u.id === x.createdById)?.name ?? null,
+      })),
+    };
+  }
+
+  /** نقل ملكية الفرع (بيع لشركة امتياز أخرى، أو استرداده للمنشأة) من تاريخ يوم عمل */
+  @RequirePermission('org.branches')
+  @Post('branches/:id/transfer')
+  async transfer(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TransferDto) {
+    if (a.branchIds) throw new ForbiddenException('نقل ملكية الفروع من صلاحيات الإدارة المركزية');
+    await this.ownBranch(a, id);
+    return transferBranch(this.prisma, a.companyId, id, dto, a.userId);
+  }
+
+  @RequirePermission('org.branches')
+  @Delete('branches/:id/transfer/:tid')
+  async cancelTransfer(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Param('tid', ParseUUIDPipe) tid: string) {
+    if (a.branchIds) throw new ForbiddenException('نقل ملكية الفروع من صلاحيات الإدارة المركزية');
+    await this.ownBranch(a, id);
+    return cancelTransfer(this.prisma, a.companyId, id, tid);
   }
 
   /** يتحقق من حقول الهيكل التنظيمي ويحوّل الحالة إلى isActive (المغلق فقط غير نشط) */
@@ -277,7 +355,7 @@ export class OrgAdminController {
       if (active >= c.maxDevices) throw new BadRequestException(`وصلت للحد الأقصى من أجهزة الكاشير في باقتك (${c.maxDevices}) — أوقف جهازًا قديمًا أو تواصل مع مزوّد النظام`);
     }
     const token = randomBytes(24).toString('hex');
-    const device = await this.prisma.device.create({ data: { ...dto, apiTokenHash: hashToken(token) } });
+    const device = await this.prisma.device.create({ data: { ...dto, number: await nextDeviceNumber(this.prisma, dto.branchId), apiTokenHash: hashToken(token) } });
     return { id: device.id, name: device.name, token };
   }
 
@@ -356,9 +434,11 @@ export class OrgAdminController {
     await this.checkUserRefs(a, dto);
     await this.checkPinUnique(a, dto.pin);
     if (dto.password && (dto.isActive ?? true)) await this.checkUserLimit(a);
+    const code = await this.userCode(a, dto.code);
     const user = await this.prisma.user.create({
       data: {
         companyId: a.companyId,
+        code,
         roleId: dto.roleId,
         name: dto.name,
         email: dto.email?.toLowerCase() || null,
@@ -381,6 +461,8 @@ export class OrgAdminController {
     await this.checkUserRefs(a, dto);
     await this.checkPinUnique(a, dto.pin, id);
     if (id === a.userId && dto.isActive === false) throw new BadRequestException('لا يمكنك إيقاف حسابك');
+    keepCode(existing.code, dto.code);
+    const code = existing.code ? undefined : await this.userCode(a, dto.code, id);
     const willLogin = (dto.isActive ?? true) && (!!dto.password || !!existing.passwordHash);
     const couldLogin = existing.isActive && !!existing.passwordHash;
     if (willLogin && !couldLogin) await this.checkUserLimit(a, id);
@@ -395,6 +477,7 @@ export class OrgAdminController {
           name: dto.name,
           email: dto.email?.toLowerCase() || null,
           isActive: dto.isActive ?? true,
+          ...(code ? { code } : {}),
           ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
           ...(dto.pin ? { pinHash: hashPin(dto.pin) } : {}),
           ...(revoke && id !== a.userId ? { tokenVersion: { increment: 1 } } : {}),
@@ -409,6 +492,15 @@ export class OrgAdminController {
   }
 
   // ───────────── أدوات ─────────────
+
+  /** كود الموظف: اليدوي بعد التحقق، أو التالي تلقائيًا */
+  private async userCode(a: AdminContext, sent?: string, self?: string) {
+    const taken = async (c: string) => !!(await this.prisma.user.count({ where: { companyId: a.companyId, code: c, ...(self ? { id: { not: self } } : {}) } }));
+    if (!sent?.trim()) return nextCode(this.prisma, a.companyId, 'EMP', taken);
+    const c = checkCode(sent, 'EMP');
+    if (await taken(c)) throw new BadRequestException(`الكود ${c} مستخدم لموظف آخر`);
+    return c;
+  }
 
   private async ownBranch(a: AdminContext, id: string) {
     const b = await this.prisma.branch.findFirst({ where: { id, companyId: a.companyId } });

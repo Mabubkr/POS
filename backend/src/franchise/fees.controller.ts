@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { nextNumber } from '../inventory/ledger';
 import { businessDateOf, ymd } from '../org/business-day';
+import { franchiseeWindows } from '../org/ownership';
 
 /** ضريبة القيمة المضافة على المستحقات (الإتاوة والدعاية خدمة خاضعة للضريبة) */
 const FEE_VAT_BP = 1500;
@@ -14,6 +15,8 @@ export interface BranchFee {
   branchId: string; code: string | null; name: string;
   invoices: number; sales: number; refunds: number; net: number;
   royalty: number; marketingBase: number; marketing: number; reached: boolean;
+  /** فرع انتقل خلال الفترة: أيام ملكية هذه الشركة، وحد الدعاية المتناسب معها */
+  owned?: { from: string; to: string }[]; threshold?: number | null;
 }
 export interface Statement {
   franchisee: { id: string; code: string; name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null };
@@ -73,11 +76,11 @@ export class FranchiseFeesController {
     const list = await this.prisma.franchisee.findMany({
       where: {
         companyId: a.companyId,
-        ...(a.franchiseeId ? { id: a.franchiseeId } : a.branchIds ? { branches: { some: { id: { in: a.branchIds } } } } : {}),
+        ...(a.franchiseeId ? { id: a.franchiseeId } : a.branchIds ? { ownerships: { some: { branchId: { in: a.branchIds } } } } : {}),
       },
       orderBy: { code: 'asc' },
     });
-    const statements = await Promise.all(list.map((f) => this.compute(a.companyId, f.id, m, today, a.branchIds)));
+    const statements = await Promise.all(list.map((f) => this.compute(a.companyId, f.id, m, today, a.franchiseeId ? null : a.branchIds)));
     const issued = await this.prisma.franchiseStatement.findMany({
       where: { companyId: a.companyId, voidedAt: null, OR: statements.map((s) => ({ franchiseeId: s.franchisee.id, period: s.period })) },
     });
@@ -164,27 +167,39 @@ export class FranchiseFeesController {
     const f = await this.prisma.franchisee.findFirst({ where: { id: franchiseeId, companyId } });
     if (!f) throw new NotFoundException('شركة الامتياز غير موجودة');
     const p = periodOf(month, f.feePeriod);
-    const branches = await this.prisma.branch.findMany({ where: { companyId, franchiseeId, ...(allowed ? { id: { in: allowed } } : {}) }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } });
-    const ids = branches.map((b) => b.id);
-    const rows = ids.length ? await this.prisma.$queryRaw<{ branchId: string; invoices: bigint; sales: bigint | null; refunds: bigint | null }[]>`
-      SELECT "branchId",
-        COUNT(*) FILTER (WHERE status = 'PAID') AS invoices,
-        SUM(subtotal) FILTER (WHERE status = 'PAID') AS sales,
-        SUM(subtotal) FILTER (WHERE status = 'REFUNDED') AS refunds
-      FROM "Order"
-      WHERE "branchId" = ANY(${ids}::uuid[]) AND status IN ('PAID', 'REFUNDED')
-        AND "businessDate" BETWEEN ${ymd(p.start)}::date AND ${ymd(p.end)}::date
-      GROUP BY "branchId"` : [];
+    // الفروع حسب سجل الملكية: فرع انتقل خلال الفترة تُحسب له أيام ملكية هذه الشركة فقط
+    const start = ymd(p.start), end = ymd(p.end);
+    const windows = (await franchiseeWindows(this.prisma, companyId, franchiseeId, start, end)).filter((w) => !allowed || allowed.includes(w.branchId));
+    const ids = [...new Set(windows.map((w) => w.branchId))];
+    const branches = ids.length ? await this.prisma.branch.findMany({ where: { id: { in: ids } }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } }) : [];
+    const rows = windows.length ? await this.prisma.$queryRaw<{ branchId: string; invoices: bigint; sales: bigint | null; refunds: bigint | null }[]>`
+      WITH w(bid, f, t) AS (VALUES ${Prisma.join(windows.map((w) => Prisma.sql`(${w.branchId}::uuid, ${w.from}::date, ${w.to}::date)`))})
+      SELECT o."branchId",
+        COUNT(*) FILTER (WHERE o.status = 'PAID') AS invoices,
+        SUM(o.subtotal) FILTER (WHERE o.status = 'PAID') AS sales,
+        SUM(o.subtotal) FILTER (WHERE o.status = 'REFUNDED') AS refunds
+      FROM "Order" o JOIN w ON o."branchId" = w.bid AND o."businessDate" BETWEEN w.f AND w.t
+      WHERE o.status IN ('PAID', 'REFUNDED')
+      GROUP BY o."branchId"` : [];
+    const DAY = 86400_000;
+    const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY) + 1;
+    const periodDays = days(start, end);
     const fees: BranchFee[] = branches.map((b) => {
       const r = rows.find((x) => x.branchId === b.id);
+      const ws = windows.filter((w) => w.branchId === b.id);
+      const owned = ws.reduce((n, w) => n + days(w.from, w.to), 0);
+      const partial = owned < periodDays;
+      // حد الدعاية يتناسب مع أيام الملكية للفرع المنقول خلال الفترة
+      const threshold = f.marketingThreshold == null ? null : partial ? Math.round((f.marketingThreshold * owned) / periodDays) : f.marketingThreshold;
       const sales = Number(r?.sales ?? 0), refunds = Number(r?.refunds ?? 0), net = sales - refunds;
-      const reached = f.marketingThreshold == null || net >= f.marketingThreshold;
+      const reached = threshold == null || net >= threshold;
       return {
         branchId: b.id, code: b.code, name: b.name, invoices: Number(r?.invoices ?? 0), sales, refunds, net,
         royalty: pct(Math.max(net, 0), f.royaltyBp),
         marketingBase: reached ? Math.max(net, 0) : 0,
         marketing: reached ? pct(Math.max(net, 0), f.marketingBp) : 0,
         reached,
+        ...(partial ? { owned: ws.map((w) => ({ from: w.from, to: w.to })), threshold } : {}),
       };
     });
     const sum = (k: keyof BranchFee) => fees.reduce((s, x) => s + Number(x[k]), 0);

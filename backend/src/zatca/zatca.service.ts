@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { randomUUID } from 'crypto';
 import { Prisma, ZatcaDocType, ZatcaDocument } from '@prisma/client';
 import { sellerOf } from '../org/seller';
+import { ownerAt } from '../org/ownership';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   INITIAL_PIH, UblDocument, buildCanonicalXml, buildQr, finalXml, hashXml,
@@ -52,7 +53,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
-    });
+    }).then((o) => (o ? this.atSaleOwner(o) : o));
     if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED' && order.status !== 'REFUNDED')) return;
     if (order.branch.company.zatcaMode === 'OFF') return;
 
@@ -114,6 +115,14 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** البائع يوم البيع (فرع انتقلت ملكيته لاحقًا يبقى بائعه في فواتيره السابقة المالك القديم) */
+  private async atSaleOwner(order: FullOrder): Promise<FullOrder> {
+    const o = await ownerAt(this.prisma, order.branchId, order.businessDate);
+    if (!o || (o.ownership === order.branch.ownership && (o.franchiseeId ?? null) === (order.branch.franchiseeId ?? null))) return order;
+    const fr = o.franchiseeId ? await this.prisma.franchisee.findUnique({ where: { id: o.franchiseeId } }) : null;
+    return { ...order, branch: { ...order.branch, ownership: o.ownership, franchiseeId: o.franchiseeId, franchisee: fr } };
+  }
+
   private toUbl(order: FullOrder, type: ZatcaDocType, icv: number, previousHash: string, billingReference?: string): UblDocument {
     const b = order.branch;
     const c = sellerOf(b);
@@ -121,7 +130,10 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     const mainPayment = [...order.payments].sort((x, y) => y.amount - x.amount)[0];
     return {
       type,
-      number: `${prefix}-${order.deviceId.slice(0, 4).toUpperCase()}-${String(icv).padStart(6, '0')}`,
+      // رقم الفاتورة المطبوع على الإيصال هو نفسه المُبلَّغ للهيئة؛ إلغاء الطلب كاملًا يأخذ رقمه مع -C
+      number: order.invoiceNumber
+        ? (type === 'CREDIT_NOTE' && order.status === 'VOIDED' ? `${order.invoiceNumber}-C` : order.invoiceNumber)
+        : `${prefix}-${order.deviceId.slice(0, 4).toUpperCase()}-${String(icv).padStart(6, '0')}`,
       uuid: randomUUID(),
       issuedAt: type === 'INVOICE' ? order.paidAt ?? order.createdAt : order.voidedAt ?? new Date(),
       icv,
@@ -193,10 +205,10 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   }
 
   async submit(doc: ZatcaDocument) {
-    const order = await this.prisma.order.findUniqueOrThrow({
+    const order = await this.atSaleOwner(await this.prisma.order.findUniqueOrThrow({
       where: { id: doc.orderId },
       include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
-    });
+    }));
     const company = order.branch.company;
     if (company.zatcaMode === 'OFF') return;
     const provider = this.providers[company.zatcaMode] ?? this.providers.SIMULATION;

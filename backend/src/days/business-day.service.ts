@@ -183,10 +183,14 @@ export class BusinessDayService {
   }
 
   /** للعرض: الأيام في نطاق، مع أرقام حية للمفتوح وسبب بقائه مفتوحًا */
-  async list(companyId: string, from: Date, to: Date, branchIds: string[] | null) {
+  async list(companyId: string, from: Date, to: Date, branchIds: string[] | null, since?: Record<string, string> | null) {
     const cutoff = (await this.prisma.company.findUnique({ where: { id: companyId }, select: { dayCutoffMinutes: true } }))?.dayCutoffMinutes ?? 240;
     const days = await this.prisma.businessDay.findMany({
-      where: { companyId, date: { gte: from, lte: to }, ...(branchIds ? { branchId: { in: branchIds } } : {}) },
+      where: {
+        companyId, date: { gte: from, lte: to }, ...(branchIds ? { branchId: { in: branchIds } } : {}),
+        // فرع مشترى: أيامه قبل الشراء تخص المالك السابق
+        ...(since && Object.keys(since).length ? { NOT: Object.entries(since).map(([b, d]) => ({ branchId: b, date: { lt: new Date(`${d}T00:00:00Z`) } })) } : {}),
+      },
       orderBy: [{ date: 'desc' }],
     });
     const rows = [];

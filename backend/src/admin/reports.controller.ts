@@ -1,4 +1,4 @@
-import { intersect } from '../auth/scope';
+import { intersect, sinceSql, sinceWhere } from '../auth/scope';
 import { tenderTotals } from '../org/tenders';
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -45,6 +45,7 @@ export class ReportsController {
       companyId: a.companyId,
       businessDate: { gte: fromDate, lte: toDate },
       ...(ids ? { branchId: { in: ids } } : {}),
+      ...sinceWhere(a.since),
     };
     const paid: Prisma.OrderWhereInput = { ...base, status: 'PAID' };
     // المرتجعات (إشعارات دائنة) تُطرح من المبيعات في تاريخ المرتجع
@@ -108,7 +109,7 @@ export class ReportsController {
       WHERE "companyId" = ${a.companyId}::uuid
         AND status IN ('PAID', 'REFUNDED')
         AND "businessDate" BETWEEN ${f}::date AND ${t}::date
-        ${branchSql(ids)}
+        ${branchSql(ids)}${sinceSql(a.since, '"branchId"', '"businessDate"')}
       GROUP BY 1 ORDER BY 1`;
 
     const hourly = await this.prisma.$queryRaw<{ hour: number; orders: number; total: number }[]>`
@@ -119,13 +120,13 @@ export class ReportsController {
       WHERE "companyId" = ${a.companyId}::uuid
         AND status IN ('PAID', 'REFUNDED')
         AND "businessDate" BETWEEN ${f}::date AND ${t}::date
-        ${branchSql(ids)}
+        ${branchSql(ids)}${sinceSql(a.since, '"branchId"', '"businessDate"')}
       GROUP BY 1 ORDER BY 1`;
 
     // ── التصنيفات + تكلفة المبيعات الفعلية (من استهلاك الوصفات) لنفس الطلبات
     const rangeSql = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status IN ('PAID', 'REFUNDED')
         AND o."businessDate" BETWEEN ${f}::date AND ${t}::date
-        ${branchSql(ids, 'o."branchId"')}`;
+        ${branchSql(ids, 'o."branchId"')}${sinceSql(a.since, 'o."branchId"', 'o."businessDate"')}`;
     const SIGN = Prisma.sql`(CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END)`;
     const [byCategory, cogsRow, coverageRow] = await Promise.all([
       this.prisma.$queryRaw<{ id: string; name: string; quantity: number; netSales: number }[]>`

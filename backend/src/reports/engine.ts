@@ -1,3 +1,4 @@
+import { sinceCond } from '../auth/scope';
 import { Prisma } from '@prisma/client';
 
 /**
@@ -14,6 +15,8 @@ export interface F {
   from: Date;
   to: Date;
   branchIds: string[] | null;
+  /** فروع مشتراة لمستخدم شركة امتياز: تُستبعد مبيعاتها قبل تاريخ الشراء */
+  since?: Record<string, string> | null;
   userId?: string;
   deviceId?: string;
   type?: string;
@@ -37,7 +40,7 @@ export const TYPE_LABEL = Prisma.sql`CASE x.type WHEN 'DRIVE_THRU' THEN 'درا�
 /** ساعة الطلب بتوقيت الرياض (createdAt مخزّن UTC) */
 export const HOUR = Prisma.sql`EXTRACT(HOUR FROM (x."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Riyadh'))::int`;
 /** رقم الفاتورة الظاهر: عدّاد الفاتورة على الجهاز، أو رقم الطلب */
-export const INVOICE_NO = Prisma.sql`COALESCE(x."invoiceCounter", x."orderNumber")::text`;
+export const INVOICE_NO = Prisma.sql`COALESCE(x."invoiceNumber", COALESCE(x."invoiceCounter", x."orderNumber")::text)`;
 
 export interface Dim { sql: Prisma.Sql; col: Col; facts: Fact[] }
 export type Fact = 'line' | 'order' | 'payment';
@@ -49,6 +52,12 @@ export const DIMS: Record<string, Dim> = {
   branch: { sql: Prisma.sql`b.name`, col: { key: 'branch', label: 'اسم المتجر', type: 'text' }, facts: ALL },
   warehouse: { sql: Prisma.sql`b."warehouseCode"`, col: { key: 'warehouse', label: 'كود المخزن', type: 'text' }, facts: ALL },
   region: { sql: Prisma.sql`rg.name`, col: { key: 'region', label: 'المنطقة', type: 'text' }, facts: ALL },
+  // مستويات شجرة المناطق: أقرب عقدة من كل مستوى فوق الفرع (أو هو نفسه)
+  area: { sql: Prisma.sql`COALESCE(rl.area, '—')`, col: { key: 'area', label: 'المنطقة الرئيسية', type: 'text' }, facts: ALL },
+  city: { sql: Prisma.sql`COALESCE(rl.city, '—')`, col: { key: 'city', label: 'المدينة', type: 'text' }, facts: ALL },
+  district: { sql: Prisma.sql`COALESCE(rl.district, '—')`, col: { key: 'district', label: 'الحي', type: 'text' }, facts: ALL },
+  cashierCode: { sql: Prisma.sql`u.code`, col: { key: 'cashierCode', label: 'كود البائع', type: 'text' }, facts: ALL },
+  categoryCode: { sql: Prisma.sql`c.code`, col: { key: 'categoryCode', label: 'كود الفئة', type: 'text' }, facts: ['line'] },
   date: { sql: Prisma.sql`x."businessDate"`, col: { key: 'date', label: 'يوم العمل', type: 'date' }, facts: ALL },
   hour: { sql: HOUR, col: { key: 'hour', label: 'الساعة', type: 'hour' }, facts: ALL },
   type: { sql: TYPE_LABEL, col: { key: 'type', label: 'طريقة البيع', type: 'text' }, facts: ALL },
@@ -107,11 +116,13 @@ export function orderWhere(f: F) {
     f.refundsOnly ? Prisma.sql`o.status = 'REFUNDED'` : f.includeRefunds ? Prisma.sql`o.status IN ('PAID', 'REFUNDED')` : Prisma.sql`o.status = 'PAID'`,
   ];
   if (f.branchIds) parts.push(Prisma.sql`o."branchId" = ANY(${f.branchIds}::uuid[])`);
+  const since = sinceCond(f.since, 'o."branchId"', 'o."businessDate"');
+  if (since) parts.push(since);
   if (f.userId) parts.push(Prisma.sql`o."userId" = ${f.userId}::uuid`);
   if (f.deviceId) parts.push(Prisma.sql`o."deviceId" = ${f.deviceId}::uuid`);
   if (f.type) parts.push(Prisma.sql`o.type::text = ${f.type}`);
   if (f.discountOnly) parts.push(Prisma.sql`o.discount > 0`);
-  if (f.invoice) parts.push(Prisma.sql`(o."invoiceCounter"::text = ${f.invoice} OR o."orderNumber"::text = ${f.invoice})`);
+  if (f.invoice) parts.push(Prisma.sql`(o."invoiceNumber" = ${f.invoice.toUpperCase()} OR o."invoiceCounter"::text = ${f.invoice} OR o."orderNumber"::text = ${f.invoice})`);
   if (f.customer) {
     const q = `%${f.customer}%`;
     parts.push(Prisma.sql`(o."customerPhone" ILIKE ${q} OR EXISTS (SELECT 1 FROM "Customer" c2 WHERE c2.id = o."customerId" AND (c2.name ILIKE ${q} OR c2.phone ILIKE ${q})))`);
@@ -159,10 +170,26 @@ const PRODUCT_COST = Prisma.sql`
     FROM "RecipeLine" r LEFT JOIN ic ON ic."itemId" = r."itemId" GROUP BY r."productId"
   )`;
 
+/** المستأجر يوم البيع (فرع انتقلت ملكيته تُنسب مبيعاته السابقة لمالكه السابق) */
+export const OWNER_AT = Prisma.sql`
+  LEFT JOIN "BranchOwnership" bo ON bo."branchId" = x."branchId" AND x."businessDate" >= bo."fromDate" AND (bo."toDate" IS NULL OR x."businessDate" <= bo."toDate")
+  LEFT JOIN "Franchisee" fr ON fr.id = CASE WHEN bo.id IS NULL THEN b."franchiseeId" ELSE bo."franchiseeId" END`;
+
 const JOINS = Prisma.sql`
   JOIN "Branch" b ON b.id = x."branchId"
-  LEFT JOIN "Franchisee" fr ON fr.id = b."franchiseeId"
+  ${OWNER_AT}
   LEFT JOIN "Region" rg ON rg.id = b."regionId"
+  LEFT JOIN (
+    WITH RECURSIVE up AS (
+      SELECT id AS leaf, "parentId", name, level, 0 AS depth FROM "Region"
+      UNION ALL SELECT up.leaf, r."parentId", r.name, r.level, up.depth + 1 FROM "Region" r JOIN up ON r.id = up."parentId" WHERE up.depth < 10
+    )
+    SELECT leaf,
+      (array_agg(name ORDER BY depth) FILTER (WHERE level = 'REGION'))[1] AS area,
+      (array_agg(name ORDER BY depth) FILTER (WHERE level = 'CITY'))[1] AS city,
+      (array_agg(name ORDER BY depth) FILTER (WHERE level = 'DISTRICT'))[1] AS district
+    FROM up GROUP BY leaf
+  ) rl ON rl.leaf = b."regionId"
   JOIN "User" u ON u.id = x."userId"
   LEFT JOIN "Device" d ON d.id = x."deviceId"
   LEFT JOIN "Customer" cu ON cu.id = x."customerId"`;
@@ -175,7 +202,7 @@ export function source(fact: Fact, f: F, needCost = false): { cte: Prisma.Sql; f
     return {
       cte: Prisma.sql`WITH ${needCost ? Prisma.sql`${PRODUCT_COST},` : Prisma.empty} x AS (
         SELECT o.id AS oid, o."branchId", o."userId", o."deviceId", o."customerId", o."customerPhone", o.type, o.status,
-          o."businessDate", o."createdAt", o."orderNumber", o."invoiceCounter",
+          o."businessDate", o."createdAt", o."orderNumber", o."invoiceCounter", o."invoiceNumber",
           CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END AS s,
           i."productId", i."nameSnapshot", i.quantity, i."unitPrice", i."lineTotal" AS gross,
           i."lineTotal"::numeric * o.subtotal / NULLIF(SUM(i."lineTotal") OVER (PARTITION BY o.id), 0) AS net,

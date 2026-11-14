@@ -4,12 +4,20 @@ import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import { api, del, imageSrc, put } from '../../lib/api';
 
-interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[] }
+interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string }
 
 const ORDER_TYPES: [string, string][] = [['DRIVE_THRU', 'درايف ثرو'], ['TAKEAWAY', 'سفري'], ['DINE_IN', 'محلي'], ['DELIVERY', 'توصيل']];
 
+const INVOICE_FORMATS: [string, string][] = [
+  ['{BRANCH}-{DEVICE}-{SEQ}', 'الفرع - الجهاز - التسلسل'],
+  ['{REGION}-{BRANCH}-{DEVICE}-{SEQ}', 'المنطقة - الفرع - الجهاز - التسلسل'],
+  ['{BRANCH}{DEVICE}{SEQ}', 'رقم متصل بلا شرطات'],
+];
+const invoicePreview = (f: string) =>
+  f.replace('{REGION}', 'R-QSM').replace('{BRANCH}', 'BR-0014').replace('{DEVICE}', '2').replace('{SEQ}', '0000153').replace(/^-+|-+$/g, '').replace(/--+/g, '-');
+
 export default function SettingsPage() {
-  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[] });
+  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}' });
   const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -18,7 +26,7 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Company>('/admin/company')
       .then((c) => {
-        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] });
+        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}' });
         setLogo(c.logoUrl);
       })
       .catch((e) => setError(e.message));
@@ -35,6 +43,7 @@ export default function SettingsPage() {
         crNumber: form.crNumber.trim() || undefined,
         dayCutoffMinutes: form.dayCutoff,
         orderTypes: form.orderTypes,
+        invoiceNumberFormat: form.invoiceFormat,
       });
       setSaved(true);
     } catch (e) {
@@ -130,6 +139,24 @@ export default function SettingsPage() {
                 );
               })}
             </div>
+          </div>
+          <div>
+            <strong className="small">صيغة رقم الفاتورة</strong>
+            <p className="muted small" style={{ margin: '2px 0 6px' }}>
+              يُطبع على الإيصال ويُبلَّغ للهيئة. كل جهاز له تسلسل لا يتكرر ولا يُصفَّر، ومع كود الفرع ورقم الجهاز لا يتكرر الرقم في المنشأة كلها.
+              يمكن البدء بكود المنطقة. التغيير يسري على الفواتير الجديدة فقط.
+            </p>
+            <div className="chips" style={{ marginBottom: 6 }}>
+              {INVOICE_FORMATS.map(([f, label]) => (
+                <button key={f} type="button" className={`chip ${form.invoiceFormat === f ? 'on' : ''}`} onClick={() => setForm({ ...form, invoiceFormat: f })}>{label}</button>
+              ))}
+            </div>
+            <input dir="ltr" className="mono" value={form.invoiceFormat} maxLength={40}
+              onChange={(e) => setForm({ ...form, invoiceFormat: e.target.value.toUpperCase() })} aria-label="صيغة رقم الفاتورة" />
+            <span className="muted small">
+              الرموز: {'{REGION}'} كود المنطقة، {'{BRANCH}'} كود الفرع، {'{DEVICE}'} رقم الجهاز في الفرع، {'{SEQ}'} التسلسل (7 أرقام).
+              مثال: <span dir="ltr" className="mono">{invoicePreview(form.invoiceFormat)}</span>
+            </span>
           </div>
         </div>
         <ErrorBox error={error} />

@@ -21,6 +21,8 @@ model Company {
   crNumber   String?  // السجل التجاري
   logoUrl    String?  // /uploads/company/<file>
   pricesIncludeVat Boolean @default(true)
+  // صيغة رقم الفاتورة المطبوع: {REGION} {BRANCH} {DEVICE} {SEQ} — التسلسل لكل جهاز لا يتكرر ولا يُصفَّر
+  invoiceNumberFormat String @default("{BRANCH}-{DEVICE}-{SEQ}")
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
   zatcaMode  String   @default("SIMULATION")
   // بيئة الربط المباشر: SANDBOX (بوابة المطورين) | SIMULATION (محاكاة فاتورة) | PRODUCTION
@@ -71,6 +73,7 @@ model Region {
   name      String
   nameEn    String?
   parentId  String?  @db.Uuid
+  level     String   @default("REGION") // REGION (منطقة) | CITY (مدينة) | DISTRICT (حي) — لتجميع المبيعات حسب المستوى
   sortOrder Int      @default(0)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -109,9 +112,32 @@ model Franchisee {
 
   company     Company  @relation(fields: [companyId], references: [id])
   branches    Branch[]
+  ownerships  BranchOwnership[]
 
   @@unique([companyId, code])
   @@index([companyId])
+}
+
+// سجل ملكية الفرع بتواريخ: من يملكه (المنشأة أو شركة امتياز) من أي يوم عمل إلى أي يوم.
+// نقل فرع بين شركات الامتياز لا يُطبَّق بأثر رجعي: المستحقات والبائع في الفاتورة يُحددان بتاريخ البيع.
+model BranchOwnership {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  branchId     String   @db.Uuid
+  ownership    String   // OWNED | FRANCHISE
+  franchiseeId String?  @db.Uuid
+  fromDate     DateTime @db.Date // أول يوم عمل (شامل)
+  toDate       DateTime? @db.Date // آخر يوم عمل (شامل)؛ فارغ = حتى الآن
+  approvalRef  String?  // رقم/مرجع موافقة الشركة على النقل
+  notes        String?
+  createdById  String?  @db.Uuid
+  createdAt    DateTime @default(now())
+
+  branch       Branch   @relation(fields: [branchId], references: [id])
+  franchisee   Franchisee? @relation(fields: [franchiseeId], references: [id])
+
+  @@index([branchId, fromDate])
+  @@index([companyId, franchiseeId])
 }
 
 model Branch {
@@ -155,6 +181,7 @@ model Branch {
   userBranches UserBranch[]
   zatcaDocuments ZatcaDocument[]
   stockLevels StockLevel[]
+  owners    BranchOwnership[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -187,6 +214,7 @@ model User {
   isActive     Boolean  @default(true)
   lastLoginAt  DateTime?
   locale       String   @default("ar") // لغة الواجهة المفضلة
+  code         String?  // كود الموظف/البائع EMP-0001 — ثابت
   tokenVersion Int      @default(0)    // زيادته تُخرج المستخدم من كل الأجهزة
   // نطاق البيانات في لوحة التحكم: ALL | REGION (منطقة وما تحتها) | FRANCHISEE (شركة امتياز) | BRANCHES (فروعه المحددة)
   dataScope         String  @default("ALL")
@@ -202,6 +230,7 @@ model User {
   shifts       Shift[]
 
   @@unique([companyId, email])
+  @@unique([companyId, code])
   @@index([companyId])
 }
 
@@ -227,6 +256,7 @@ model Device {
   branchId    String     @db.Uuid
   type        DeviceType
   name        String
+  number      Int?       // رقم الجهاز داخل الفرع (1، 2…) — جزء من رقم الفاتورة، لا يتغير
   apiTokenHash String?   // رمز مصادقة الجهاز مع السحابة
   // ZATCA: لكل جهاز شهادة وعدّاد وسلسلة تجزئة مستقلة
   zatcaCsid         String?  // (قديم — غير مستخدم)
@@ -266,12 +296,14 @@ model Category {
   nameEn    String?
   sortOrder Int      @default(0)
   color     String?  // لون زر التصنيف في الكاشير، مثل #F59E0B
+  code      String?  // كود الفئة CAT-0001 — ثابت
   isActive  Boolean  @default(true)
   updatedAt DateTime @updatedAt
 
   company   Company  @relation(fields: [companyId], references: [id])
   products  Product[]
 
+  @@unique([companyId, code])
   @@index([companyId, updatedAt])
 }
 
@@ -511,6 +543,8 @@ model Order {
 
   // ZATCA
   invoiceCounter Int?     // عدّاد الفاتورة على الجهاز (ICV)
+  invoiceSeq     Int?     // تسلسل الفاتورة على الجهاز (لا يُصفَّر)
+  invoiceNumber  String?  // رقم الفاتورة المطبوع، مثل BR-0001-2-0000153
   invoiceHash    String?
   previousInvoiceHash String?
   qrCode         String?
@@ -544,6 +578,8 @@ model Order {
   @@index([zatcaStatus])
   @@index([companyId, lateSync])
   @@index([companyId, businessDate])
+  @@index([companyId, invoiceNumber])
+  @@index([deviceId, invoiceSeq])
 }
 
 /// يوم العمل لكل فرع: يُفتح مع أول وردية، ويُقفل تلقائيًا بعد نهايته وإغلاق كل وردياته ومزامنة أجهزته.

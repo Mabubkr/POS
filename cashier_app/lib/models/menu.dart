@@ -121,6 +121,10 @@ class StoreInfo {
   final int dayCutoffMinutes;
   /// أنواع الطلب المفعّلة بالترتيب (الأول افتراضي)
   final List<String> orderTypes;
+  /// صيغة رقم الفاتورة لهذا الجهاز، مثل BR-0001-2-{SEQ}
+  final String? invoiceTemplate;
+  /// آخر تسلسل فاتورة وصل للخادم من هذا الجهاز (يُكمل منه بعد إعادة التثبيت)
+  final int lastInvoiceSeq;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
         brandName = j?['brandName'] ?? j?['companyName'] ?? '',
@@ -130,7 +134,9 @@ class StoreInfo {
         branchName = j?['branchName'] ?? '',
         branchAddress = j?['branchAddress'],
         dayCutoffMinutes = j?['dayCutoffMinutes'] ?? 240,
-        orderTypes = List<String>.from(j?['orderTypes'] ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY']);
+        orderTypes = List<String>.from(j?['orderTypes'] ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY']),
+        invoiceTemplate = j?['invoiceTemplate'],
+        lastInvoiceSeq = j?['lastInvoiceSeq'] ?? 0;
 }
 
 /// مزود توصيل (هنقرستيشن، جاهز…)

@@ -23,6 +23,8 @@ export interface AdminContext {
   /** لمستخدمي شركة امتياز: الشركة نفسها */
   franchiseeId?: string | null;
   scope?: DataScope;
+  /** فروع مشتراة: تاريخ بدء الملكية الحالية (لا تُعرض مبيعاتها قبله) */
+  since?: Record<string, string> | null;
 }
 
 const PERM_KEY = 'requiredPermission';
@@ -107,6 +109,7 @@ export class AdminAuthGuard implements CanActivate {
       branchIds: scope.branchIds,
       franchiseeId: scope.franchiseeId,
       scope: scope.scope,
+      since: scope.since ?? null,
     } satisfies AdminContext;
     return true;
   }

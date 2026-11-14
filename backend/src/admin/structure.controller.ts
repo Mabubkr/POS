@@ -13,6 +13,8 @@ class RegionDto {
   @IsString() @MinLength(1) name: string;
   @IsOptional() @IsString() nameEn?: string;
   @IsOptional() @IsUUID() parentId?: string | null;
+  /** مستوى العقدة لتجميع المبيعات: منطقة / مدينة / حي */
+  @IsOptional() @IsIn(['REGION', 'CITY', 'DISTRICT']) level?: string;
   @IsOptional() @IsInt() sortOrder?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }

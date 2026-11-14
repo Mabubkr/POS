@@ -42,11 +42,22 @@ class SyncService extends ChangeNotifier {
     _menuTimer = Timer.periodic(const Duration(minutes: 5), (_) => pullMenu());
   }
 
+  /// رقم الفاتورة التالي: تسلسل الجهاز داخل صيغة المنشأة (يعمل بلا إنترنت)
+  Future<Map<String, dynamic>> nextInvoice() async {
+    final seq = await db.nextInvoiceSeq();
+    final t = menu?.store.invoiceTemplate;
+    return {
+      'invoiceSeq': seq,
+      if (t != null && t.contains('{SEQ}')) 'invoiceNumber': t.replaceFirst('{SEQ}', seq.toString().padLeft(7, '0')),
+    };
+  }
+
   Future<void> pullMenu() async {
     try {
       final json = await api.getMenu();
       await db.set('menu', jsonEncode(json));
       menu = Menu.fromJson(json);
+      await db.bumpInvoiceSeq(menu!.store.lastInvoiceSeq);
       await _syncLogo(menu!.store.logoUrl);
       state = SyncState.online;
     } catch (e) {

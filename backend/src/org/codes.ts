@@ -61,6 +61,18 @@ export async function backfillCodes(db: Db, companyId: string) {
       FROM "Modifier" m JOIN "ModifierGroup" g ON g.id = m."groupId" WHERE m.sku IS NULL AND g."companyId" = ${companyId}::uuid
     )
     UPDATE "Modifier" m SET sku = n.code FROM n WHERE m.id = n.id`;
+  // الفئات والموظفون: CAT-0001 / EMP-0001 بعد أعلى كود موجود
+  for (const [table, prefix, order] of [['Category', 'CAT', '"sortOrder", name'], ['User', 'EMP', '"createdAt"']] as const) {
+    await db.$executeRawUnsafe(`
+      WITH m AS (SELECT COALESCE(MAX(substring(code FROM '^${prefix}-([0-9]+)$')::int), 0) AS mx FROM "${table}" WHERE "companyId" = $1::uuid),
+      n AS (SELECT id, '${prefix}-' || lpad((m.mx + row_number() OVER (ORDER BY ${order}, id))::text, 4, '0') AS code
+            FROM "${table}", m WHERE code IS NULL AND "companyId" = $1::uuid)
+      UPDATE "${table}" t SET code = n.code FROM n WHERE t.id = n.id`, companyId);
+    await db.$executeRawUnsafe(`
+      INSERT INTO "DocSequence" ("companyId", "docType", "next")
+      SELECT $1::uuid, 'CODE:${prefix}', COALESCE(MAX(substring(code FROM '^${prefix}-([0-9]+)$')::int), 0) + 1 FROM "${table}" WHERE "companyId" = $1::uuid
+      ON CONFLICT ("companyId", "docType") DO UPDATE SET "next" = GREATEST("DocSequence"."next", EXCLUDED."next")`, companyId);
+  }
   await db.$executeRaw`
     INSERT INTO "DocSequence" ("companyId", "docType", "next")
     SELECT ${companyId}::uuid, 'CODE:' || substr(sku, 1, 2), MAX(substring(sku FROM '^[A-Z]{2}-([0-9]+)')::int) + 1

@@ -104,7 +104,11 @@ class ReceiptView extends StatelessWidget {
         if (store.crNumber != null) Text('س.ت: ${store.crNumber}', textAlign: TextAlign.center, style: base),
         const SizedBox(height: 6),
         Text(refund ? 'إشعار دائن (مرتجع)' : 'فاتورة ضريبية مبسّطة', textAlign: TextAlign.center, style: bold),
-        if (refund && order['refundOfNumber'] != null)
+        if (order['invoiceNumber'] != null)
+          Text('${refund ? 'رقم الإشعار' : 'رقم الفاتورة'}: ${order['invoiceNumber']}', textAlign: TextAlign.center, style: bold),
+        if (refund && order['refundOfInvoice'] != null)
+          Text('مرجع: الفاتورة ${order['refundOfInvoice']}', textAlign: TextAlign.center, style: base)
+        else if (refund && order['refundOfNumber'] != null)
           Text('مرجع: الطلب رقم ${order['refundOfNumber']}', textAlign: TextAlign.center, style: base),
         dashed(),
         Text('طلب رقم ${order['orderNumber']}', textAlign: TextAlign.center,
@@ -115,7 +119,6 @@ class ReceiptView extends StatelessWidget {
         row('التاريخ', date),
         row('الكاشير', cashierName),
         if (refund && order['voidReason'] != null) row('السبب', '${order['voidReason']}'),
-        if (order['invoiceCounter'] != null) row('رقم الفاتورة', '${order['invoiceCounter']}'),
         dashed(),
         for (final i in order['items'] as List) ...[
           Text(i['nameSnapshot'], style: bold),
