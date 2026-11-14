@@ -35,6 +35,16 @@ class LocalDb {
     return path;
   }
 
+  /// الأعمدة المضافة بعد الإصدار الأول (آمنة للتكرار)
+  static Future<void> _ensureColumns(Database db) async {
+    Future<void> add(String table, String column, String def) async {
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (!cols.any((c) => c['name'] == column)) await db.execute('ALTER TABLE $table ADD COLUMN $column $def');
+    }
+    // 2: إقفال يوم العمل بآخر وردية
+    await add('shifts', 'ends_day', 'INTEGER NOT NULL DEFAULT 0');
+  }
+
   static Future<LocalDb> open() async {
     if (Platform.isWindows || Platform.isLinux) {
       sqfliteFfiInit();
@@ -45,9 +55,9 @@ class LocalDb {
       path,
       version: 2,
       // 2: إقفال يوم العمل بآخر وردية (ends_day)
-      onUpgrade: (db, from, to) async {
-        if (from < 2) await db.execute('ALTER TABLE shifts ADD COLUMN ends_day INTEGER NOT NULL DEFAULT 0');
-      },
+      // الترقيات تتحقق من وجود العمود: نسخة أقدم مثبتة على الجهاز قد تفتح القاعدة وتعيد رقم إصدارها
+      onUpgrade: (db, from, to) => _ensureColumns(db),
+      onDowngrade: (db, from, to) async {},
       onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)
@@ -80,6 +90,7 @@ class LocalDb {
         ''');
       },
     );
+    await _ensureColumns(db);
     return LocalDb._(db);
   }
 

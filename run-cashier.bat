@@ -9,12 +9,16 @@ if not exist windows (
   if exist test\widget_test.dart del test\widget_test.dart
 )
 
+rem Close a cashier that is already running (installed or local) so both do not share the same data
+taskkill /im pos_cashier.exe /f >nul 2>&1
+
 rem Company logo from the dashboard becomes the app icon
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update-cashier-icon.ps1"
 
 call flutter pub get
 echo Building (errors are saved to cashier-log.txt)...
-call flutter build windows --debug > "%~dp0cashier-log.txt" 2>&1
+rem Release build: starts in seconds, unlike debug mode
+call flutter build windows --release > "%~dp0cashier-log.txt" 2>&1
 if errorlevel 1 (
   type "%~dp0cashier-log.txt"
   echo.
@@ -22,5 +26,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-call flutter run -d windows
-pause
+echo Starting the cashier...
+start "" "%~dp0cashier_app\build\windows\x64\runner\Release\pos_cashier.exe"
