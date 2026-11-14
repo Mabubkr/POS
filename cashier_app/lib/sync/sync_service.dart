@@ -81,8 +81,9 @@ class SyncService extends ChangeNotifier {
     try {
       final shifts = await db.pendingShifts();
       final orders = await db.pendingOrders();
+      final moves = await db.pendingCashMovements();
       final status = await db.pendingStatus();
-      if (shifts.isNotEmpty || orders.isNotEmpty) {
+      if (shifts.isNotEmpty || orders.isNotEmpty || moves.isNotEmpty) {
         state = SyncState.syncing;
         notifyListeners();
       }
@@ -91,6 +92,7 @@ class SyncService extends ChangeNotifier {
       final res = await api.push(
         shifts: shifts,
         orders: orders,
+        cashMovements: moves,
         pendingTotal: status.total,
         oldestOutsideBatch: status.oldestOutsideBatch,
       );
@@ -103,6 +105,11 @@ class SyncService extends ChangeNotifier {
           } else {
             await db.markOrderSynced(r['id']); // accepted أو duplicate
           }
+        }
+        for (final r in (res['cashMovements'] as List?) ?? const []) {
+          final rejected = r['result'] == 'rejected';
+          await db.markCashMovement(r['id'], rejected ? 2 : 1);
+          if (rejected) ErrorReporter.add('حركة نقد رفضها الخادم: ${r['reason'] ?? ''}', null, screen: 'sync');
         }
         lastSync = DateTime.now();
       }

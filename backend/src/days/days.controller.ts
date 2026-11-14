@@ -4,6 +4,7 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '.
 import { resolveBranches } from '../org/branch-filter';
 import { businessDateOf, dateOnly, ymd } from '../org/business-day';
 import { BusinessDayService } from './business-day.service';
+import { cashReasonLabel } from '../org/cash';
 
 /** تقرير نهاية اليوم: يوم العمل لكل فرع، حالته، وأرقامه المعتمدة */
 @Controller('admin/business-days')
@@ -32,6 +33,21 @@ export class DaysController {
     await this.days.closeEligible();
     const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
     return { today, ...(await this.days.list(a.companyId, dateOnly(f), dateOnly(t), ids)) };
+  }
+
+  /** حركات النقد في يوم عمل (إيداعات، مصروفات نثرية، فكة) بمن سجّلها ووافق عليها */
+  @Get(':id/cash-movements')
+  async cashMovements(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const day = await this.prisma.businessDay.findFirst({ where: { id, companyId: a.companyId } });
+    if (!day) throw new NotFoundException('اليوم غير موجود');
+    const list = await this.prisma.cashMovement.findMany({ where: { branchId: day.branchId, businessDate: day.date }, orderBy: { createdAt: 'asc' } });
+    const ids = [...new Set(list.flatMap((m) => [m.userId, m.approvedById]).filter((x): x is string => !!x))];
+    const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    const name = (uid: string | null) => users.find((u) => u.id === uid)?.name ?? null;
+    return list.map((m) => ({
+      id: m.id, type: m.type, reason: m.reason, reasonLabel: cashReasonLabel(m.reason), amount: m.amount, note: m.note, reference: m.reference,
+      createdAt: m.createdAt, user: name(m.userId), approvedBy: m.approvedById && m.approvedById !== m.userId ? name(m.approvedById) : null,
+    }));
   }
 
   /** إقفال اليوم الآن دون انتظار نهاية وقته (إن أُغلقت كل وردياته ووصلت كل طلبات أجهزته) */

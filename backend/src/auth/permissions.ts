@@ -13,6 +13,7 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
       ['orders.refund', 'مرتجع من طلب مدفوع'],
       ['shift.open', 'فتح وردية'],
       ['shift.close', 'إغلاق وردية'],
+      ['shift.cash', 'إدخال وإخراج نقد من الدرج (إيداع، مصروف نثري)'],
       ['reports.x', 'تقرير الوردية في الكاشير'],
     ],
   },

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/money.dart';
 import '../core/permissions.dart';
+import '../models/cash.dart';
 import '../models/menu.dart';
 import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
@@ -189,6 +190,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
       }
     }
     final opening = widget.shift['openingCash'] as int;
+    final moves = await widget.sync.db.cashMovementsOf(widget.shift['id'] as String);
+    final movesNet = moves.fold<int>(0, (s, m) => s + (m['type'] == 'OUT' ? -1 : 1) * (m['amount'] as int));
+    if (!mounted) return;
 
     await showDialog<void>(
       context: context,
@@ -210,7 +214,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
             _row('طلبات ملغاة', '${voided.length} — ${formatSar(sum(voided, 'total'))}'),
             const Divider(),
             _row('النقد الافتتاحي', formatSar(opening)),
-            _row('النقد المتوقع في الدرج', formatSar(opening + cash), bold: true),
+            for (final m in moves)
+              _row('${cashReasons[m['reason']] ?? m['reason']}${m['reference'] != null ? ' #${m['reference']}' : ''}',
+                  formatSar((m['type'] == 'OUT' ? -1 : 1) * (m['amount'] as int))),
+            _row('النقد المتوقع في الدرج', formatSar(opening + cash + movesNet), bold: true),
           ]),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],

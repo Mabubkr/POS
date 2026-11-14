@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   MaxLength,
@@ -13,7 +14,8 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { OrderStatus, OrderType, PaymentMethod } from '@prisma/client';
+import { CashMoveType, OrderStatus, OrderType, PaymentMethod } from '@prisma/client';
+import { ALL_CASH_REASONS } from '../org/cash';
 
 export class SyncOrderItemDto {
   @IsUUID() id: string;
@@ -79,6 +81,20 @@ export class SyncOrderDto {
   payments: SyncPaymentDto[];
 }
 
+/** إدخال أو إخراج نقد من درج الوردية */
+export class SyncCashMovementDto {
+  @IsUUID() id: string;
+  @IsUUID() shiftId: string;
+  @IsUUID() userId: string;
+  @IsOptional() @IsUUID() approvedById?: string;
+  @IsEnum(CashMoveType) type: CashMoveType;
+  @IsIn(ALL_CASH_REASONS) reason: string;
+  @IsInt() @Min(1) amount: number;
+  @IsOptional() @IsString() @MaxLength(200) note?: string;
+  @IsOptional() @IsString() @MaxLength(60) reference?: string;
+  @IsDateString() createdAt: string;
+}
+
 export class SyncShiftDto {
   @IsUUID() id: string;
   @IsUUID() userId: string;
@@ -98,6 +114,9 @@ export class SyncPushDto {
 
   @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => SyncOrderDto)
   orders: SyncOrderDto[];
+
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => SyncCashMovementDto)
+  cashMovements?: SyncCashMovementDto[];
 
   /** حالة الجهاز: كل الطلبات غير المرسلة (بما فيها هذه الدفعة) */
   @IsOptional() @IsInt() @Min(0) pendingTotal?: number;

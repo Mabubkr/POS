@@ -97,7 +97,7 @@ class _PinScreenState extends State<PinScreen> {
   /// إغلاق وردية موظف آخر بقيت مفتوحة على الجهاز (بعدّ النقد إن أمكن). false = أُلغي الدخول.
   Future<bool> _closeStale(Map<String, dynamic> s, List<StaffUser> users) async {
     final name = users.where((u) => u.id == s['userId']).map((u) => u.name).firstOrNull ?? 'موظف';
-    final expected = (s['openingCash'] as int) + await widget.sync.db.cashSalesSince(s['openedAt'] as String, shiftId: s['id'] as String);
+    final expected = await widget.sync.db.expectedCash(s);
     if (!mounted) return false;
     final opened = DateTime.parse(s['openedAt'] as String).toLocal();
     final c = TextEditingController();

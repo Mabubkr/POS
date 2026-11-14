@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PaymentMethod, Prisma } from '@prisma/client';
 import { ensureTenders } from '../org/tenders';
+import { CASH_REASONS } from '../org/cash';
 import { sellerOf } from '../org/seller';
 import { businessDateOf } from '../org/business-day';
 import { BusinessDayService } from '../days/business-day.service';
@@ -8,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
-import { SyncOrderDto, SyncPushDto } from './sync.dto';
+import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
 
 export type OrderSyncResult =
   | { id: string; result: 'accepted' | 'duplicate' }
@@ -188,9 +189,16 @@ export class SyncService {
       orders.push(await this.pushOrder(device, o, cutoff));
     }
 
+    // حركات النقد: بعد الورديات (تتبع وردية الجهاز نفسه ويومها)
+    const cashMovements: { id: string; result: 'accepted' | 'duplicate' | 'rejected'; reason?: string }[] = [];
+    for (const m of dto.cashMovements ?? []) {
+      cashMovements.push(await this.pushCashMovement(device, m));
+    }
+
     // حالة مزامنة الجهاز: ما بقي عليه بعد هذه الدفعة (يظهر في لوحة التحكم وعند إقفال الفترة)
     if (dto.pendingTotal !== undefined) {
-      const settled = orders.filter((r) => r.result !== 'rejected').length;
+      // حركات النقد المرفوضة لا يعيدها الجهاز، فكلها خرجت من قائمة الانتظار
+      const settled = orders.filter((r) => r.result !== 'rejected').length + cashMovements.length;
       const remaining = Math.max(0, dto.pendingTotal - settled);
       await this.prisma.device.update({
         where: { id: device.deviceId },
@@ -203,7 +211,33 @@ export class SyncService {
     }
     // بعد وصول طلبات الدفعة وتحديث ما بقي على الجهاز: إقفال اليوم بآخر وردية
     for (const c of dayCloses) await this.days.requestClose(device.companyId, device.branchId, c.date, c.at);
-    return { serverTime: new Date().toISOString(), orders };
+    return { serverTime: new Date().toISOString(), orders, cashMovements };
+  }
+
+  private async pushCashMovement(device: DeviceContext, m: SyncCashMovementDto) {
+    if (await this.prisma.cashMovement.findUnique({ where: { id: m.id }, select: { id: true } })) {
+      return { id: m.id, result: 'duplicate' as const };
+    }
+    const shift = await this.prisma.shift.findFirst({ where: { id: m.shiftId, deviceId: device.deviceId }, select: { businessDate: true } });
+    if (!shift) return { id: m.id, result: 'rejected' as const, reason: 'shift not found on this device' };
+    const reasons = Object.keys(m.type === 'OUT' ? CASH_REASONS.OUT : CASH_REASONS.IN);
+    if (!reasons.includes(m.reason)) return { id: m.id, result: 'rejected' as const, reason: `reason ${m.reason} is not for ${m.type}` };
+    try {
+      await this.prisma.cashMovement.create({
+        data: {
+          id: m.id, branchId: device.branchId, deviceId: device.deviceId, shiftId: m.shiftId, userId: m.userId,
+          approvedById: m.approvedById ?? null, type: m.type, reason: m.reason, amount: m.amount,
+          note: m.note?.trim() || null, reference: m.reference?.trim() || null,
+          createdAt: new Date(m.createdAt), businessDate: shift.businessDate,
+        },
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return { id: m.id, result: 'duplicate' as const };
+      throw e;
+    }
+    // يوم مقفل: تُحدَّث لقطته وتُحسب حركة متأخرة
+    await this.days.afterOrderChange(device.companyId, device.branchId, shift.businessDate, true);
+    return { id: m.id, result: 'accepted' as const };
   }
 
   /** المرتجع: طلب أصلي مدفوع من نفس الفرع، ولا تتجاوز الكميات المرتجعة (مع المرتجعات السابقة) ما بيع */

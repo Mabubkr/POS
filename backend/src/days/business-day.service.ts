@@ -13,6 +13,8 @@ export interface DaySnapshot {
   byTender?: TenderTotal[]; // بأكواد طرق الدفع (لقطات ما قبل الأكواد بلا هذا الحقل)
   shifts: number; openShifts: number;
   openingCash: number; expectedCash: number; countedCash: number; cashDifference: number;
+  cashIn?: number; cashOut?: number; // إدخال وإخراج النقد من الدرج (إيداعات ومصروفات)
+  cashOutByReason?: Record<string, number>;
   firstOpenedAt: string | null; lastClosedAt: string | null;
 }
 
@@ -77,6 +79,15 @@ export class BusinessDayService {
     });
   }
 
+  private async cashMoves(branchId: string, date: Date) {
+    const g = await this.prisma.cashMovement.groupBy({ by: ['type', 'reason'], where: { branchId, businessDate: date }, _sum: { amount: true } });
+    const sum = (t: string) => g.filter((x) => x.type === t).reduce((s, x) => s + (x._sum.amount ?? 0), 0);
+    return {
+      cashIn: sum('IN'), cashOut: sum('OUT'),
+      cashOutByReason: Object.fromEntries(g.filter((x) => x.type === 'OUT').map((x) => [x.reason, x._sum.amount ?? 0])),
+    };
+  }
+
   async snapshot(branchId: string, date: Date): Promise<DaySnapshot> {
     const w = { branchId, businessDate: date };
     const [paid, refunds, voided, payPaid, payRefund, shifts] = await Promise.all([
@@ -103,6 +114,7 @@ export class BusinessDayService {
       net: sales - refundTotal, netVat: (paid._sum.vatAmount ?? 0) - (refunds._sum.vatAmount ?? 0),
       byMethod,
       byTender: await tenderTotals(this.prisma, { ...w, status: 'PAID' }, { ...w, status: 'REFUNDED' }),
+      ...(await this.cashMoves(branchId, date)),
       shifts: shifts.length, openShifts: shifts.length - closed.length,
       openingCash: sum(shifts.map((s) => s.openingCash)),
       expectedCash: sum(counted.map((s) => s.expectedCash)),

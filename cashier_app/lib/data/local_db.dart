@@ -43,6 +43,16 @@ class LocalDb {
     }
     // 2: إقفال يوم العمل بآخر وردية
     await add('shifts', 'ends_day', 'INTEGER NOT NULL DEFAULT 0');
+    // 3: إدخال وإخراج النقد في الوردية
+    await db.execute('''
+          CREATE TABLE IF NOT EXISTS cash_movements (
+            id TEXT PRIMARY KEY,
+            shift_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            synced INTEGER NOT NULL DEFAULT 0,
+            payload TEXT NOT NULL
+          )
+        ''');
   }
 
   static Future<LocalDb> open() async {
@@ -53,7 +63,7 @@ class LocalDb {
     final path = await _dbPath();
     final db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       // 2: إقفال يوم العمل بآخر وردية (ends_day)
       // الترقيات تتحقق من وجود العمود: نسخة أقدم مثبتة على الجهاز قد تفتح القاعدة وتعيد رقم إصدارها
       onUpgrade: (db, from, to) => _ensureColumns(db),
@@ -75,6 +85,15 @@ class LocalDb {
           )
         ''');
         await db.execute('CREATE INDEX idx_orders_synced ON orders(synced)');
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS cash_movements (
+            id TEXT PRIMARY KEY,
+            shift_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            synced INTEGER NOT NULL DEFAULT 0,
+            payload TEXT NOT NULL
+          )
+        ''');
         await db.execute('''
           CREATE TABLE shifts (
             id TEXT PRIMARY KEY,
@@ -165,14 +184,46 @@ class LocalDb {
 
   /// عدد الطلبات غير المرسلة، وأقدم طلب خارج أول [batch] (لإبلاغ الخادم بحالة الجهاز)
   Future<({int total, String? oldestOutsideBatch})> pendingStatus({int batch = 100}) async {
-    final c = await db.rawQuery('SELECT COUNT(*) c FROM orders WHERE synced = 0');
+    final c = await db.rawQuery('SELECT (SELECT COUNT(*) FROM orders WHERE synced = 0) + (SELECT COUNT(*) FROM cash_movements WHERE synced = 0) c');
     final r = await db.query('orders', columns: ['created_at'], where: 'synced = 0', orderBy: 'created_at', limit: 1, offset: batch);
     return (total: c.first['c'] as int, oldestOutsideBatch: r.isEmpty ? null : r.first['created_at'] as String);
   }
 
   Future<int> pendingCount() async {
-    final r = await db.rawQuery('SELECT COUNT(*) c FROM orders WHERE synced = 0');
+    final r = await db.rawQuery('SELECT (SELECT COUNT(*) FROM orders WHERE synced = 0) + (SELECT COUNT(*) FROM cash_movements WHERE synced = 0) c');
     return r.first['c'] as int;
+  }
+
+  // ───── حركات النقد في الوردية ─────
+
+  Future<void> saveCashMovement(Map<String, dynamic> m) => db.insert(
+        'cash_movements',
+        {'id': m['id'], 'shift_id': m['shiftId'], 'created_at': m['createdAt'], 'synced': 0, 'payload': jsonEncode(m)},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  Future<List<Map<String, dynamic>>> cashMovementsOf(String shiftId) async {
+    final r = await db.query('cash_movements', where: 'shift_id = ?', whereArgs: [shiftId], orderBy: 'created_at');
+    return r.map((x) => (jsonDecode(x['payload'] as String) as Map).cast<String, dynamic>()).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> pendingCashMovements() async {
+    final r = await db.query('cash_movements', where: 'synced = 0', orderBy: 'created_at', limit: 200);
+    return r.map((x) => (jsonDecode(x['payload'] as String) as Map).cast<String, dynamic>()).toList();
+  }
+
+  /// 1 = وصلت، 2 = رفضها الخادم (لا يُعاد إرسالها)
+  Future<void> markCashMovement(String id, int state) =>
+      db.update('cash_movements', {'synced': state}, where: 'id = ?', whereArgs: [id]);
+
+  /// النقد المتوقع في درج وردية = العهدة + صافي المبيعات النقدية + المُدخل − المُخرج
+  Future<int> expectedCash(Map<String, dynamic> shift) async {
+    final id = shift['id'] as String;
+    var total = (shift['openingCash'] as int) + await cashSalesSince(shift['openedAt'] as String, shiftId: id);
+    for (final m in await cashMovementsOf(id)) {
+      total += (m['type'] == 'OUT' ? -1 : 1) * (m['amount'] as int);
+    }
+    return total;
   }
 
   /// صافي النقد: مبيعات نقدية ناقص المرتجعات المدفوعة نقدًا

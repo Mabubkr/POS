@@ -151,6 +151,7 @@ model Branch {
   prices    BranchPrice[]
   orders    Order[]
   shifts    Shift[]
+  cashMovements CashMovement[]
   userBranches UserBranch[]
   zatcaDocuments ZatcaDocument[]
   stockLevels StockLevel[]
@@ -447,6 +448,7 @@ model Shift {
   branch       Branch    @relation(fields: [branchId], references: [id])
   user         User      @relation(fields: [userId], references: [id])
   orders       Order[]
+  cashMovements CashMovement[]
 
   @@index([branchId, openedAt])
   @@index([branchId, businessDate])
@@ -1254,4 +1256,33 @@ model DemoRequest {
   updatedAt     DateTime @updatedAt
 
   @@index([createdAt])
+}
+
+enum CashMoveType {
+  IN  // إدخال نقد للدرج (فكة، عهدة إضافية)
+  OUT // إخراج نقد من الدرج (إيداع بنكي، مصروف نثري)
+}
+
+/// إدخال وإخراج النقد في الوردية: يُسجَّل على الجهاز (Offline) ويدخل في النقد المتوقع عند الإغلاق
+model CashMovement {
+  id           String       @id @db.Uuid // يُولَّد على الجهاز
+  branchId     String       @db.Uuid
+  deviceId     String       @db.Uuid
+  shiftId      String       @db.Uuid
+  userId       String       @db.Uuid     // من سجّل الحركة
+  approvedById String?      @db.Uuid     // المشرف إن لم يملك الكاشير الصلاحية
+  type         CashMoveType
+  reason       String       // BANK_DEPOSIT, PETTY_EXPENSE, SUPPLIER_PAYMENT, FLOAT_IN, OTHER_OUT, OTHER_IN
+  amount       Int          // بالهللة، موجب دائمًا
+  note         String?
+  reference    String?      // رقم إيصال الإيداع أو فاتورة المصروف
+  createdAt    DateTime
+  businessDate DateTime     @db.Date // يوم وردية الحركة
+  receivedAt   DateTime     @default(now())
+
+  branch       Branch       @relation(fields: [branchId], references: [id])
+  shift        Shift        @relation(fields: [shiftId], references: [id])
+
+  @@index([branchId, businessDate])
+  @@index([shiftId])
 }

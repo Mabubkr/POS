@@ -12,6 +12,7 @@ class Perm {
   static const voidOrder = 'orders.void';
   static const refund = 'orders.refund';
   static const shiftReport = 'reports.x';
+  static const cashMove = 'shift.cash';
 }
 
 /// يتحقق أن العملية مسموحة:

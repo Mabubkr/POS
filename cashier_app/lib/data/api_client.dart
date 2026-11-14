@@ -49,6 +49,7 @@ class ApiClient {
   Future<Map<String, dynamic>> push({
     required List<Map<String, dynamic>> shifts,
     required List<Map<String, dynamic>> orders,
+    List<Map<String, dynamic>> cashMovements = const [],
     int? pendingTotal,
     String? oldestOutsideBatch,
   }) async {
@@ -58,6 +59,7 @@ class ApiClient {
             body: jsonEncode({
               'shifts': shifts,
               'orders': orders,
+              if (cashMovements.isNotEmpty) 'cashMovements': cashMovements,
               if (pendingTotal != null) 'pendingTotal': pendingTotal,
               if (oldestOutsideBatch != null) 'oldestOutsideBatch': oldestOutsideBatch,
             }))

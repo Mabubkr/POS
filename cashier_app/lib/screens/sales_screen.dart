@@ -6,8 +6,10 @@ import 'package:uuid/uuid.dart';
 import '../core/money.dart';
 import '../core/permissions.dart';
 import '../models/cart.dart';
+import '../models/cash.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
+import '../printing/escpos.dart';
 import '../printing/receipt.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
@@ -388,12 +390,50 @@ class _SalesScreenState extends State<SalesScreen> {
         ));
   }
 
+  // ───── حركات النقد ─────
+
+  /// إخراج نقد من الدرج (إيداع بنكي، مصروف نثري) أو إدخاله (فكة)
+  Future<void> _cashMove() async {
+    final expected = await widget.sync.db.expectedCash(widget.shift);
+    if (!mounted) return;
+    final m = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _CashMoveDialog(available: expected),
+    );
+    if (m == null || !mounted) return;
+    final approver = await authorize(
+      context,
+      sync: widget.sync,
+      current: widget.user,
+      permission: Perm.cashMove,
+      action: '${cashReasons[m['reason']]} ${formatSar(m['amount'] as int)}',
+    );
+    if (approver == null || !mounted) return;
+    final move = {
+      ...m,
+      'id': _uuid.v4(),
+      'shiftId': widget.shift['id'],
+      'userId': widget.user.id,
+      if (approver.id != widget.user.id) 'approvedById': approver.id,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    await widget.sync.db.saveCashMovement(move);
+    widget.sync.pushNow();
+    // فتح الدرج لإخراج النقد أو إدخاله
+    if (_printer.configured) {
+      try {
+        await EscPosPrinter(_printer.host!, port: _printer.port).openDrawer();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final now = await widget.sync.db.expectedCash(widget.shift);
+    _snack('${cashReasons[m['reason']]}: ${formatSar(m['amount'] as int)} — المتوقع في الدرج الآن ${formatSar(now)}');
+  }
+
   // ───── إغلاق الوردية ─────
 
   Future<void> _closeShift() async {
-    final opened = widget.shift['openedAt'] as String;
-    final cashSales = await widget.sync.db.cashSalesSince(opened, shiftId: widget.shift['id'] as String);
-    final expected = (widget.shift['openingCash'] as int) + cashSales;
+    final expected = await widget.sync.db.expectedCash(widget.shift);
     if (!mounted) return;
     if (!cart.isEmpty || _held.isNotEmpty) {
       final go = await showDialog<bool>(
@@ -491,6 +531,11 @@ class _SalesScreenState extends State<SalesScreen> {
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
             )),
+          ),
+          IconButton(
+            tooltip: 'حركة نقد: إيداع، مصروف نثري، فكة',
+            icon: const Icon(Icons.currency_exchange),
+            onPressed: _cashMove,
           ),
           IconButton(
             tooltip: 'إعدادات الطابعة',
@@ -1375,6 +1420,126 @@ class _PayDialogState extends State<_PayDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
         FilledButton(onPressed: problem == null ? _done : null, child: const Text('تأكيد الدفع')),
+      ],
+    );
+  }
+}
+
+class _CashMoveDialog extends StatefulWidget {
+  const _CashMoveDialog({required this.available});
+  /// النقد المتوقع في الدرج الآن (لا يُخرج أكثر منه)
+  final int available;
+
+  @override
+  State<_CashMoveDialog> createState() => _CashMoveDialogState();
+}
+
+class _CashMoveDialogState extends State<_CashMoveDialog> {
+  String _type = 'OUT';
+  String _reason = 'BANK_DEPOSIT';
+  final _amount = TextEditingController();
+  final _ref = TextEditingController();
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _ref.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  int get _value => ((double.tryParse(_amount.text.replaceAll(',', '.').trim()) ?? 0) * 100).round();
+
+  String? get _problem {
+    if (_value <= 0) return 'أدخل المبلغ';
+    if (_type == 'OUT' && _value > widget.available) return 'أكبر من النقد المتوقع في الدرج (${formatSar(widget.available)})';
+    if (_reason.startsWith('OTHER') && _note.text.trim().isEmpty) return 'اكتب سبب الحركة في الملاحظة';
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reasons = _type == 'OUT' ? cashOutReasons : cashInReasons;
+    final problem = _problem;
+    return AlertDialog(
+      title: const Text('حركة نقد في الدرج'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'OUT', icon: Icon(Icons.north_east), label: Text('إخراج من الدرج')),
+                ButtonSegment(value: 'IN', icon: Icon(Icons.south_west), label: Text('إدخال للدرج')),
+              ],
+              selected: {_type},
+              onSelectionChanged: (s) => setState(() {
+                _type = s.first;
+                _reason = _type == 'OUT' ? 'BANK_DEPOSIT' : 'FLOAT_IN';
+              }),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final e in reasons.entries)
+                ChoiceChip(label: Text(e.value), selected: _reason == e.key, onSelected: (_) => setState(() => _reason = e.key)),
+            ]),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _amount,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: 'المبلغ (ريال)',
+                border: const OutlineInputBorder(),
+                helperText: 'المتوقع في الدرج الآن: ${formatSar(widget.available)}',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            if (_reason != 'FLOAT_IN') ...[
+              TextField(
+                controller: _ref,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: _reason == 'BANK_DEPOSIT' ? 'رقم إيصال الإيداع' : 'رقم الفاتورة أو الإيصال (اختياري)',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            TextField(
+              controller: _note,
+              decoration: InputDecoration(
+                labelText: _reason.startsWith('OTHER') ? 'السبب *' : 'ملاحظة (اختياري)',
+                hintText: _reason == 'PETTY_EXPENSE' ? 'مثل: شراء ثلج، أدوات تنظيف' : null,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (problem != null && _value > 0) ...[
+              const SizedBox(height: 8),
+              Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(
+          onPressed: problem != null
+              ? null
+              : () => Navigator.pop(context, <String, dynamic>{
+                    'type': _type,
+                    'reason': _reason,
+                    'amount': _value,
+                    if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
+                    if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
+                  }),
+          child: Text(_type == 'OUT' ? 'إخراج' : 'إدخال'),
+        ),
       ],
     );
   }

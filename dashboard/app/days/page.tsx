@@ -13,9 +13,14 @@ interface Day {
   net: number; netVat: number; byMethod: Record<string, number>;
   byTender?: { code: string; name: string; count: number; total: number }[];
   shifts: number; openShifts: number; openingCash: number; expectedCash: number; countedCash: number; cashDifference: number;
+  cashIn?: number; cashOut?: number;
   firstOpenedAt: string | null; lastClosedAt: string | null;
 }
 interface Resp { today: string; cutoffMinutes: number; days: Day[] }
+interface CashMove {
+  id: string; type: 'IN' | 'OUT'; reason: string; reasonLabel: string; amount: number; note: string | null; reference: string | null;
+  createdAt: string; user: string | null; approvedBy: string | null;
+}
 
 const METHODS: Record<string, string> = { CASH: 'نقدًا', CARD: 'بطاقة', ONLINE: 'أونلاين', OTHER: 'أخرى' };
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
@@ -33,6 +38,11 @@ export default function DaysPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [data, setData] = useState<Resp | null>(null);
   const [open, setOpen] = useState<Day | null>(null);
+  const [moves, setMoves] = useState<CashMove[] | null>(null);
+  useEffect(() => {
+    setMoves(null);
+    if (open && (open.cashIn || open.cashOut)) api<CashMove[]>(`/admin/business-days/${open.id}/cash-movements`).then(setMoves).catch(() => setMoves([]));
+  }, [open]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
@@ -153,11 +163,32 @@ export default function DaysPage() {
           <table className="kv">
             <tbody>
               <tr><th>العهدة الافتتاحية</th><td>{sar(open.openingCash)}</td></tr>
+              {!!open.cashIn && <tr><th>نقد أُدخل للدرج</th><td>{sar(open.cashIn)}</td></tr>}
+              {!!open.cashOut && <tr><th>نقد أُخرج من الدرج</th><td>{sar(-open.cashOut)}</td></tr>}
               <tr><th>النقد المتوقع (الورديات المغلقة)</th><td>{sar(open.expectedCash)}</td></tr>
               <tr><th>النقد المعدود</th><td>{sar(open.countedCash)}</td></tr>
               <tr><th>العجز / الزيادة</th><td className={diffCls(open.cashDifference)}><strong>{sar(open.cashDifference)}</strong></td></tr>
             </tbody>
           </table>
+          {moves && moves.length > 0 && (
+            <>
+              <h3>حركات النقد</h3>
+              <table>
+                <thead><tr><th>الوقت</th><th>الحركة</th><th>المبلغ</th><th>بواسطة</th><th>ملاحظة</th></tr></thead>
+                <tbody>
+                  {moves.map((m) => (
+                    <tr key={m.id}>
+                      <td className="small" dir="ltr">{time(m.createdAt)}</td>
+                      <td>{m.reasonLabel}{m.reference && <div className="muted small" dir="ltr">#{m.reference}</div>}</td>
+                      <td className={m.type === 'OUT' ? 'neg' : 'pos'}>{sar(m.type === 'OUT' ? -m.amount : m.amount)}</td>
+                      <td className="small">{m.user}{m.approvedBy && <div className="muted small">بموافقة {m.approvedBy}</div>}</td>
+                      <td className="small">{m.note ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
           {open.lateOrders > 0 && <p className="warn-text small">{open.lateOrders} طلب وصل أو تغيّر بعد إقفال اليوم، والأرقام أعلاه تشمله.</p>}
         </Modal>
       )}
