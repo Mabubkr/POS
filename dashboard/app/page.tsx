@@ -24,6 +24,7 @@ interface Report {
   byOwnership: { ownership: 'OWNED' | 'FRANCHISE'; orders: number; total: number }[];
   byUser: { id: string; name: string; orders: number; total: number }[];
   byMethod: { method: string; total: number }[];
+  byTender?: { tenderId: string | null; code: string; name: string; kind: string; count: number; total: number }[];
   topProducts: { id: string; name: string; quantity: number; netSales: number }[];
   byCategory?: { id: string; name: string; quantity: number; netSales: number }[];
   profit?: { netSales: number; cogs: number; recipeCoverage: number };
@@ -37,6 +38,9 @@ interface Report {
 
 const TYPES: Record<string, string> = { DRIVE_THRU: 'درايف ثرو', DINE_IN: 'محلي', TAKEAWAY: 'سفري', DELIVERY: 'توصيل خاص' };
 const METHODS: Record<string, string> = { CASH: 'نقدًا', CARD: 'بطاقة', ONLINE: 'أونلاين', OTHER: 'أخرى' };
+/** طرق الدفع بأكوادها (مدى، فيزا…)، أو بالتصنيف في الاستجابات القديمة */
+const tenders = (r: Report) => r.byTender
+  ?? r.byMethod.map((m) => ({ tenderId: null, code: m.method, name: METHODS[m.method] ?? m.method, kind: m.method, count: 0, total: m.total }));
 const SERIES = Array.from({ length: 8 }, (_, i) => `var(--series-${i + 1})`);
 
 // ── التواريخ (بتوقيت الرياض، كنصوص YYYY-MM-DD)
@@ -287,7 +291,7 @@ export default function DashboardPage() {
 // ═════════════ التبويبات ═════════════
 
 function Overview({ cur, prev, trend, len, channels }: { cur: Report; prev: Report; trend: TrendPoint[]; len: number; channels: Segment[] }) {
-  const methods = cur.byMethod.map((m) => ({ key: m.method, label: METHODS[m.method] ?? m.method, value: m.total }));
+  const methods = tenders(cur).filter((t) => t.total).map((t) => ({ key: t.code, label: t.name, value: t.total }));
   const products = cur.topProducts.map((p) => ({ key: p.id, label: p.name, value: p.netSales, sub: `${num(p.quantity)} قطعة` }));
   const cats = (cur.byCategory ?? []).map((c) => ({ key: c.id, label: c.name, value: c.netSales, sub: `${num(c.quantity)} قطعة` }));
   const hourly = fullHours(cur.hourly);
@@ -468,7 +472,7 @@ function ProductsTab({ cur }: { cur: Report }) {
 
 function ChannelsTab({ cur, prev, channels }: { cur: Report; prev: Report; channels: Segment[] }) {
   const total = cur.byChannel.reduce((s, c) => s + c.total, 0) || 1;
-  const methods = cur.byMethod.map((m) => ({ key: m.method, label: METHODS[m.method] ?? m.method, value: m.total }));
+  const methods = tenders(cur).filter((t) => t.total).map((t) => ({ key: t.code, label: t.name, value: t.total }));
   return (
     <>
       <section className="grid-2" style={{ marginTop: 0 }}>
@@ -480,11 +484,11 @@ function ChannelsTab({ cur, prev, channels }: { cur: Report; prev: Report; chann
           <h2>طرق الدفع</h2>
           <RankBars rows={methods} format={sar} />
           <table className="mt">
-            <thead><tr><th>الطريقة</th><th>المبلغ</th><th>التغير</th></tr></thead>
+            <thead><tr><th>الطريقة</th><th>الكود</th><th>العمليات</th><th>المبلغ</th><th>التغير</th></tr></thead>
             <tbody>
-              {cur.byMethod.map((m) => (
-                <tr key={m.method}><td>{METHODS[m.method] ?? m.method}</td><td>{sar(m.total)}</td>
-                  <td><Delta cur={m.total} prev={prev.byMethod.find((x) => x.method === m.method)?.total ?? 0} /></td></tr>
+              {tenders(cur).map((t) => (
+                <tr key={t.code}><td>{t.name}</td><td className="mono small">{t.code}</td><td>{t.count ? num(t.count) : '—'}</td><td>{sar(t.total)}</td>
+                  <td><Delta cur={t.total} prev={tenders(prev).find((x) => x.code === t.code)?.total ?? 0} /></td></tr>
               ))}
             </tbody>
           </table>

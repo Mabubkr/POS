@@ -128,8 +128,14 @@ class ReceiptView extends StatelessWidget {
         row('ضريبة القيمة المضافة 15%', formatSar(order['vatAmount'])),
         row('الإجمالي شامل الضريبة', formatSar(order['total']),
             style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold)),
-        for (final p in order['payments'] as List)
-          row('${refund ? 'المُعاد' : 'الدفع'}: ${_methodLabels[p['method']] ?? p['method']}', formatSar(p['amount'])),
+        for (final p in order['payments'] as List) ...[
+          if (p['tendered'] != null) ...[
+            row('${p['name'] ?? _methodLabels[p['method']] ?? p['method']}: المستلم', formatSar(p['tendered'])),
+            row('الباقي', formatSar((p['tendered'] as int) - (p['amount'] as int))),
+          ] else
+            row('${refund ? 'المُعاد' : 'الدفع'}: ${p['name'] ?? _methodLabels[p['method']] ?? p['method']}${p['reference'] != null ? ' #${p['reference']}' : ''}',
+                formatSar(p['amount'])),
+        ],
         const SizedBox(height: 10),
         Center(
           child: QrImageView(

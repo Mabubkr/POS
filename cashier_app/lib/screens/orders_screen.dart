@@ -91,7 +91,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (!mounted) return;
     final draft = await showDialog<_RefundDraft>(
       context: context,
-      builder: (_) => _RefundDialog(order: order, previous: previous),
+      builder: (_) {
+        final menu = widget.sync.menu;
+        final tenders = (menu?.tenders ?? Tender.fallback).where((t) => t.kind != 'ONLINE').toList();
+        return _RefundDialog(
+          order: order,
+          previous: previous,
+          tenders: tenders.isEmpty ? [Tender.fallback.first] : tenders,
+          tenderOf: (p) => menu?.tenderOf(p) ?? Tender.fallback.first,
+        );
+      },
     );
     if (draft == null || !mounted) return;
     final approver = await authorize(
@@ -125,9 +134,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       'voidReason': draft.reason,
       'voidedAt': now,
       'items': draft.items,
-      'payments': [
-        {'id': _uuid.v4(), 'method': draft.method, 'amount': draft.total, 'createdAt': now}
-      ],
+      'payments': [draft.tender.payment(_uuid.v4(), draft.total, now)],
     };
     await widget.sync.db.saveOrder(refund);
     widget.sync.pushNow();
@@ -147,7 +154,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         cashierName: staff[widget.user.id] ?? widget.user.name,
         logo: widget.sync.logo,
         printer: printer,
-        openDrawer: draft.method == 'CASH',
+        openDrawer: draft.tender.isCash,
       ),
     );
   }
@@ -170,14 +177,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final refunds = shiftOrders.where((o) => o['status'] == 'REFUNDED').toList();
     int sum(Iterable<Map<String, dynamic>> list, String key) =>
         list.fold(0, (s, o) => s + (o[key] as int));
+    // حسب طريقة الدفع بكودها (مدى، فيزا…)، والنقد للدرج بتصنيفه
     final byMethod = <String, int>{};
+    var cash = 0;
     for (final o in [...paid, ...refunds]) {
       final sign = o['status'] == 'REFUNDED' ? -1 : 1;
       for (final p in o['payments'] as List) {
-        byMethod[p['method']] = (byMethod[p['method']] ?? 0) + sign * (p['amount'] as int);
+        final name = (p['name'] ?? _methodLabels[p['method']] ?? p['method']) as String;
+        byMethod[name] = (byMethod[name] ?? 0) + sign * (p['amount'] as int);
+        if (p['method'] == 'CASH') cash += sign * (p['amount'] as int);
       }
     }
-    final cash = byMethod['CASH'] ?? 0;
     final opening = widget.shift['openingCash'] as int;
 
     await showDialog<void>(
@@ -195,7 +205,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             _row('ضريبة القيمة المضافة', formatSar(sum(paid, 'vatAmount') - sum(refunds, 'vatAmount'))),
             _row('الخصومات (صافي)', formatSar(sum(paid, 'discount'))),
             const Divider(),
-            for (final e in byMethod.entries) _row(_methodLabels[e.key] ?? e.key, formatSar(e.value)),
+            for (final e in byMethod.entries) _row(e.key, formatSar(e.value)),
             const Divider(),
             _row('طلبات ملغاة', '${voided.length} — ${formatSar(sum(voided, 'total'))}'),
             const Divider(),
@@ -250,8 +260,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
               _row('الصافي', formatSar(o['subtotal'])),
               _row('الضريبة', formatSar(o['vatAmount'])),
               _row('الإجمالي', formatSar(o['total']), bold: true),
-              for (final p in o['payments'] as List)
-                _row('الدفع: ${_methodLabels[p['method']] ?? p['method']}', formatSar(p['amount'])),
+              for (final p in o['payments'] as List) ...[
+                _row('الدفع: ${p['name'] ?? _methodLabels[p['method']] ?? p['method']}${p['reference'] != null ? ' #${p['reference']}' : ''}', formatSar(p['amount'])),
+                if (p['tendered'] != null)
+                  _row('  المستلم / الباقي', '${formatSar(p['tendered'])} / ${formatSar((p['tendered'] as int) - (p['amount'] as int))}'),
+              ],
               _row('الكاشير', staff[o['userId']] ?? '—'),
               if (o['carPlate'] != null || o['carColor'] != null)
                 _row('السيارة', [o['carColor'], o['carPlate']].whereType<String>().join(' ')),
@@ -471,20 +484,24 @@ class _RefundDraft {
     required this.discount,
     required this.vat,
     required this.total,
-    required this.method,
+    required this.tender,
     required this.reason,
     required this.restock,
   });
   final List<Map<String, dynamic>> items;
   final int subtotal, discount, vat, total;
-  final String method, reason;
+  final Tender tender;
+  final String reason;
   final bool restock;
 }
 
 class _RefundDialog extends StatefulWidget {
-  const _RefundDialog({required this.order, required this.previous});
+  const _RefundDialog({required this.order, required this.previous, required this.tenders, required this.tenderOf});
   final Map<String, dynamic> order;
   final List<Map<String, dynamic>> previous;
+  /// طرق رد المبلغ (طرق الدفع المفعّلة عدا الأونلاين)
+  final List<Tender> tenders;
+  final Tender Function(Map) tenderOf;
 
   @override
   State<_RefundDialog> createState() => _RefundDialogState();
@@ -495,7 +512,7 @@ class _RefundDialogState extends State<_RefundDialog> {
   late final List<Map<String, dynamic>> _lines = (widget.order['items'] as List).cast<Map<String, dynamic>>();
   late final List<int> _max;
   late final List<int> _qty;
-  late String _method;
+  late Tender _tender;
   String? _reason;
   final _other = TextEditingController();
   bool _restock = false;
@@ -523,7 +540,9 @@ class _RefundDialogState extends State<_RefundDialog> {
     ];
     _qty = List.filled(_lines.length, 0);
     final pays = widget.order['payments'] as List;
-    _method = pays.isEmpty ? 'CASH' : (pays.reduce((a, b) => (a['amount'] as int) >= (b['amount'] as int) ? a : b)['method'] as String);
+    // افتراضيًا: الطريقة التي دُفع بها الجزء الأكبر من الطلب
+    final main = pays.isEmpty ? null : widget.tenderOf(pays.reduce((a, b) => (a['amount'] as int) >= (b['amount'] as int) ? a : b) as Map);
+    _tender = main != null && widget.tenders.contains(main) ? main : widget.tenders.first;
   }
 
   int get _previousTotal => widget.previous.fold<int>(0, (s, r) => s + (r['total'] as int));
@@ -569,7 +588,7 @@ class _RefundDialogState extends State<_RefundDialog> {
       discount: netSum > subtotal ? netSum - subtotal : 0,
       vat: vat,
       total: total,
-      method: _method,
+      tender: _tender,
       reason: _reason ?? _other.text.trim(),
       restock: _restock,
     );
@@ -641,8 +660,8 @@ class _RefundDialogState extends State<_RefundDialog> {
             Text('طريقة رد المبلغ', style: theme.textTheme.labelLarge),
             const SizedBox(height: 6),
             Wrap(spacing: 8, children: [
-              for (final m in const ['CASH', 'CARD', 'OTHER'])
-                ChoiceChip(label: Text(_methodLabels[m]!), selected: _method == m, onSelected: (_) => setState(() => _method = m)),
+              for (final t in widget.tenders)
+                ChoiceChip(label: Text(t.name), selected: _tender == t, onSelected: (_) => setState(() => _tender = t)),
             ]),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,

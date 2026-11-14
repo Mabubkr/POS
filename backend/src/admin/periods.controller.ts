@@ -1,3 +1,4 @@
+import { tenderTotals } from '../org/tenders';
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards,
 } from '@nestjs/common';
@@ -61,6 +62,8 @@ export async function salesSnapshot(prisma: PrismaService, branchId: string, sta
     refundOrders: refunds._count,
     refundTotal: r('total'),
     byMethod: Object.fromEntries(byMethod.map((m) => [m.method, (m._sum.amount ?? 0) - (refundByMethod.find((x) => x.method === m.method)?._sum.amount ?? 0)])),
+    // صافي كل طريقة دفع بكودها: أساس قيد الحسابات الوسيطة (مدى، فيزا…) عند الترحيل
+    byTender: Object.fromEntries((await tenderTotals(prisma, { ...where, status: 'PAID' }, { ...where, status: 'REFUNDED' })).map((t) => [t.code, t.total])),
   };
 }
 

@@ -11,6 +11,7 @@ interface Day {
   orders: number; sales: number; subtotal: number; vat: number; discount: number;
   refundOrders: number; refunds: number; refundVat: number; voidedOrders: number; voided: number;
   net: number; netVat: number; byMethod: Record<string, number>;
+  byTender?: { code: string; name: string; count: number; total: number }[];
   shifts: number; openShifts: number; openingCash: number; expectedCash: number; countedCash: number; cashDifference: number;
   firstOpenedAt: string | null; lastClosedAt: string | null;
 }
@@ -142,7 +143,9 @@ export default function DaysPage() {
           <h3>حسب طريقة الدفع (بعد المرتجعات)</h3>
           <table className="kv">
             <tbody>
-              {Object.entries(open.byMethod).map(([m, v]) => <tr key={m}><th>{METHODS[m] ?? m}</th><td>{sar(v)}</td></tr>)}
+              {open.byTender
+                ? open.byTender.map((t) => <tr key={t.code}><th>{t.name} <span className="muted small mono">{t.code}</span></th><td>{sar(t.total)}{t.count > 0 && <span className="muted small"> · {t.count} عملية</span>}</td></tr>)
+                : Object.entries(open.byMethod).map(([m, v]) => <tr key={m}><th>{METHODS[m] ?? m}</th><td>{sar(v)}</td></tr>)}
               {!Object.keys(open.byMethod).length && <tr><td className="muted">لا مدفوعات</td></tr>}
             </tbody>
           </table>

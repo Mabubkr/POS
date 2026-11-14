@@ -30,7 +30,9 @@ export class SyncOrderItemDto {
 export class SyncPaymentDto {
   @IsUUID() id: string;
   @IsEnum(PaymentMethod) method: PaymentMethod;
+  @IsOptional() @IsUUID() tenderId?: string; // طريقة الدفع بكودها (مدى، فيزا…)
   @IsInt() @Min(0) amount: number;
+  @IsOptional() @IsInt() @Min(0) tendered?: number; // النقد المستلم (قبل الباقي)
   @IsOptional() @IsString() reference?: string;
   @IsDateString() createdAt: string;
 }

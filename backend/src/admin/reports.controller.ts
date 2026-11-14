@@ -1,3 +1,4 @@
+import { tenderTotals } from '../org/tenders';
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { branchSql, resolveBranches } from '../org/branch-filter';
@@ -214,6 +215,8 @@ export class ReportsController {
         return { byRegion: [...byRegion.values()].sort((x, y) => y.total - x.total), byOwnership: [...byOwnership.values()] };
       })(),
       byUser: byUser.map((u) => ({ id: u.userId, name: name(users, u.userId), orders: u._count, total: (u._sum.total ?? 0) - minus(rByUser, 'userId', u.userId) })),
+      // طرق الدفع بأكوادها (مدى، فيزا، STC Pay…) صافية بعد المرتجعات
+      byTender: await tenderTotals(this.prisma, paid, refunded),
       byMethod: byMethod.map((m) => ({ method: m.method, total: (m._sum.amount ?? 0) - (rByMethod.find((r) => r.method === m.method)?._sum.amount ?? 0) })),
       topProducts: byProduct.map((p) => ({
         id: p.productId,

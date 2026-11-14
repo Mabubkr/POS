@@ -58,6 +58,7 @@ model Company {
   suppliers  Supplier[]
   regions    Region[]
   franchisees Franchisee[]
+  tenders    Tender[]
 }
 
 // ───────────────────────── الهيكل التنظيمي ─────────────────────────
@@ -585,14 +586,38 @@ enum PaymentMethod {
 model Payment {
   id        String        @id @db.Uuid
   orderId   String        @db.Uuid
-  method    PaymentMethod
-  amount    Int
+  method    PaymentMethod // تصنيف الطريقة (نقد يدخل الدرج، بطاقة، أونلاين، أخرى) = tender.kind
+  tenderId  String?       @db.Uuid // طريقة الدفع بكودها (مدى، فيزا، STC Pay…)؛ فارغ في طلبات ما قبل الأكواد
+  amount    Int           // المبلغ المحتسب من الطلب (بعد الباقي)
+  tendered  Int?          // النقد المستلم من العميل (الباقي = tendered - amount)
   reference String?       // رقم العملية من جهاز الدفع
   createdAt DateTime
 
   order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  tender    Tender?       @relation(fields: [tenderId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+  @@index([tenderId])
+}
+
+/// طرق الدفع: كود ثابت لكل طريقة يُرحَّل به إلى SAP، وتصنيف يحدد أثرها على الدرج والفاتورة
+model Tender {
+  id          String        @id @default(uuid()) @db.Uuid
+  companyId   String        @db.Uuid
+  code        String        // CASH, MADA, VISA, STCPAY… ثابت لا يتغير
+  name        String
+  nameEn      String?
+  kind        PaymentMethod
+  glAccount   String?       // حساب الأستاذ في SAP (البنك أو الوسيط)
+  requiresRef Boolean       @default(false) // يطلب رقم العملية عند الدفع
+  isActive    Boolean       @default(true)
+  sortOrder   Int           @default(0)
+  createdAt   DateTime      @default(now())
+
+  company     Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payments    Payment[]
+
+  @@unique([companyId, code])
 }
 
 // ───────────────────────── الفوترة الإلكترونية (ZATCA) ─────────────────────────

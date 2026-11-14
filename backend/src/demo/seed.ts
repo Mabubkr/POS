@@ -5,6 +5,7 @@
  *   ← تحضير التيراميسو والكولد برو في الفرع الرئيسي ← تحويل للفرع الآخر ← هالك وجرد
  *   ← منيو بوصفات وإضافات ← مبيعات (محلي/سفري/توصيل/مزودين، خصومات، إلغاءات)
  */
+import { ensureTenders } from '../org/tenders';
 import { backfillCodes } from '../org/codes';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -160,6 +161,10 @@ export async function seedCoffeeDemo(
     prisma.deliveryProvider.create({ data: { companyId: C, name: 'هنقرستيشن', markupBp: 1500, commissionBp: 2000, sortOrder: 0 } }),
     prisma.deliveryProvider.create({ data: { companyId: C, name: 'جاهز', markupBp: 1500, commissionBp: 1800, sortOrder: 1 } }),
   ]);
+
+  // ═════════════ طرق الدفع ═════════════
+  await ensureTenders(prisma, C);
+  const tenderId = new Map((await prisma.tender.findMany({ where: { companyId: C } })).map((t) => [t.code, t.id]));
 
   // ═════════════ المخزون ═════════════
   const catNames = Array.from(new Set([...RAW.map((r) => r[1]), ...PREP.map((p) => p[1])]));
@@ -360,7 +365,16 @@ export async function seedCoffeeDemo(
         voidedById: voided ? U : null, voidReason: voided ? 'طلب خاطئ' : null, voidedAt: voided ? created : null,
         items: { create: items.map((i) => ({ id: randomUUID(), productId: i.p.id, nameSnapshot: i.p.name, quantity: i.q, unitPrice: i.unit, taxRateBp: 1500, lineTotal: i.net,
           modifiers: i.mod ? [{ id: i.mod.id, name: i.mod.name, price: i.mod.price }] : undefined })) },
-        payments: voided ? undefined : { create: [{ id: randomUUID(), method: provider ? 'ONLINE' : pick<'CASH' | 'CARD'>([['CASH', 25], ['CARD', 75]]), amount: total, createdAt: created }] },
+        payments: voided ? undefined : { create: (() => {
+          // مدى غالبًا، ثم النقد والبطاقات الائتمانية، وأحيانًا دفع مختلط (نقد + مدى)
+          const code = provider ? 'ONLINE' : pick<string>([['MADA', 55], ['CASH', 22], ['CARD', 18], ['SPLIT', 5]]);
+          const pay = (c: string, amount: number, tendered?: number) => ({
+            id: randomUUID(), method: (c === 'MADA' ? 'CARD' : c) as 'CASH' | 'CARD' | 'ONLINE', tenderId: tenderId.get(c), amount, tendered, createdAt: created,
+          });
+          if (code !== 'SPLIT' || total < 2000) return [pay(code === 'SPLIT' ? 'MADA' : code, total, code === 'CASH' ? Math.ceil(total / 500) * 500 : undefined)];
+          const cash = Math.floor(total / 2 / 100) * 100;
+          return [pay('CASH', cash, cash), pay('MADA', total - cash)];
+        })() },
       } });
       // خصم المكونات بنفس آلية المزامنة من الكاشير
       await stock.onOrderSynced(id);

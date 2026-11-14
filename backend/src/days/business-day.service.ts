@@ -1,3 +1,4 @@
+import { TenderTotal, tenderTotals } from '../org/tenders';
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +10,7 @@ export interface DaySnapshot {
   voidedOrders: number; voided: number;
   net: number; netVat: number;
   byMethod: Record<string, number>; // صافي بعد المرتجعات
+  byTender?: TenderTotal[]; // بأكواد طرق الدفع (لقطات ما قبل الأكواد بلا هذا الحقل)
   shifts: number; openShifts: number;
   openingCash: number; expectedCash: number; countedCash: number; cashDifference: number;
   firstOpenedAt: string | null; lastClosedAt: string | null;
@@ -100,6 +102,7 @@ export class BusinessDayService {
       voidedOrders: voided._count, voided: voided._sum.total ?? 0,
       net: sales - refundTotal, netVat: (paid._sum.vatAmount ?? 0) - (refunds._sum.vatAmount ?? 0),
       byMethod,
+      byTender: await tenderTotals(this.prisma, { ...w, status: 'PAID' }, { ...w, status: 'REFUNDED' }),
       shifts: shifts.length, openShifts: shifts.length - closed.length,
       openingCash: sum(shifts.map((s) => s.openingCash)),
       expectedCash: sum(counted.map((s) => s.expectedCash)),

@@ -247,7 +247,28 @@ class _SalesScreenState extends State<SalesScreen> {
 
   // ───── الدفع ─────
 
-  Future<void> _pay(String method) async {
+  /// ضغطة على طريقة: تدفع الإجمالي كاملًا بها، إلا إن طلبت رقم العملية فتفتح نافذة الدفع
+  Future<void> _payWith(Tender t, Menu menu) async {
+    if (cart.isEmpty) return;
+    if (t.requiresRef) return _split(menu, only: t);
+    await _pay([t.payment(_uuid.v4(), cart.total, DateTime.now().toUtc().toIso8601String())]);
+  }
+
+  /// تقسيم الدفع على أكثر من طريقة، مع النقد المستلم والباقي
+  Future<void> _split(Menu menu, {Tender? only}) async {
+    if (cart.isEmpty) return;
+    final pays = await showDialog<List<Map<String, dynamic>>>(
+      context: context,
+      builder: (_) => _PayDialog(
+        total: cart.total,
+        tenders: only != null ? [only] : menu.tenders.where((t) => t.kind != 'ONLINE' || cart.provider != null).toList(),
+        newId: _uuid.v4,
+      ),
+    );
+    if (pays != null) await _pay(pays);
+  }
+
+  Future<void> _pay(List<Map<String, dynamic>> payments) async {
     if (cart.isEmpty) return;
     if (cart.type == OrderType.DINE_IN && cart.table == null) {
       _snack('اختر الطاولة أولًا');
@@ -294,10 +315,9 @@ class _SalesScreenState extends State<SalesScreen> {
             if (l.notes != null) 'notes': l.notes,
           }
       ],
-      'payments': [
-        {'id': _uuid.v4(), 'method': method, 'amount': cart.total, 'createdAt': now}
-      ],
+      'payments': payments,
     };
+    final change = payments.fold<int>(0, (s, p) => s + ((p['tendered'] as int?) ?? (p['amount'] as int)) - (p['amount'] as int));
 
     await widget.sync.db.saveOrder(order); // الحفظ المحلي أولًا — لا ننتظر الشبكة
     widget.sync.pushNow(); // بدون await: المزامنة في الخلفية
@@ -308,6 +328,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _cartGen++;
     });
     _loadQuick();
+    if (change > 0) _snack('الباقي للعميل: ${formatSar(change)}');
 
     // TODO: توجيه الأصناف لطابعات الأقسام حسب kitchenStation
     // TODO (ZATCA المرحلة 2): تجزئة الفاتورة وتوقيعها قبل الطباعة
@@ -320,7 +341,7 @@ class _SalesScreenState extends State<SalesScreen> {
         tableName: tableName,
         logo: widget.sync.logo,
         printer: _printer,
-        openDrawer: method == 'CASH',
+        openDrawer: payments.any((p) => p['method'] == 'CASH'),
       ),
     );
   }
@@ -890,36 +911,55 @@ class _SalesScreenState extends State<SalesScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: FilledButton.icon(
-                icon: const Icon(Icons.payments),
-                label: const Text('نقدًا'),
-                onPressed: cart.isEmpty ? null : () => _pay('CASH'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                icon: const Icon(Icons.credit_card),
-                label: const Text('بطاقة'),
-                onPressed: cart.isEmpty ? null : () => _pay('CARD'),
-              ),
-            ),
-            // طلب مزود توصيل: المبلغ يُحصَّل عبر التطبيق
-            if (cart.provider != null) ...[
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  icon: const Icon(Icons.delivery_dining),
-                  label: Text('عبر ${cart.provider!.name}'),
-                  onPressed: cart.isEmpty ? null : () => _pay('ONLINE'),
-                ),
-              ),
-            ],
-          ]),
+          _payButtons(menu),
         ]),
       ),
+    ]);
+  }
+
+  static const _tenderIcons = {
+    'CASH': Icons.payments,
+    'CARD': Icons.credit_card,
+    'ONLINE': Icons.phone_iphone,
+    'OTHER': Icons.card_giftcard,
+  };
+
+  /// أزرار الدفع: الطرق المفعّلة (ضغطة = الإجمالي كاملًا) + تقسيم الدفع
+  Widget _payButtons(Menu menu) {
+    final off = cart.isEmpty;
+    // أونلاين يظهر فقط لطلب مزود توصيل (المبلغ يُحصَّل عبر التطبيق)
+    final shown = menu.tenders.where((t) => t.kind != 'ONLINE').toList();
+    final online = menu.tenders.where((t) => t.kind == 'ONLINE').firstOrNull;
+    Widget btn(Tender t, {bool primary = false, String? label}) {
+      final child = FittedBox(child: Text(label ?? t.name));
+      final icon = Icon(_tenderIcons[t.kind] ?? Icons.payment, size: 20);
+      final onPressed = off ? null : () => _payWith(t, menu);
+      return primary
+          ? FilledButton.icon(icon: icon, label: child, onPressed: onPressed)
+          : FilledButton.tonalIcon(icon: icon, label: child, onPressed: onPressed);
+    }
+    final buttons = <Widget>[
+      if (cart.provider != null && online != null) btn(online, primary: true, label: 'عبر ${cart.provider!.name}'),
+      for (final (i, t) in shown.indexed) btn(t, primary: i == 0 && cart.provider == null),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.call_split, size: 20),
+        label: const FittedBox(child: Text('تقسيم الدفع')),
+        onPressed: off ? null : () => _split(menu),
+      ),
+    ];
+    // صفوف من زرّين أو ثلاثة حسب العدد
+    final perRow = buttons.length <= 4 ? 2 : 3;
+    return Column(children: [
+      for (var r = 0; r < buttons.length; r += perRow)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(children: [
+            for (var k = r; k < r + perRow; k++) ...[
+              if (k > r) const SizedBox(width: 6),
+              Expanded(child: k < buttons.length ? SizedBox(height: 44, child: buttons[k]) : const SizedBox()),
+            ],
+          ]),
+        ),
     ]);
   }
 
@@ -1193,6 +1233,149 @@ class _HeldDialogState extends State<_HeldDialog> {
               ]),
       ),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
+    );
+  }
+}
+
+/// نافذة الدفع المختلط: مبلغ لكل طريقة، والنقد بالمستلم من العميل (يُحسب الباقي)
+class _PayDialog extends StatefulWidget {
+  const _PayDialog({required this.total, required this.tenders, required this.newId});
+  final int total;
+  final List<Tender> tenders;
+  final String Function() newId;
+
+  @override
+  State<_PayDialog> createState() => _PayDialogState();
+}
+
+class _PayDialogState extends State<_PayDialog> {
+  late final _amount = {for (final t in widget.tenders) t: TextEditingController()};
+  late final _ref = {for (final t in widget.tenders) t: TextEditingController()};
+
+  @override
+  void initState() {
+    super.initState();
+    // طريقة واحدة (تطلب رقم العملية): المبلغ كامل جاهز
+    if (widget.tenders.length == 1) _amount[widget.tenders.first]!.text = _fmt(widget.total);
+  }
+
+  @override
+  void dispose() {
+    for (final c in [..._amount.values, ..._ref.values]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  static String _fmt(int h) => (h / 100).toStringAsFixed(2);
+  int _val(Tender t) => ((double.tryParse(_amount[t]!.text.replaceAll(',', '.').trim()) ?? 0) * 100).round();
+
+  int get _nonCash => widget.tenders.where((t) => !t.isCash).fold<int>(0, (s, t) => s + _val(t));
+  int get _cashIn => widget.tenders.where((t) => t.isCash).fold<int>(0, (s, t) => s + _val(t));
+  /// المتبقي على العميل (سالب = باقٍ له من النقد)
+  int get _remaining => widget.total - _nonCash - _cashIn;
+  int get _change => _remaining < 0 && _nonCash <= widget.total ? -_remaining : 0;
+
+  String? get _problem {
+    if (_nonCash > widget.total) return 'مبالغ البطاقات أكبر من الإجمالي';
+    if (_remaining > 0) return 'المتبقي ${formatSar(_remaining)}';
+    for (final t in widget.tenders) {
+      if (t.requiresRef && _val(t) > 0 && _ref[t]!.text.trim().isEmpty) return 'أدخل رقم العملية لـ ${t.name}';
+    }
+    if (widget.tenders.every((t) => _val(t) == 0)) return 'أدخل المبالغ';
+    return null;
+  }
+
+  void _fill(Tender t) {
+    final rest = widget.total - widget.tenders.where((x) => x != t).fold<int>(0, (s, x) => s + _val(x));
+    setState(() => _amount[t]!.text = _fmt(rest < 0 ? 0 : rest));
+  }
+
+  void _done() {
+    final now = DateTime.now().toUtc().toIso8601String();
+    // النقد المحتسب = الإجمالي − البطاقات، والزيادة باقٍ يُعاد للعميل
+    var cashLeft = widget.total - _nonCash;
+    final out = <Map<String, dynamic>>[];
+    for (final t in widget.tenders) {
+      final v = _val(t);
+      if (v <= 0) continue;
+      if (t.isCash) {
+        final applied = v < cashLeft ? v : cashLeft;
+        cashLeft -= applied;
+        if (applied > 0) out.add(t.payment(widget.newId(), applied, now, tendered: v));
+      } else {
+        out.add(t.payment(widget.newId(), v, now, reference: _ref[t]!.text));
+      }
+    }
+    Navigator.pop(context, out);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final problem = _problem;
+    return AlertDialog(
+      title: Text('الدفع — ${formatSar(widget.total)}'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final t in widget.tenders)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(children: [
+                  Row(children: [
+                    SizedBox(width: 110, child: Text(t.name, style: const TextStyle(fontWeight: FontWeight.w600))),
+                    Expanded(
+                      child: TextField(
+                        controller: _amount[t],
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                          hintText: '0.00',
+                          helperText: t.isCash ? 'المستلم من العميل' : null,
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    TextButton(onPressed: () => _fill(t), child: const Text('الباقي')),
+                  ]),
+                  if (t.requiresRef && _val(t) > 0)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 110, top: 6),
+                      child: TextField(
+                        controller: _ref[t],
+                        textDirection: TextDirection.ltr,
+                        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'رقم العملية'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                ]),
+              ),
+            const Divider(),
+            Row(children: [
+              Text(_change > 0 ? 'الباقي للعميل' : 'المتبقي', style: theme.textTheme.titleMedium),
+              const Spacer(),
+              Text(
+                formatSar(_change > 0 ? _change : (_remaining > 0 ? _remaining : 0)),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: _change > 0 ? Colors.green.shade700 : (_remaining > 0 ? theme.colorScheme.error : null),
+                ),
+              ),
+            ]),
+            if (problem != null && _remaining <= 0)
+              Align(alignment: AlignmentDirectional.centerStart, child: Text(problem, style: TextStyle(color: theme.colorScheme.error))),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(onPressed: problem == null ? _done : null, child: const Text('تأكيد الدفع')),
+      ],
     );
   }
 }

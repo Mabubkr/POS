@@ -149,6 +149,50 @@ class DeliveryProvider {
   int get hashCode => id.hashCode;
 }
 
+/// طريقة دفع بكودها (نقدًا، مدى، فيزا، STC Pay…)
+class Tender {
+  /// فارغ في الطرق البديلة عند خادم قديم لا يرسل الطرق
+  final String? id;
+  final String code;
+  final String name;
+  /// التصنيف: CASH يدخل الدرج ويقبل الباقي، CARD، ONLINE، OTHER
+  final String kind;
+  final bool requiresRef;
+  const Tender({this.id, required this.code, required this.name, required this.kind, this.requiresRef = false});
+  Tender.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        code = j['code'],
+        name = j['name'],
+        kind = j['kind'] ?? 'OTHER',
+        requiresRef = j['requiresRef'] ?? false;
+
+  bool get isCash => kind == 'CASH';
+
+  /// دفعة للطلب: amount المحتسب، وtendered النقد المستلم (للباقي)
+  Map<String, dynamic> payment(String id, int amount, String createdAt, {int? tendered, String? reference}) => {
+        'id': id,
+        'method': kind,
+        if (this.id != null) 'tenderId': this.id,
+        'name': name, // للعرض والطباعة محليًا (لا يُرسل للخادم)
+        'amount': amount,
+        if (tendered != null && isCash && tendered > amount) 'tendered': tendered,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        'createdAt': createdAt,
+      };
+
+  @override
+  bool operator ==(Object other) => other is Tender && other.code == code;
+  @override
+  int get hashCode => code.hashCode;
+
+  /// الطرق عند خادم لم يُحدَّث بعد
+  static const fallback = [
+    Tender(code: 'CASH', name: 'نقدًا', kind: 'CASH'),
+    Tender(code: 'CARD', name: 'بطاقة', kind: 'CARD'),
+    Tender(code: 'ONLINE', name: 'أونلاين', kind: 'ONLINE'),
+  ];
+}
+
 /// سعر الصنف حسب القناة:
 /// 1) سعر خاص لهذا المزود  2) سعر خاص لنوع الطلب  3) السعر الأساسي (+ نسبة زيادة المزود)
 int channelPrice(Product p, String orderType, DeliveryProvider? provider) {
@@ -178,6 +222,8 @@ class Menu {
   final List<DiningTable> tables;
   final List<DeliveryProvider> deliveryProviders;
   final List<StaffUser> users;
+  /// طرق الدفع المفعّلة بترتيبها
+  final List<Tender> tenders;
 
   /// مقاسات كل منتج أب مرتبة (صغير ← كبير)
   late final Map<String, List<Product>> sizes = () {
@@ -214,5 +260,14 @@ class Menu {
         },
         tables = (j['tables'] as List).map((e) => DiningTable.fromJson(e)).toList(),
         deliveryProviders = (j['deliveryProviders'] as List? ?? const []).map((e) => DeliveryProvider.fromJson(e)).toList(),
-        users = (j['users'] as List).map((e) => StaffUser.fromJson(e)).toList();
+        users = (j['users'] as List).map((e) => StaffUser.fromJson(e)).toList(),
+        tenders = j['tenders'] == null || (j['tenders'] as List).isEmpty
+            ? Tender.fallback
+            : (j['tenders'] as List).map((e) => Tender.fromJson(e)).toList();
+
+  /// الطريقة المقابلة لدفعة محفوظة (بمعرّفها، أو بتصنيفها في الطلبات القديمة)
+  Tender tenderOf(Map p) =>
+      tenders.where((t) => t.id != null && t.id == p['tenderId']).firstOrNull ??
+      tenders.where((t) => t.kind == p['method']).firstOrNull ??
+      Tender.fallback.firstWhere((t) => t.kind == p['method'], orElse: () => Tender.fallback.first);
 }

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { PaymentMethod, Prisma } from '@prisma/client';
+import { ensureTenders } from '../org/tenders';
 import { sellerOf } from '../org/seller';
 import { businessDateOf } from '../org/business-day';
 import { BusinessDayService } from '../days/business-day.service';
@@ -24,6 +25,17 @@ export class SyncService {
 
   private cutoffCache = new Map<string, { v: number; at: number }>();
   /** بداية يوم العمل للمنشأة (تُحفظ دقيقة واحدة) */
+  /** طرق دفع المنشأة (ذاكرة قصيرة: الدفعة الواحدة فيها عشرات الطلبات) */
+  private tenderCache = new Map<string, { at: number; list: { id: string; code: string; kind: PaymentMethod }[] }>();
+  private async tendersOf(companyId: string) {
+    const hit = this.tenderCache.get(companyId);
+    if (hit && Date.now() - hit.at < 60_000) return hit.list;
+    await ensureTenders(this.prisma, companyId);
+    const list = await this.prisma.tender.findMany({ where: { companyId }, select: { id: true, code: true, kind: true } });
+    this.tenderCache.set(companyId, { at: Date.now(), list });
+    return list;
+  }
+
   private async cutoffOf(companyId: string) {
     const c = this.cutoffCache.get(companyId);
     if (c && Date.now() - c.at < 60_000) return c.v;
@@ -37,6 +49,7 @@ export class SyncService {
    * سعر الفرع (BranchPrice) يتقدّم على السعر الافتراضي.
    */
   async getMenu(device: DeviceContext) {
+    await ensureTenders(this.prisma, device.companyId);
     const [branch, categories, products, modifierGroups, tables, users] =
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
@@ -113,6 +126,12 @@ export class SyncService {
       modifierGroups,
       tables,
       users,
+      // طرق الدفع المفعّلة بترتيبها (الأزرار في الكاشير)
+      tenders: await this.prisma.tender.findMany({
+        where: { companyId: device.companyId, isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true, code: true, name: true, kind: true, requiresRef: true },
+      }),
       deliveryProviders: await this.prisma.deliveryProvider.findMany({
         where: { companyId: device.companyId, isActive: true },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
@@ -224,6 +243,8 @@ export class SyncService {
     o: SyncOrderDto,
     cutoff: number,
   ): Promise<OrderSyncResult> {
+    const pays = toPayments(o, await this.tendersOf(device.companyId));
+    if (typeof pays === 'string') return { id: o.id, result: 'rejected', reason: pays };
     const existing = await this.prisma.order.findUnique({
       where: { id: o.id },
       select: { id: true, deviceId: true, status: true, businessDate: true, deliveredAt: true },
@@ -251,7 +272,7 @@ export class SyncService {
               voidReason: o.voidReason,
               voidedAt: o.voidedAt ? new Date(o.voidedAt) : undefined,
               ...(lateSync ? { lateSync: true } : {}),
-              payments: { create: o.payments.map(toPayment) },
+              payments: { create: pays },
             },
           }),
         ]);
@@ -334,7 +355,7 @@ export class SyncService {
               notes: i.notes,
             })),
           },
-          payments: { create: o.payments.map(toPayment) },
+          payments: { create: pays },
         },
       });
       await this.zatca.onOrderSynced(o.id); // إصدار الفاتورة الإلكترونية
@@ -354,14 +375,27 @@ export class SyncService {
   }
 }
 
-function toPayment(p: SyncOrderDto['payments'][number]) {
-  return {
-    id: p.id,
-    method: p.method,
-    amount: p.amount,
-    reference: p.reference,
-    createdAt: new Date(p.createdAt),
-  };
+type TenderRef = { id: string; code: string; kind: PaymentMethod };
+
+/**
+ * دفعات الطلب بطرقها: الطريقة المرسلة يجب أن تكون من طرق المنشأة، وتصنيفها منها لا من الجهاز.
+ * الكاشير القديم يرسل التصنيف فقط فيُربط بالطريقة المقابلة (نقدًا، فيزا/ماستركارد، أونلاين).
+ */
+function toPayments(o: SyncOrderDto, tenders: TenderRef[]) {
+  const fallback: Record<string, string> = { CASH: 'CASH', CARD: 'CARD', ONLINE: 'ONLINE' };
+  const out = [];
+  for (const p of o.payments) {
+    const t = p.tenderId ? tenders.find((x) => x.id === p.tenderId) : tenders.find((x) => x.code === fallback[p.method]);
+    if (p.tenderId && !t) return `unknown payment method ${p.tenderId}`;
+    const method = t?.kind ?? p.method;
+    if (p.tendered != null && (method !== 'CASH' || p.tendered < p.amount)) return 'tendered cash must cover the cash amount';
+    out.push({
+      id: p.id, method, tenderId: t?.id ?? null, amount: p.amount,
+      tendered: method === 'CASH' ? p.tendered ?? null : null,
+      reference: p.reference?.trim() || null, createdAt: new Date(p.createdAt),
+    });
+  }
+  return out;
 }
 
 /** فحص سلامة الأرقام القادمة من الجهاز قبل حفظها */
@@ -376,6 +410,8 @@ function validateTotals(o: SyncOrderDto): string | null {
   if (o.status === 'PAID' || o.status === 'REFUNDED') {
     const paid = o.payments.reduce((s, p) => s + p.amount, 0);
     if (paid < o.total) return `${o.status === 'PAID' ? 'underpaid' : 'refund payment mismatch'}: ${paid} < ${o.total}`;
+    // الدفع المختلط: المبالغ تساوي الإجمالي بالضبط، والزيادة النقدية تُسجَّل في tendered (الباقي)
+    if (o.payments.length > 1 && paid !== o.total) return `split payments ${paid} != total ${o.total}`;
   }
   return null;
 }
