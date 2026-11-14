@@ -38,7 +38,7 @@ export class MenuQrController {
     const [company, branches] = await Promise.all([
       this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { name: true, logoUrl: true, menuNote: true } }),
       this.prisma.branch.findMany({
-        where: { companyId: a.companyId, isActive: true },
+        where: { companyId: a.companyId, isActive: true, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) },
         orderBy: { createdAt: 'asc' },
         select: { id: true, name: true, nameEn: true, menuCode: true, menuEnabled: true },
       }),

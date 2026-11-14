@@ -69,8 +69,15 @@ export class FranchiseFeesController {
     const today = businessDateOf(new Date(), co.dayCutoffMinutes);
     const m = month ?? ymd(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1))).slice(0, 7);
     if (!MONTH.test(m)) throw new BadRequestException('صيغة الشهر YYYY-MM');
-    const list = await this.prisma.franchisee.findMany({ where: { companyId: a.companyId }, orderBy: { code: 'asc' } });
-    const statements = await Promise.all(list.map((f) => this.compute(a.companyId, f.id, m, today)));
+    // المستخدم المحصور: شركة الامتياز الخاصة به، أو الشركات التي لها فروع في نطاقه (بفروع نطاقه فقط)
+    const list = await this.prisma.franchisee.findMany({
+      where: {
+        companyId: a.companyId,
+        ...(a.franchiseeId ? { id: a.franchiseeId } : a.branchIds ? { branches: { some: { id: { in: a.branchIds } } } } : {}),
+      },
+      orderBy: { code: 'asc' },
+    });
+    const statements = await Promise.all(list.map((f) => this.compute(a.companyId, f.id, m, today, a.branchIds)));
     const issued = await this.prisma.franchiseStatement.findMany({
       where: { companyId: a.companyId, voidedAt: null, OR: statements.map((s) => ({ franchiseeId: s.franchisee.id, period: s.period })) },
     });
@@ -98,6 +105,7 @@ export class FranchiseFeesController {
   @RequirePermission('franchise.fees')
   @Get('history/:franchiseeId')
   history(@CurrentAdmin() a: AdminContext, @Param('franchiseeId', ParseUUIDPipe) franchiseeId: string) {
+    if (a.branchIds && a.franchiseeId !== franchiseeId) return [];
     return this.prisma.franchiseStatement.findMany({
       where: { companyId: a.companyId, franchiseeId },
       orderBy: { periodStart: 'desc' },
@@ -151,12 +159,12 @@ export class FranchiseFeesController {
   }
 
   /** حساب كشف شركة امتياز لفترة الشهر المختار (أو ربعه) */
-  async compute(companyId: string, franchiseeId: string, month: string, today: Date): Promise<Statement> {
+  async compute(companyId: string, franchiseeId: string, month: string, today: Date, allowed: string[] | null = null): Promise<Statement> {
     if (!MONTH.test(month)) throw new BadRequestException('صيغة الشهر YYYY-MM');
     const f = await this.prisma.franchisee.findFirst({ where: { id: franchiseeId, companyId } });
     if (!f) throw new NotFoundException('شركة الامتياز غير موجودة');
     const p = periodOf(month, f.feePeriod);
-    const branches = await this.prisma.branch.findMany({ where: { companyId, franchiseeId }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } });
+    const branches = await this.prisma.branch.findMany({ where: { companyId, franchiseeId, ...(allowed ? { id: { in: allowed } } : {}) }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } });
     const ids = branches.map((b) => b.id);
     const rows = ids.length ? await this.prisma.$queryRaw<{ branchId: string; invoices: bigint; sales: bigint | null; refunds: bigint | null }[]>`
       SELECT "branchId",

@@ -188,6 +188,10 @@ model User {
   lastLoginAt  DateTime?
   locale       String   @default("ar") // لغة الواجهة المفضلة
   tokenVersion Int      @default(0)    // زيادته تُخرج المستخدم من كل الأجهزة
+  // نطاق البيانات في لوحة التحكم: ALL | REGION (منطقة وما تحتها) | FRANCHISEE (شركة امتياز) | BRANCHES (فروعه المحددة)
+  dataScope         String  @default("ALL")
+  scopeRegionId     String? @db.Uuid
+  scopeFranchiseeId String? @db.Uuid
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

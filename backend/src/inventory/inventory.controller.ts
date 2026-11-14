@@ -1,5 +1,7 @@
+import { oneBranch } from '../auth/scope';
 import {
-  BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards,
+  BadRequestException,
+  ForbiddenException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards,
 } from '@nestjs/common';
 import { InventoryItemType, StockDocType } from '@prisma/client';
 import { Type } from 'class-transformer';
@@ -235,7 +237,9 @@ export class InventoryController {
       orderBy: [{ group: 'asc' }, { name: 'asc' }],
       include: { levels: true, productionOutputs: { include: { lines: true } }, category: { select: { id: true, name: true } } },
     });
-    return items.map(({ levels, productionOutputs, category, ...i }) => {
+    return items.map(({ levels: all, productionOutputs, category, ...i }) => {
+      // أرصدة فروع نطاق المستخدم فقط
+      const levels = a.branchIds ? all.filter((l) => a.branchIds!.includes(l.branchId)) : all;
       const qty = levels.reduce((s, l) => s.add(l.quantity), Fx.ZERO);
       const value = levels.reduce((s, l) => s.add(l.value), Fx.ZERO);
       return {
@@ -403,6 +407,7 @@ export class InventoryController {
         companyId: a.companyId,
         ...(status ? { status: status as 'DRAFT' | 'POSTED' } : {}),
         ...(supplierId ? { supplierId } : {}),
+        ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       take: 300,
@@ -463,7 +468,7 @@ export class InventoryController {
   @Get('purchase-returns')
   returns(@CurrentAdmin() a: AdminContext) {
     return this.prisma.purchaseReturn.findMany({
-      where: { companyId: a.companyId },
+      where: { companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       take: 300,
       include: { supplier: { select: { name: true } }, invoice: { select: { number: true } }, lines: true },
@@ -489,7 +494,10 @@ export class InventoryController {
   docs(@CurrentAdmin() a: AdminContext, @Query('type') type?: string) {
     if (type && !(type in StockDocType)) throw new BadRequestException('نوع غير صحيح');
     return this.prisma.stockDocument.findMany({
-      where: { companyId: a.companyId, ...(type ? { type: type as StockDocType } : {}) },
+      where: {
+        companyId: a.companyId, ...(type ? { type: type as StockDocType } : {}),
+        ...(a.branchIds ? { OR: [{ branchId: { in: a.branchIds } }, { toBranchId: { in: a.branchIds } }] } : {}),
+      },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       take: 300,
       include: { lines: true },
@@ -519,7 +527,7 @@ export class InventoryController {
   @RequirePermission('inventory.production', 'inventory.reports')
   @Get('production/orders')
   productionOrders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.production.list(a.companyId, { status, branchId: branchId || undefined, from, to });
+    return this.production.list(a.companyId, { status, branchId: oneBranch(a, branchId), from, to });
   }
 
   @RequirePermission('inventory.production')
@@ -556,7 +564,7 @@ export class InventoryController {
   @Get('reports/production')
   productionReport(@CurrentAdmin() a: AdminContext, @Query('from') from: string, @Query('to') to: string, @Query('branchId') branchId?: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? '')) throw new BadRequestException('حدد الفترة YYYY-MM-DD');
-    return this.production.report(a.companyId, from, to, branchId || undefined);
+    return this.production.report(a.companyId, from, to, oneBranch(a, branchId));
   }
 
   // ───────────── التقارير ─────────────
@@ -564,7 +572,7 @@ export class InventoryController {
   @Get('reports/valuation')
   @RequirePermission('inventory.reports')
   valuation(@CurrentAdmin() a: AdminContext, @Query('branchId') branchId?: string) {
-    return this.stock.valuation(a.companyId, branchId || undefined);
+    return this.stock.valuation(a.companyId, oneBranch(a, branchId));
   }
 
   @Get('reports/item-card')
@@ -582,12 +590,13 @@ export class InventoryController {
   @Get('reports/trial-balance')
   @RequirePermission('inventory.reports')
   trialBalance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
-    return this.stock.trialBalance(a.companyId, from, to, branchId || undefined);
+    return this.stock.trialBalance(a.companyId, from, to, oneBranch(a, branchId));
   }
 
   @Get('reports/journal')
   @RequirePermission('inventory.reports')
   journal(@CurrentAdmin() a: AdminContext, @Query('page') page = '1') {
+    if (a.branchIds) throw new ForbiddenException('دفتر القيود على مستوى المنشأة للإدارة المركزية');
     return this.stock.journalList(a.companyId, Math.max(1, parseInt(page) || 1));
   }
 }

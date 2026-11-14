@@ -262,6 +262,9 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
               <div className="who">
                 <div className="small">{session?.user.name}</div>
                 <div className="small faint">{session?.user.role}</div>
+                {session?.user.scope && session.user.scope.type !== 'ALL' && (
+                  <div className="small faint" title="البيانات المعروضة محصورة في هذا النطاق">نطاق: {session.user.scope.label}</div>
+                )}
               </div>
             </Link>
             <button className="btn ghost small icon" onClick={cycleTheme} title={`المظهر: ${themeLabel}`} aria-label={`المظهر: ${themeLabel}`}>

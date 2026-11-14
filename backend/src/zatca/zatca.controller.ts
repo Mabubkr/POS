@@ -31,8 +31,8 @@ export class ZatcaController {
   async summary(@CurrentAdmin() a: AdminContext) {
     const [company, byStatus, byType] = await Promise.all([
       this.prisma.company.findUnique({ where: { id: a.companyId }, select: { zatcaMode: true, zatcaEnv: true, vatNumber: true } }),
-      this.prisma.zatcaDocument.groupBy({ by: ['status'], where: { companyId: a.companyId }, _count: true }),
-      this.prisma.zatcaDocument.groupBy({ by: ['type'], where: { companyId: a.companyId }, _count: true }),
+      this.prisma.zatcaDocument.groupBy({ by: ['status'], where: { companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, _count: true }),
+      this.prisma.zatcaDocument.groupBy({ by: ['type'], where: { companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, _count: true }),
     ]);
     return {
       mode: company?.zatcaMode ?? 'OFF',
@@ -73,7 +73,7 @@ export class ZatcaController {
   @Get('devices')
   async devices(@CurrentAdmin() a: AdminContext) {
     const list = await this.prisma.device.findMany({
-      where: { branch: { companyId: a.companyId }, type: 'CASHIER', apiTokenHash: { not: null } },
+      where: { branch: { companyId: a.companyId }, type: 'CASHIER', apiTokenHash: { not: null }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, name: true, zatcaStatus: true, zatcaEnv: true, zatcaCsidExpires: true, zatcaOnboardedAt: true,
@@ -103,6 +103,7 @@ export class ZatcaController {
       companyId: a.companyId,
       ...(status ? { status: status as ZatcaDocStatus } : {}),
       ...(branchId ? { branchId } : {}),
+      ...(a.branchIds && !branchId ? { branchId: { in: a.branchIds } } : {}),
     };
     const take = 50;
     const skip = (Math.max(1, parseInt(page) || 1) - 1) * take;
@@ -128,7 +129,7 @@ export class ZatcaController {
   /** تنزيل ملف XML للمستند */
   @Get('documents/:id/xml')
   async xml(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
-    const doc = await this.prisma.zatcaDocument.findFirst({ where: { id, companyId: a.companyId }, select: { xml: true, number: true } });
+    const doc = await this.prisma.zatcaDocument.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, select: { xml: true, number: true } });
     if (!doc) throw new NotFoundException();
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${doc.number}.xml"`);

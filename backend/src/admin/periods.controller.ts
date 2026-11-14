@@ -78,7 +78,7 @@ export class PeriodsController {
   @RequirePermission('periods.close', 'reports.view', 'org.branches')
   async syncStatus(@CurrentAdmin() a: AdminContext, @Query('branchId') branchId?: string) {
     const devices = await this.prisma.device.findMany({
-      where: { branch: { companyId: a.companyId }, apiTokenHash: { not: null }, type: 'CASHIER', ...(branchId ? { branchId } : {}) },
+      where: { branch: { companyId: a.companyId }, apiTokenHash: { not: null }, type: 'CASHIER', ...(branchId ? { branchId } : {}), ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
       select: { id: true, name: true, lastSeenAt: true, lastSyncAt: true, pendingCount: true, oldestPendingAt: true, branch: { select: { id: true, name: true } } },
       orderBy: [{ branch: { name: 'asc' } }, { name: 'asc' }],
     });
@@ -173,10 +173,10 @@ export class PeriodsController {
   @Get('periods')
   @RequirePermission('periods.close', 'reports.view')
   async list(@CurrentAdmin() a: AdminContext) {
-    const closes = await this.prisma.periodClose.findMany({ where: { companyId: a.companyId }, orderBy: [{ month: 'desc' }] });
+    const closes = await this.prisma.periodClose.findMany({ where: { companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, orderBy: [{ month: 'desc' }] });
     const late = await this.prisma.order.groupBy({
       by: ['branchId'],
-      where: { companyId: a.companyId, lateSync: true },
+      where: { companyId: a.companyId, lateSync: true, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
       _count: true,
     });
     const branches = await this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } });
@@ -200,7 +200,7 @@ export class PeriodsController {
   @Get('periods/:id/late')
   @RequirePermission('periods.close', 'reports.view')
   async lateOrders(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
-    const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId } });
+    const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
     if (!c) throw new NotFoundException();
     const orders = await this.prisma.order.findMany({
       where: { branchId: c.branchId, lateSync: true, businessDate: businessRange(c.periodStart, c.periodEnd) },
@@ -213,7 +213,7 @@ export class PeriodsController {
   /** إعادة فتح شهر مقفل (يحتاج نفس الصلاحية؛ تبقى علامة "متأخرة" على الطلبات للتتبع) */
   @Delete('periods/:id')
   async reopen(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
-    const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId } });
+    const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
     if (!c) throw new NotFoundException();
     await this.prisma.periodClose.delete({ where: { id } });
     return { reopened: true };

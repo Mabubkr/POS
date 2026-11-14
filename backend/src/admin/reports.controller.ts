@@ -1,3 +1,4 @@
+import { intersect } from '../auth/scope';
 import { tenderTotals } from '../org/tenders';
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -27,7 +28,7 @@ export class ReportsController {
     @Query('franchiseeId') franchiseeId?: string,
   ) {
     // الفرع أو المنطقة أو نوع الملكية أو شركة الامتياز → قائمة فروع
-    const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
+    const ids = intersect(await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId }), a.branchIds);
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // الفترة بأيام العمل (يوم العمل يبدأ من بداية اليوم في إعدادات المنشأة، 4:00 ص افتراضيًا)
     const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { dayCutoffMinutes: true } });
@@ -242,7 +243,7 @@ export class ReportsController {
     @Query('franchiseeId') franchiseeId?: string,
     @Query('type') type?: string,
   ) {
-    const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
+    const ids = intersect(await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId }), a.branchIds);
     const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { dayCutoffMinutes: true } });
     const today = ymd(businessDateOf(new Date(), co.dayCutoffMinutes));
     const f = from ?? today, t = to ?? today;

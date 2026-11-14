@@ -12,11 +12,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AdminClaims, verifyJwt } from './crypto';
 import { can } from './permissions';
 import { companyState, featureForPath, forgetCompany, userActive } from './access';
+import { BRANCH_OF, centralOnly, DataScope, scopeOf } from './scope';
 
 export interface AdminContext {
   userId: string;
   companyId: string;
   permissions: string[];
+  /** نطاق البيانات: الفروع المسموحة (null = كل الفروع) */
+  branchIds?: string[] | null;
+  /** لمستخدمي شركة امتياز: الشركة نفسها */
+  franchiseeId?: string | null;
+  scope?: DataScope;
 }
 
 const PERM_KEY = 'requiredPermission';
@@ -55,6 +61,7 @@ export class AdminAuthGuard implements CanActivate {
       throw new ForbiddenException('هذه الخاصية غير مشمولة في باقة منشأتك — تواصل مع مزوّد النظام للترقية');
     }
 
+    const required = this.reflector.getAllAndOverride<string[] | undefined>(PERM_KEY, [ctx.getHandler(), ctx.getClass()]);
     for (const key of [PERM_KEY, ALSO_KEY]) {
       const anyOf = this.reflector.getAllAndOverride<string[] | undefined>(key, [ctx.getHandler(), ctx.getClass()]);
       if (anyOf && !can(claims.permissions, anyOf)) {
@@ -62,10 +69,44 @@ export class AdminAuthGuard implements CanActivate {
       }
     }
 
+    // نطاق البيانات: مدير منطقة، شركة امتياز، أو فروع محددة
+    const scope = await scopeOf(this.prisma, claims.sub);
+    if (scope.branchIds) {
+      const method: string = req.method;
+      const route = String(req.route?.path ?? '').replace(/^\/api\/v1/, '');
+      // سعر المنتج وتوفره في فرع من فروعه مسموح (إيقاف صنف نفد مثلًا)؛ باقي تعديل المنيو مركزي
+      const branchLevel = route === '/admin/menu/products/:id/branch-price';
+      if (!branchLevel && centralOnly(method, required)) {
+        throw new ForbiddenException(`هذه الشاشة للإدارة المركزية؛ صلاحيتك محصورة في ${scope.label}`);
+      }
+      // أي فرع يُذكر صراحة في الطلب يجب أن يكون داخل النطاق
+      const named = [req.query?.branchId, req.body?.branchId, ...(Array.isArray(req.body?.branchIds) ? req.body.branchIds : [])]
+        .filter((x): x is string => typeof x === 'string' && x.length > 0);
+      if (named.some((b) => !scope.branchIds!.includes(b))) throw new ForbiddenException('هذا الفرع خارج نطاق صلاحيتك');
+      // سجل يتبع فرعًا (جهاز، فاتورة شراء، يوم عمل…)
+      const id = req.params?.id;
+      if (id) {
+        for (const [re, branchOf] of BRANCH_OF) {
+          if (!re.test(route)) continue;
+          const ids = (await branchOf(this.prisma, id)).filter((x) => x !== null);
+          if (!ids.length || !ids.some((b) => scope.branchIds!.includes(b!))) throw new ForbiddenException('هذا السجل يتبع فرعًا خارج نطاق صلاحيتك');
+          break;
+        }
+      }
+      // إنشاء فرع جديد للإدارة المركزية فقط
+      // إضافة الفروع وتعديل بياناتها الأساسية (المنطقة، الملكية، الامتياز) للإدارة المركزية
+      if ((method === 'POST' && route === '/admin/branches') || (method === 'PUT' && route === '/admin/branches/:id')) {
+        throw new ForbiddenException('إضافة الفروع وتعديل بياناتها للإدارة المركزية');
+      }
+    }
+
     req.admin = {
       userId: claims.sub,
       companyId: claims.companyId,
       permissions: claims.permissions,
+      branchIds: scope.branchIds,
+      franchiseeId: scope.franchiseeId,
+      scope: scope.scope,
     } satisfies AdminContext;
     return true;
   }

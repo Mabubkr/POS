@@ -1,3 +1,4 @@
+import { DATA_SCOPES, DataScope, forgetScope } from '../auth/scope';
 import {
   BadRequestException,
   Body,
@@ -106,6 +107,20 @@ class UserDto {
   @IsOptional() @Matches(/^\d{4,6}$/, { message: 'PIN من 4 إلى 6 أرقام' }) pin?: string;
   @IsArray() @IsUUID('all', { each: true }) branchIds: string[];
   @IsOptional() @IsBoolean() isActive?: boolean;
+  // نطاق البيانات في لوحة التحكم
+  @IsOptional() @IsIn(DATA_SCOPES) dataScope?: DataScope;
+  @IsOptional() @IsUUID() scopeRegionId?: string | null;
+  @IsOptional() @IsUUID() scopeFranchiseeId?: string | null;
+}
+
+/** حقول نطاق البيانات بعد التحقق */
+function scopeData(dto: UserDto) {
+  const s = dto.dataScope ?? 'ALL';
+  return {
+    dataScope: s,
+    scopeRegionId: s === 'REGION' ? dto.scopeRegionId ?? null : null,
+    scopeFranchiseeId: s === 'FRANCHISEE' ? dto.scopeFranchiseeId ?? null : null,
+  };
 }
 
 @Controller('admin')
@@ -159,7 +174,7 @@ export class OrgAdminController {
   @Get('branches')
   branches(@CurrentAdmin() a: AdminContext) {
     return this.prisma.branch.findMany({
-      where: { companyId: a.companyId },
+      where: { companyId: a.companyId, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) },
       orderBy: { createdAt: 'asc' },
       include: {
         devices: {
@@ -350,6 +365,7 @@ export class OrgAdminController {
         passwordHash: dto.password ? hashPassword(dto.password) : null,
         pinHash: dto.pin ? hashPin(dto.pin) : null,
         isActive: dto.isActive ?? true,
+        ...scopeData(dto),
         branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
       },
     });
@@ -382,11 +398,13 @@ export class OrgAdminController {
           ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
           ...(dto.pin ? { pinHash: hashPin(dto.pin) } : {}),
           ...(revoke && id !== a.userId ? { tokenVersion: { increment: 1 } } : {}),
+          ...scopeData(dto),
           branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
         },
       }),
     ]);
     forgetUser(id);
+    forgetScope(id);
     return { id };
   }
 
@@ -419,6 +437,16 @@ export class OrgAdminController {
     if (!role) throw new BadRequestException('الدور غير موجود');
     const n = await this.prisma.branch.count({ where: { id: { in: dto.branchIds }, companyId: a.companyId } });
     if (n !== new Set(dto.branchIds).size) throw new BadRequestException('فرع غير صحيح');
+    const s = dto.dataScope ?? 'ALL';
+    if (s === 'REGION' && !(dto.scopeRegionId && (await this.prisma.region.count({ where: { id: dto.scopeRegionId, companyId: a.companyId } })))) {
+      throw new BadRequestException('اختر المنطقة التي يراها المستخدم');
+    }
+    if (s === 'FRANCHISEE' && !(dto.scopeFranchiseeId && (await this.prisma.franchisee.count({ where: { id: dto.scopeFranchiseeId, companyId: a.companyId } })))) {
+      throw new BadRequestException('اختر شركة الامتياز التي يراها المستخدم');
+    }
+    if (s === 'BRANCHES' && !dto.branchIds.length) throw new BadRequestException('حدد فرعًا واحدًا على الأقل للمستخدم');
+    // مدير النظام (كل الصلاحيات) يرى كل الفروع دائمًا
+    if (s !== 'ALL' && role.permissions.includes('*')) throw new BadRequestException('دور «مدير النظام» يرى كل الفروع؛ اختر دورًا آخر لحصر النطاق');
   }
 
   /** رمز PIN يجب أن يكون فريدًا داخل المنشأة، لأن الكاشير يتعرّف على الموظف من رمزه فقط */

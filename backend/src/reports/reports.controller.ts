@@ -1,3 +1,4 @@
+import { intersect } from '../auth/scope';
 import { BadRequestException, Controller, Get, NotFoundException, Param, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
@@ -27,7 +28,7 @@ export class ReportCenterController {
   async options(@CurrentAdmin() a: AdminContext) {
     const [users, devices, categories, tenders] = await Promise.all([
       this.prisma.user.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-      this.prisma.device.findMany({ where: { branch: { companyId: a.companyId } }, select: { id: true, name: true, branch: { select: { name: true } } }, orderBy: { name: 'asc' } }),
+      this.prisma.device.findMany({ where: { branch: { companyId: a.companyId }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, select: { id: true, name: true, branch: { select: { name: true } } }, orderBy: { name: 'asc' } }),
       this.prisma.category.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.tender.findMany({ where: { companyId: a.companyId }, select: { id: true, code: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     ]);
@@ -47,7 +48,7 @@ export class ReportCenterController {
     const from = q.from ?? today, to = q.to ?? today;
     if (!DAY.test(from) || !DAY.test(to)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
     if (from > to) throw new BadRequestException('تاريخ البداية بعد النهاية');
-    const branchIds = await resolveBranches(this.prisma, a.companyId, { branchId: q.branchId, regionId: q.regionId, ownership: q.ownership, franchiseeId: q.franchiseeId });
+    const branchIds = intersect(await resolveBranches(this.prisma, a.companyId, { branchId: q.branchId, regionId: q.regionId, ownership: q.ownership, franchiseeId: q.franchiseeId }), a.branchIds);
     const hour = (v?: string) => (v && /^\d{1,2}$/.test(v) && Number(v) < 24 ? Number(v) : undefined);
     const text = (v?: string) => v?.trim().slice(0, 60) || undefined;
     const f: F = {

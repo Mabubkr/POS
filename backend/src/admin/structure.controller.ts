@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import {
+  ForbiddenException, BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min, MinLength } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
@@ -37,6 +38,11 @@ const blank = <T extends object>(dto: T) =>
   Object.fromEntries(Object.entries(dto).map(([k, v]) => [k, typeof v === 'string' ? v.trim() || null : v])) as T;
 
 /** الهيكل التنظيمي: المناطق وشركات الامتياز. لا حذف: إيقاف فقط، لأن الفروع والتقارير تحمل أكوادها. */
+/** المناطق وشركات الامتياز تُدار مركزيًا */
+function central(a: AdminContext) {
+  if (a.branchIds) throw new ForbiddenException('إدارة المناطق وشركات الامتياز للإدارة المركزية');
+}
+
 @Controller('admin')
 @UseGuards(AdminAuthGuard)
 export class StructureController {
@@ -52,12 +58,20 @@ export class StructureController {
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       include: { _count: { select: { branches: true } } },
     });
-    return list.map(({ _count, ...r }) => ({ ...r, branchCount: _count.branches }));
+    const out = list.map(({ _count, ...r }) => ({ ...r, branchCount: _count.branches }));
+    if (!a.branchIds) return out;
+    // المستخدم المحصور: مناطق فروعه وأصولها فقط
+    const mine = await this.prisma.branch.findMany({ where: { id: { in: a.branchIds } }, select: { regionId: true } });
+    const keep = new Set<string>();
+    const parent = new Map(list.map((r) => [r.id, r.parentId]));
+    for (const b of mine) for (let r = b.regionId; r && !keep.has(r); r = parent.get(r) ?? null) keep.add(r);
+    return out.filter((r) => keep.has(r.id));
   }
 
   @RequirePermission('org.branches')
   @Post('regions')
   async createRegion(@CurrentAdmin() a: AdminContext, @Body() dto: RegionDto) {
+    central(a);
     await this.checkParent(a, null, dto.parentId);
     return this.prisma.region.create({ data: { ...blank(dto), name: dto.name.trim(), code: dto.code.toUpperCase(), companyId: a.companyId } }).catch(dupCode);
   }
@@ -65,6 +79,7 @@ export class StructureController {
   @RequirePermission('org.branches')
   @Put('regions/:id')
   async updateRegion(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RegionDto) {
+    central(a);
     const r = await this.prisma.region.findFirst({ where: { id, companyId: a.companyId } });
     if (!r) throw new NotFoundException('المنطقة غير موجودة');
     if (dto.code.toUpperCase() !== r.code) throw new BadRequestException(`كود المنطقة ${r.code} ثابت ولا يتغير`);
@@ -89,9 +104,9 @@ export class StructureController {
   @Get('franchisees')
   async franchisees(@CurrentAdmin() a: AdminContext) {
     const list = await this.prisma.franchisee.findMany({
-      where: { companyId: a.companyId },
+      where: { companyId: a.companyId, ...(a.branchIds ? { branches: { some: { id: { in: a.branchIds } } } } : {}) },
       orderBy: { name: 'asc' },
-      include: { branches: { select: { id: true, name: true, code: true, status: true } } },
+      include: { branches: { where: a.branchIds ? { id: { in: a.branchIds } } : {}, select: { id: true, name: true, code: true, status: true } } },
     });
     return list;
   }
@@ -99,12 +114,14 @@ export class StructureController {
   @RequirePermission('org.branches')
   @Post('franchisees')
   createFranchisee(@CurrentAdmin() a: AdminContext, @Body() dto: FranchiseeDto) {
+    central(a);
     return this.prisma.franchisee.create({ data: { ...blank(dto), name: dto.name.trim(), code: dto.code.toUpperCase(), companyId: a.companyId } }).catch(dupCode);
   }
 
   @RequirePermission('org.branches')
   @Put('franchisees/:id')
   async updateFranchisee(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FranchiseeDto) {
+    central(a);
     const f = await this.prisma.franchisee.findFirst({ where: { id, companyId: a.companyId } });
     if (!f) throw new NotFoundException('شركة الامتياز غير موجودة');
     if (dto.code.toUpperCase() !== f.code) throw new BadRequestException(`كود شركة الامتياز ${f.code} ثابت ولا يتغير`);

@@ -10,6 +10,8 @@ export interface Session {
   user: {
     id: string; name: string; email: string; role: string; permissions: string[];
     locale?: 'ar' | 'en'; lastLoginAt?: string | null;
+    /** نطاق البيانات: ALL = كل الفروع */
+    scope?: { type: 'ALL' | 'REGION' | 'FRANCHISEE' | 'BRANCHES'; label: string; branchCount: number | null; franchiseeId: string | null };
   };
   company: {
     id: string; name: string; logoUrl?: string | null;
@@ -262,6 +264,10 @@ export interface User {
   hasPassword: boolean;
   hasPin: boolean;
   branchIds: string[];
+  /** نطاق البيانات في لوحة التحكم */
+  dataScope?: 'ALL' | 'REGION' | 'FRANCHISEE' | 'BRANCHES';
+  scopeRegionId?: string | null;
+  scopeFranchiseeId?: string | null;
 }
 
 // ───── الصلاحيات ─────
@@ -277,5 +283,9 @@ export async function loadPermissions() {
 export function canAny(session: Session | null, anyOf?: string[]) {
   if (!anyOf?.length) return true;
   const p = session?.user.permissions ?? [];
-  return p.includes('*') || anyOf.some((x) => p.includes(x));
+  // المستخدم المحصور في فروع لا يرى شاشات الإدارة المركزية (المستخدمون، السجل، الاستيراد، حسابات الموردين)
+  const scoped = !!session?.user.scope && session.user.scope.type !== 'ALL';
+  const list = scoped ? anyOf.filter((x) => !CENTRAL_READ.includes(x)) : anyOf;
+  return (p.includes('*') && list.length > 0) || list.some((x) => p.includes(x));
 }
+const CENTRAL_READ = ['org.users', 'audit.view', 'import.data', 'inventory.suppliers', 'inventory.payments'];

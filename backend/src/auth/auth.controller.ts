@@ -22,6 +22,7 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin } from './admin-auth.guard';
 import { hashPassword, signJwt, verifyPassword } from './crypto';
 import { hasLegacy, normalizePermissions } from './permissions';
 import { FEATURES, companyState, forgetUser } from './access';
+import { scopeOf } from './scope';
 
 class ProfileDto {
   @IsOptional() @IsString() @MinLength(2) name?: string;
@@ -125,10 +126,13 @@ export class AuthController {
   private async sessionOf(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { role: true, company: { include: { planRef: true } } } });
     const state = await companyState(this.prisma, user.companyId);
+    const scope = await scopeOf(this.prisma, user.id);
     return {
       user: {
         id: user.id, name: user.name, email: user.email, role: user.role.name, permissions: normalizePermissions(user.role.permissions),
         locale: user.locale, lastLoginAt: user.lastLoginAt,
+        // نطاق البيانات: الواجهة تخفي ما لا يخص فروعه
+        scope: { type: scope.scope, label: scope.label, branchCount: scope.branchIds?.length ?? null, franchiseeId: scope.franchiseeId },
       },
       company: {
         id: user.company.id, name: user.company.name, logoUrl: user.company.logoUrl,

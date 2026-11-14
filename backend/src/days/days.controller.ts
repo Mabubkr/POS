@@ -1,3 +1,4 @@
+import { intersect } from '../auth/scope';
 import { BadRequestException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
@@ -31,7 +32,7 @@ export class DaysController {
     if ((dateOnly(t).getTime() - dateOnly(f).getTime()) / 86400_000 > 92) throw new BadRequestException('الفترة حتى 92 يومًا');
     // نقفل ما انتهى قبل العرض حتى لا يظهر يوم مكتمل كمفتوح
     await this.days.closeEligible();
-    const ids = await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId });
+    const ids = intersect(await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId }), a.branchIds);
     return { today, ...(await this.days.list(a.companyId, dateOnly(f), dateOnly(t), ids)) };
   }
 
