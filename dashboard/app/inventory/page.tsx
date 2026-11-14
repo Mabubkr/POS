@@ -3,20 +3,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { api, Branch, del, post, put, sar } from '../../lib/api';
-import { InvCategory, InvItem, qtyLabel, unitCostLabel } from '../../lib/inventory';
+import { InvCategory, InvItem, ITEM_TYPES, ItemType, qtyLabel, unitCostLabel } from '../../lib/inventory';
 import LinesEditor from '../../components/LinesEditor';
 
 interface Form {
   id?: string;
-  name: string; nameEn: string; sku: string; type: 'RAW' | 'PREPARED'; categoryId: string;
-  baseUnit: string; purchaseUnit: string; purchaseFactor: string; reorderLevel: string; isActive: boolean;
+  name: string; nameEn: string; sku: string; sapCode: string; type: ItemType; categoryId: string;
+  baseUnit: string; purchaseUnit: string; purchaseFactor: string; storageUnit: string; storageFactor: string;
+  reorderLevel: string; isActive: boolean;
   recipeOutput: string; recipe: { itemId: string; quantity: string }[];
 }
 /** الوحدات الشائعة، وتحويلات وحدة الشراء المعروفة إلى الوحدة الأساسية */
 const UNITS: { group: string; units: string[] }[] = [
   { group: 'وزن', units: ['جم', 'كجم'] },
   { group: 'حجم', units: ['مل', 'لتر'] },
-  { group: 'عدد', units: ['حبة', 'شريحة', 'رغيف', 'علبة', 'كيس'] },
+  { group: 'عدد', units: ['حبة', 'شريحة', 'رغيف', 'علبة', 'كيس', 'باكيت', 'كرتون'] },
 ];
 const KNOWN_UNITS = UNITS.flatMap((g) => g.units);
 const CONVERSIONS: Record<string, Record<string, number>> = {
@@ -47,7 +48,8 @@ function UnitSelect({ value, onChange, allowEmpty }: { value: string; onChange: 
 }
 
 const empty: Form = {
-  name: '', nameEn: '', sku: '', type: 'RAW', categoryId: '', baseUnit: 'جم', purchaseUnit: '', purchaseFactor: '',
+  name: '', nameEn: '', sku: '', sapCode: '', type: 'RAW', categoryId: '', baseUnit: 'جم', purchaseUnit: '', purchaseFactor: '',
+  storageUnit: '', storageFactor: '',
   reorderLevel: '', isActive: true, recipeOutput: '', recipe: [],
 };
 
@@ -79,7 +81,7 @@ export default function InventoryItemsPage() {
   useEffect(() => { load(); }, [load]);
 
   const rows = useMemo(() => items
-    .filter((i) => !search || i.name.includes(search) || (i.sku ?? '') === search || (i.category ?? '').includes(search))
+    .filter((i) => !search || i.name.includes(search) || (i.sku ?? '').includes(search.toUpperCase()) || (i.sapCode ?? '') === search || (i.category ?? '').includes(search))
     .filter((i) => !catFilter || (catFilter === 'none' ? !i.categoryId : i.categoryId === catFilter))
     .filter((i) => !typeFilter || i.type === typeFilter)
     .map((i) => {
@@ -92,8 +94,9 @@ export default function InventoryItemsPage() {
   const total = rows.reduce((s, r) => s + r.value, 0);
 
   const edit = (i: InvItem) => setForm({
-    id: i.id, name: i.name, nameEn: i.nameEn ?? '', sku: i.sku ?? '', type: i.type, categoryId: i.categoryId ?? '',
+    id: i.id, name: i.name, nameEn: i.nameEn ?? '', sku: i.sku ?? '', sapCode: i.sapCode ?? '', type: i.type, categoryId: i.categoryId ?? '',
     baseUnit: i.baseUnit, purchaseUnit: i.purchaseUnit ?? '', purchaseFactor: i.purchaseUnit ? i.purchaseFactor : '',
+    storageUnit: i.storageUnit ?? '', storageFactor: i.storageUnit ? i.storageFactor : '',
     reorderLevel: i.reorderLevel ?? '', isActive: i.isActive,
     recipeOutput: i.productionRecipe?.outputQty ?? '', recipe: i.productionRecipe?.lines ?? [],
   });
@@ -105,9 +108,10 @@ export default function InventoryItemsPage() {
     setBusy(true);
     try {
       const body = {
-        name: form.name, nameEn: form.nameEn || undefined, sku: form.sku || undefined, type: form.type,
+        name: form.name, nameEn: form.nameEn || undefined, sku: form.sku || undefined, sapCode: form.sapCode || undefined, type: form.type,
         categoryId: form.categoryId || null, baseUnit: form.baseUnit, purchaseUnit: form.purchaseUnit || undefined,
         purchaseFactor: form.purchaseUnit ? form.purchaseFactor : undefined,
+        storageUnit: form.storageUnit || undefined, storageFactor: form.storageUnit ? form.storageFactor : undefined,
         reorderLevel: form.reorderLevel || undefined, isActive: form.isActive,
       };
       const saved = form.id ? await put<InvItem>(`/admin/inventory/items/${form.id}`, body) : await post<InvItem>('/admin/inventory/items', body);
@@ -132,16 +136,15 @@ export default function InventoryItemsPage() {
         <button className="btn primary" onClick={() => setForm({ ...empty, categoryId: catFilter && catFilter !== 'none' ? catFilter : '' })}>+ صنف</button>
       </>}>
       <div className="toolbar">
-        <input placeholder="بحث بالاسم أو التصنيف أو SKU" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input placeholder="بحث بالاسم أو التصنيف أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} aria-label="التصنيف">
           <option value="">كل التصنيفات</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.itemCount})</option>)}
           <option value="none">بدون تصنيف</option>
         </select>
         <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="النوع">
-          <option value="">خام ومُحضّر</option>
-          <option value="RAW">مواد خام</option>
-          <option value="PREPARED">أصناف مُحضّرة</option>
+          <option value="">كل الأنواع</option>
+          {Object.entries(ITEM_TYPES).map(([k, t]) => <option key={k} value={k}>{t.prefix} · {t.label}</option>)}
         </select>
         <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
           <option value="">كل الفروع</option>
@@ -156,14 +159,17 @@ export default function InventoryItemsPage() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className={r.isActive ? '' : 'dim'}>
-                <td><strong>{r.name}</strong>{r.sku && <div className="muted small" dir="ltr">{r.sku}</div>}</td>
+                <td><strong>{r.name}</strong>{(r.sku || r.sapCode) && <div className="muted small mono">{r.sku}{r.sapCode && ` · SAP ${r.sapCode}`}</div>}</td>
                 <td className="small">{r.category ?? <span className="faint">—</span>}</td>
-                <td className="small">{r.type === 'PREPARED' ? 'مُحضّر' : 'خام'}</td>
+                <td className="small">{ITEM_TYPES[r.type]?.label ?? r.type}</td>
                 <td className={r.qty < 0 ? 'neg' : ''}>
                   {qtyLabel(r.qty, r.baseUnit)}
                   {r.low && <span className="badge b-warn">تحت حد الطلب</span>}
-                  {r.purchaseUnit && Number(r.purchaseFactor) > 0 && (
-                    <div className="muted small">≈ {qtyLabel((r.qty / Number(r.purchaseFactor)).toFixed(2), r.purchaseUnit)}</div>
+                  {/* الرصيد بوحدة التخزين (أو الشراء إن لم تُحدَّد) لتسهيل الجرد */}
+                  {(r.storageUnit || r.purchaseUnit) && (
+                    <div className="muted small">≈ {r.storageUnit && Number(r.storageFactor) > 0
+                      ? qtyLabel((r.qty / Number(r.storageFactor)).toFixed(2), r.storageUnit)
+                      : qtyLabel((r.qty / Number(r.purchaseFactor)).toFixed(2), r.purchaseUnit!)}</div>
                   )}
                 </td>
                 <td className="small">{unitCostLabel(r.avg, r.baseUnit)}</td>
@@ -190,9 +196,8 @@ export default function InventoryItemsPage() {
             </div>
             <div className="row-2">
               <label>النوع
-                <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as Form['type'] })}>
-                  <option value="RAW">مادة خام (تُشترى)</option>
-                  <option value="PREPARED">صنف مُحضّر (يُصنَّع)</option>
+                <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as ItemType })}>
+                  {Object.entries(ITEM_TYPES).map(([k, t]) => <option key={k} value={k}>{t.prefix} · {t.label} — {t.hint}</option>)}
                 </select>
               </label>
               <label>التصنيف
@@ -203,13 +208,17 @@ export default function InventoryItemsPage() {
               </label>
             </div>
             <div className="row-2">
-              <label>الوحدة الأساسية * (للتخزين والوصفات)
+              <label>وحدة الاستهلاك * (الأساسية للوصفات)
                 <UnitSelect value={form.baseUnit} onChange={(baseUnit) => setForm({
                   ...form, baseUnit,
                   purchaseFactor: CONVERSIONS[baseUnit]?.[form.purchaseUnit] ? String(CONVERSIONS[baseUnit][form.purchaseUnit]) : form.purchaseFactor,
                 })} />
               </label>
-              <label>SKU<input dir="ltr" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
+              <label>الكود
+                {form.id && form.sku
+                  ? <input dir="ltr" value={form.sku} readOnly title="الكود ثابت لا يتغير" />
+                  : <input dir="ltr" value={form.sku} placeholder={`تلقائي ${ITEM_TYPES[form.type].prefix}-0001`} onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })} />}
+              </label>
             </div>
             <div className="row-2">
               <label>وحدة الشراء (اختياري)
@@ -223,6 +232,24 @@ export default function InventoryItemsPage() {
                 <input dir="ltr" inputMode="decimal" disabled={!form.purchaseUnit} value={form.purchaseFactor}
                   placeholder="مثال: 10000" onChange={(e) => setForm({ ...form, purchaseFactor: e.target.value })} />
               </label>
+            </div>
+            <div className="row-2">
+              <label>وحدة التخزين والجرد (اختياري)
+                <UnitSelect allowEmpty value={form.storageUnit} onChange={(storageUnit) => setForm({
+                  ...form, storageUnit,
+                  storageFactor: CONVERSIONS[form.baseUnit]?.[storageUnit] ? String(CONVERSIONS[form.baseUnit][storageUnit]) : form.storageFactor,
+                })} />
+              </label>
+              <label>كم {form.baseUnit || 'وحدة'} في وحدة التخزين
+                <input dir="ltr" inputMode="decimal" disabled={!form.storageUnit} value={form.storageFactor}
+                  placeholder="مثال: 1000" onChange={(e) => setForm({ ...form, storageFactor: e.target.value })} />
+              </label>
+            </div>
+            <div className="row-2">
+              <label>رقم الصنف في SAP
+                <input dir="ltr" value={form.sapCode} placeholder="يُربط عند تفعيل SAP" onChange={(e) => setForm({ ...form, sapCode: e.target.value })} />
+              </label>
+              <span />
             </div>
             <div className="row-2">
               <label>حد إعادة الطلب ({form.baseUnit})<input dir="ltr" inputMode="decimal" value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })} /></label>
@@ -246,8 +273,8 @@ export default function InventoryItemsPage() {
             </>
           )}
           <p className="muted small">
-            نصيحة: اجعل الوحدة الأساسية الأصغر (جم أو مل) لدقة الوصفات، ووحدة الشراء الأكبر (كجم أو لتر أو كرتون).
-            مثال: زيت ← الأساسية مل، الشراء لتر (1000). أو: علبة 12 لترًا ← الشراء "علبة"، والمعامل 12000.
+            ثلاث وحدات لكل صنف: الشراء (كما يأتي من المورد)، التخزين (كما يُعدّ في الجرد)، والاستهلاك (أصغر وحدة، وبها تُكتب الوصفات).
+            مثال حليب: الشراء كرتون (12000 مل)، التخزين لتر (1000 مل)، الاستهلاك مل. وكل الأرصدة تُحفظ بوحدة الاستهلاك.
           </p>
         </Modal>
       )}

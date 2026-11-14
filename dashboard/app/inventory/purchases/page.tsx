@@ -262,7 +262,7 @@ export default function PurchasesPage() {
                           setLine(i, { itemId: e.target.value, unit: it?.purchaseUnit ? 'PURCHASE' : 'BASE' });
                         }}>
                           <option value="">— اختر —</option>
-                          {items.filter((x) => x.isActive && x.type === 'RAW').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                          {items.filter((x) => x.isActive && x.type !== 'PREPARED').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                         </select>
                       </td>
                       <td>

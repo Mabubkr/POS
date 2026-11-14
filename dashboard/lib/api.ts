@@ -151,6 +151,15 @@ export interface Product {
   imageUrl: string | null;
   modifierGroupIds: string[];
   branchPrices: { branchId: string; price: number; isAvailable: boolean }[];
+  /** FG مُحضّر بوصفة، RD جاهز يُخصم صنف مخزونه 1:1 */
+  kind: 'FG' | 'RD';
+  shortName: string | null;
+  sapCode: string | null;
+  stockItemId: string | null;
+  /** مقاس تحت منتج أب (لاتيه ← صغير/وسط/كبير) */
+  parentId: string | null;
+  sizeName: string | null;
+  sizeCode: string | null;
 }
 
 export interface Modifier {

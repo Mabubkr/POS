@@ -1,17 +1,29 @@
 // أنواع وأدوات وحدة المخزون في لوحة التحكم
 
+/** أنواع أصناف المخزون وبادئات أكوادها (وثيقة هيكل النظام 3.1) */
+export type ItemType = 'RAW' | 'PACKAGING' | 'PREPARED' | 'RESALE';
+export const ITEM_TYPES: Record<ItemType, { label: string; prefix: string; hint: string }> = {
+  RAW: { label: 'مادة خام', prefix: 'RM', hint: 'تُشترى وتدخل في الوصفات' },
+  PACKAGING: { label: 'تغليف', prefix: 'PK', hint: 'أكواب وأغطية وأكياس' },
+  PREPARED: { label: 'نصف مُصنّع', prefix: 'SF', hint: 'يُحضّر في الفرع أو المطبخ المركزي' },
+  RESALE: { label: 'جاهز للبيع', prefix: 'RD', hint: 'يُشترى ويُباع كما هو (مياه، معجنات جاهزة)' },
+};
+
 export interface InvItem {
   id: string;
   name: string;
   nameEn: string | null;
   sku: string | null;
-  type: 'RAW' | 'PREPARED';
+  type: ItemType;
   group: string | null;
   categoryId: string | null;
   category: string | null;
   baseUnit: string;
   purchaseUnit: string | null;
   purchaseFactor: string;
+  storageUnit: string | null;
+  storageFactor: string;
+  sapCode: string | null;
   reorderLevel: string | null;
   isActive: boolean;
   totalQty: string;

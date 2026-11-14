@@ -9,6 +9,7 @@ interface Option { name: string; nameEn: string | null; required: boolean; max: 
 interface Item {
   id: string; name: string; nameEn: string | null; description: string | null; imageUrl: string | null;
   calories: number | null; price: number; takeawayPrice: number | null; options: Option[];
+  sizes?: { name: string; price: number; takeawayPrice: number | null }[];
 }
 interface Menu {
   company: { name: string; nameEn: string | null; logoUrl: string | null };
@@ -18,8 +19,8 @@ interface Menu {
 }
 
 const T = {
-  ar: { search: 'ابحث في المنيو', none: 'لا توجد نتائج', cal: 'سعرة', takeaway: 'سفري', sar: 'ر.س', free: 'مجانًا', options: 'الخيارات', required: 'اختيار واحد مطلوب', upTo: (n: number) => `حتى ${n}`, unavailable: 'المنيو غير متاح حاليًا', unavailableHint: 'اطلب المنيو من الموظف، أو حاول بعد قليل.', loading: 'جارٍ تحميل المنيو…', close: 'إغلاق', all: 'الكل', lang: 'English' },
-  en: { search: 'Search the menu', none: 'No results', cal: 'kcal', takeaway: 'Takeaway', sar: 'SAR', free: 'Free', options: 'Options', required: 'Choose one', upTo: (n: number) => `Up to ${n}`, unavailable: 'Menu is not available right now', unavailableHint: 'Please ask our staff for the menu, or try again shortly.', loading: 'Loading menu…', close: 'Close', all: 'All', lang: 'العربية' },
+  ar: { search: 'ابحث في المنيو', none: 'لا توجد نتائج', cal: 'سعرة', takeaway: 'سفري', sar: 'ر.س', free: 'مجانًا', from: 'من', sizes: 'المقاسات', options: 'الخيارات', required: 'اختيار واحد مطلوب', upTo: (n: number) => `حتى ${n}`, unavailable: 'المنيو غير متاح حاليًا', unavailableHint: 'اطلب المنيو من الموظف، أو حاول بعد قليل.', loading: 'جارٍ تحميل المنيو…', close: 'إغلاق', all: 'الكل', lang: 'English' },
+  en: { search: 'Search the menu', none: 'No results', cal: 'kcal', takeaway: 'Takeaway', sar: 'SAR', free: 'Free', from: 'From', sizes: 'Sizes', options: 'Options', required: 'Choose one', upTo: (n: number) => `Up to ${n}`, unavailable: 'Menu is not available right now', unavailableHint: 'Please ask our staff for the menu, or try again shortly.', loading: 'Loading menu…', close: 'Close', all: 'All', lang: 'العربية' },
 };
 type Lang = keyof typeof T;
 
@@ -144,6 +145,7 @@ function MenuView() {
                       <strong>{L(p)}</strong>
                       {desc && <span className="qm-desc">{desc}</span>}
                       <span className="qm-meta">
+                        {p.sizes && p.sizes.length > 1 && <small>{t.from}</small>}
                         {price(p.price)}
                         {p.calories != null && <span className="qm-cal">{p.calories} {t.cal}</span>}
                       </span>
@@ -166,10 +168,20 @@ function MenuView() {
               <h3>{L(open)}</h3>
               {(lang === 'ar' || !open.nameEn) && open.description && <p className="qm-desc">{open.description}</p>}
               <div className="qm-meta big">
-                {price(open.price)}
+                {open.sizes && open.sizes.length > 1 && <small>{t.from}</small>}{price(open.price)}
                 {open.takeawayPrice != null && <span className="qm-cal">{t.takeaway}: {money(open.takeawayPrice)} {t.sar}</span>}
                 {open.calories != null && <span className="qm-cal">{open.calories} {t.cal}</span>}
               </div>
+              {!!open.sizes?.length && (
+                <div className="qm-opt">
+                  <div className="qm-opt-head"><strong>{t.sizes}</strong></div>
+                  <ul>
+                    {open.sizes.map((z) => (
+                      <li key={z.name}><span>{z.name}</span><span>{money(z.price)} {t.sar}{z.takeawayPrice != null ? ` · ${t.takeaway} ${money(z.takeawayPrice)}` : ''}</span></li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {open.options.map((o) => (
                 <div key={o.name} className="qm-opt">
                   <div className="qm-opt-head"><strong>{L(o)}</strong><small>{o.required ? t.required : t.upTo(o.max)}</small></div>

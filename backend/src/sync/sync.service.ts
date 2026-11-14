@@ -105,7 +105,11 @@ export class SyncService {
             channelPrices: channelPrices.map((c) => ({ orderType: c.orderType, providerId: c.providerId, price: c.price })),
           };
         })
-        .filter((p) => p.isAvailable),
+        .filter((p) => p.isAvailable)
+        // المقاس يظهر تحت منتجه الأب فقط، والأب ذو المقاسات يختفي إن لم يبقَ له مقاس متاح
+        .filter((p, _i, all) => p.parentId
+          ? all.some((x) => x.id === p.parentId)
+          : !products.some((x) => x.parentId === p.id) || all.some((x) => x.parentId === p.id)),
       modifierGroups,
       tables,
       users,

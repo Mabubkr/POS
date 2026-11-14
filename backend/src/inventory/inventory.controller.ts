@@ -6,6 +6,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested,
 } from 'class-validator';
+import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { Fx } from './fx';
@@ -24,6 +25,10 @@ class ItemDto {
   @IsString() @MinLength(1) baseUnit: string;
   @IsOptional() @IsString() purchaseUnit?: string;
   @IsOptional() @IsNumberString() purchaseFactor?: string;
+  // وحدة التخزين (للجرد والأرصدة): كم وحدة أساسية فيها
+  @IsOptional() @IsString() storageUnit?: string;
+  @IsOptional() @IsNumberString() storageFactor?: string;
+  @IsOptional() @IsString() sapCode?: string;
   @IsOptional() @IsNumberString() reorderLevel?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
@@ -252,7 +257,14 @@ export class InventoryController {
   @Post('items')
   async createItem(@CurrentAdmin() a: AdminContext, @Body() dto: ItemDto) {
     const cat = await this.categoryFor(a.companyId, dto.categoryId);
-    return this.prisma.inventoryItem.create({ data: { ...this.itemData(dto, a.companyId), categoryId: cat?.id ?? null, group: cat?.name ?? null } });
+    const prefix = ITEM_PREFIX[dto.type];
+    const sku = dto.sku?.trim() ? checkCode(dto.sku, prefix) : await nextCode(this.prisma, a.companyId, prefix, (c) => this.itemSkuTaken(a.companyId, c));
+    if (await this.itemSkuTaken(a.companyId, sku)) throw new BadRequestException(`الكود ${sku} مستخدم من قبل`);
+    return this.prisma.inventoryItem.create({ data: { ...this.itemData(dto, a.companyId), sku, categoryId: cat?.id ?? null, group: cat?.name ?? null } });
+  }
+
+  private async itemSkuTaken(companyId: string, sku: string) {
+    return (await this.prisma.inventoryItem.count({ where: { companyId, sku } })) > 0;
   }
 
   @Put('items/:id')
@@ -263,20 +275,36 @@ export class InventoryController {
     if (item.baseUnit !== dto.baseUnit && (await this.prisma.stockMovement.count({ where: { itemId: id } }))) {
       throw new BadRequestException('لا يمكن تغيير الوحدة الأساسية لصنف له حركات');
     }
+    keepCode(item.sku, dto.sku);
+    // النوع يحدد بادئة الكود: تغييره مسموح فقط لصنف بلا حركات، ويأخذ كودًا جديدًا
+    let sku = item.sku;
+    const prefix = ITEM_PREFIX[dto.type];
+    if (item.type !== dto.type || !sku) {
+      if (sku && (await this.prisma.stockMovement.count({ where: { itemId: id } }))) {
+        throw new BadRequestException('لا يمكن تغيير نوع صنف له حركات؛ أوقفه وأنشئ صنفًا جديدًا بالنوع الصحيح');
+      }
+      if (!sku || !sku.startsWith(`${prefix}-`)) sku = await nextCode(this.prisma, a.companyId, prefix, (c) => this.itemSkuTaken(a.companyId, c));
+    }
     const cat = await this.categoryFor(a.companyId, dto.categoryId);
     const { companyId: _c, ...data } = this.itemData(dto, a.companyId);
-    return this.prisma.inventoryItem.update({ where: { id }, data: { ...data, categoryId: cat?.id ?? null, group: cat?.name ?? null } });
+    return this.prisma.inventoryItem.update({ where: { id }, data: { ...data, sku, categoryId: cat?.id ?? null, group: cat?.name ?? null } });
   }
 
   private itemData(dto: ItemDto, companyId: string) {
     if (dto.purchaseUnit && !Fx.of(dto.purchaseFactor ?? 0).isPos()) {
       throw new BadRequestException('أدخل كم وحدة أساسية في وحدة الشراء');
     }
+    if (dto.storageUnit && !Fx.of(dto.storageFactor ?? 0).isPos()) {
+      throw new BadRequestException('أدخل كم وحدة أساسية في وحدة التخزين');
+    }
     return {
       companyId,
-      name: dto.name.trim(), nameEn: dto.nameEn, sku: dto.sku || null, type: dto.type, group: dto.group,
+      name: dto.name.trim(), nameEn: dto.nameEn, type: dto.type, group: dto.group,
       baseUnit: dto.baseUnit.trim(), purchaseUnit: dto.purchaseUnit || null,
       purchaseFactor: dto.purchaseUnit ? Fx.of(dto.purchaseFactor!).toFixed(4) : '1',
+      storageUnit: dto.storageUnit?.trim() || null,
+      storageFactor: dto.storageUnit ? Fx.of(dto.storageFactor!).toFixed(4) : '1',
+      sapCode: dto.sapCode?.trim() || null,
       reorderLevel: dto.reorderLevel ? Fx.of(dto.reorderLevel).toFixed(4) : null,
       isActive: dto.isActive ?? true,
     };
@@ -293,7 +321,8 @@ export class InventoryController {
   @Get('recipes')
   async recipes(@CurrentAdmin() a: AdminContext) {
     const products = await this.prisma.product.findMany({
-      where: { companyId: a.companyId, isActive: true },
+      // المنتج ذو المقاسات لا يُباع بنفسه (الوصفة لكل مقاس)، والجاهز RD وصفته صنفه نفسه تلقائيًا
+      where: { companyId: a.companyId, isActive: true, kind: 'FG', sizes: { none: {} } },
       select: { id: true },
       orderBy: { name: 'asc' },
     });
@@ -302,7 +331,9 @@ export class InventoryController {
 
   @RequirePermission('recipes.manage')
   @Put('recipes/:productId')
-  setRecipe(@CurrentAdmin() a: AdminContext, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: RecipeDto) {
+  async setRecipe(@CurrentAdmin() a: AdminContext, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: RecipeDto) {
+    const p = await this.prisma.product.findFirst({ where: { id: productId, companyId: a.companyId }, select: { kind: true } });
+    if (p?.kind === 'RD') throw new BadRequestException('المنتج الجاهز (RD) يُخصم صنف مخزونه تلقائيًا؛ غيّره من صفحة المنتجات');
     return this.stock.setRecipe(a.companyId, productId, dto.lines);
   }
 

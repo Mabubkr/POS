@@ -33,8 +33,8 @@ class CartLine {
   int get lineVat => lineGross - lineNet;
 
   String get title => modifiers.isEmpty
-      ? product.name
-      : '${product.name} (${modifiers.map((m) => m.name).join('، ')})';
+      ? (product.shortName ?? product.name)
+      : '${product.shortName ?? product.name} (${modifiers.map((m) => m.name).join('، ')})';
 }
 
 /// السلة الحالية. الأسعار في المنيو شاملة الضريبة؛ نفصل الصافي والضريبة لكل سطر

@@ -2,12 +2,14 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
@@ -35,6 +37,15 @@ export class ProductDto {
   @IsOptional() @IsInt() sortOrder?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) modifierGroupIds?: string[];
+  // نوع الصنف: FG مُحضّر بوصفة، RD جاهز يُخصم نفسه (stockItemId)
+  @IsOptional() @IsIn(['FG', 'RD']) kind?: string;
+  @IsOptional() @IsString() @MaxLength(24) shortName?: string;
+  @IsOptional() @IsString() sapCode?: string;
+  @IsOptional() @IsUUID() stockItemId?: string | null;
+  // مقاس تحت منتج أب
+  @IsOptional() @IsUUID() parentId?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) sizeName?: string;
+  @IsOptional() @Matches(/^[A-Za-z0-9]{1,4}$/, { message: 'رمز المقاس حروف أو أرقام إنجليزية (مثل S أو M)' }) sizeCode?: string;
 }
 
 export class ModifierDto {
@@ -42,6 +53,7 @@ export class ModifierDto {
   @IsString() @MinLength(1) name: string;
   @IsOptional() @IsString() nameEn?: string;
   @IsInt() @Min(0) price: number;
+  @IsOptional() @IsString() sku?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 

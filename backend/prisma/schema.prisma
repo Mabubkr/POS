@@ -283,11 +283,23 @@ model Product {
   taxRateBp   Int      @default(1500) // نسبة الضريبة بنقاط الأساس: 1500 = 15%
   kitchenStation String? // قسم المطبخ لتوجيه الطباعة/KDS (مثل: مشويات، مشروبات)
   calories    Int?     // السعرات الحرارية للحصة (المنيو الإلكتروني)
+  // نوع الصنف المُباع: FG مُحضّر بوصفة بيع، RD جاهز يُخصم نفسه من المخزون (stockItemId)
+  kind        String   @default("FG")
+  shortName   String?  // الاسم المختصر للإيصال وزر الكاشير
+  sapCode     String?
+  stockItemId String?  @db.Uuid // RD: صنف المخزون الذي يُخصم 1:1
+  // المقاسات: المنتج الأب للعرض في الكاشير، وكل مقاس صنف مستقل بكوده ووصفته وسعره
+  parentId    String?  @db.Uuid
+  sizeName    String?  // صغير، وسط، كبير
+  sizeCode    String?  // S، M، L (لاحقة الكود)
   isActive    Boolean  @default(true)
   updatedAt   DateTime @updatedAt
 
   company     Company  @relation(fields: [companyId], references: [id])
   category    Category @relation(fields: [categoryId], references: [id])
+  parent      Product? @relation("ProductSizes", fields: [parentId], references: [id])
+  sizes       Product[] @relation("ProductSizes")
+  stockItem   InventoryItem? @relation("ResaleStock", fields: [stockItemId], references: [id])
   branchPrices BranchPrice[]
   modifierGroups ProductModifierGroup[]
   comboItems  ComboItem[] @relation("ComboParent")
@@ -297,6 +309,7 @@ model Product {
 
   @@unique([companyId, sku])
   @@index([companyId, updatedAt])
+  @@index([parentId])
 }
 
 // سعر مختلف للصنف في فرع معيّن (اختياري)
@@ -346,6 +359,7 @@ model Modifier {
   name      String
   nameEn    String?
   price     Int     @default(0)
+  sku       String? // MD- كود الإضافة (ثابت)
   isActive  Boolean @default(true)
 
   group     ModifierGroup @relation(fields: [groupId], references: [id])
@@ -640,9 +654,12 @@ model ZatcaDocument {
 // - كل حركة تُسجَّل في StockMovement (لا تُعدَّل ولا تُحذف) مع رصيد الكمية والقيمة بعدها،
 //   ويُنشأ لكل مستند مُرحّل قيد محاسبي متوازن في JournalEntry.
 
+/// أنواع الأصناف المخزّنة (بادئة الكود): RM خام، PK تغليف ومستهلكات، SF نصف مصنّع، RD منتج جاهز يُباع كما هو
 enum InventoryItemType {
-  RAW       // مادة خام تُشترى
-  PREPARED  // صنف مُحضّر يُصنَّع (صوص، عجين)
+  RAW       // RM- مادة خام تُشترى
+  PREPARED  // SF- نصف مصنّع يُحضّر بوصفة تصنيع (كولد برو مركّز، صوص)
+  PACKAGING // PK- تغليف ومستهلكات (أكواب، أغطية، شفاطات)
+  RESALE    // RD- منتج جاهز يُشترى ويُباع كما هو (مياه، كوكيز)
 }
 
 model InventoryItem {
@@ -657,6 +674,10 @@ model InventoryItem {
   baseUnit       String   // الوحدة الأساسية للتخزين والوصفات: جم، مل، حبة
   purchaseUnit   String?  // وحدة الشراء: كرتون، كيس
   purchaseFactor Decimal  @default(1) @db.Decimal(18, 4) // كم وحدة أساسية في وحدة الشراء
+  // وحدة التخزين (الجرد وعرض الأرصدة): لتر، كجم — والأساسية هي وحدة الاستهلاك في الوصفة: مل، جم
+  storageUnit    String?
+  storageFactor  Decimal  @default(1) @db.Decimal(18, 4) // كم وحدة أساسية في وحدة التخزين
+  sapCode        String?  // رقم المادة في SAP (إلزامي للمخزّن عند الربط)
   reorderLevel   Decimal? @db.Decimal(18, 4)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
@@ -671,6 +692,7 @@ model InventoryItem {
   modifierRecipeReplaces ModifierRecipeLine[] @relation("ModifierRecipeReplaces")
   productionOutputs ProductionRecipe[] @relation("ProductionOutput")
   productionInputs  ProductionRecipeLine[]
+  resaleProducts    Product[] @relation("ResaleStock")
 
   @@unique([companyId, sku])
   @@unique([companyId, name])

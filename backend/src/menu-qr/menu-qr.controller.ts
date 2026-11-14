@@ -105,8 +105,8 @@ export class MenuQrController {
       }),
     ]);
 
-    const items = products
-      .filter((p) => p.branchPrices[0]?.isAvailable ?? true)
+    const available = products.filter((p) => p.branchPrices[0]?.isAvailable ?? true);
+    const priced = available
       .map((p) => {
         const base = p.branchPrices[0]?.price ?? p.price;
         const dineIn = p.channelPrices.find((c) => c.orderType === 'DINE_IN')?.price ?? base;
@@ -123,8 +123,19 @@ export class MenuQrController {
               name: g.name, nameEn: g.nameEn, required: g.minSelect > 0, max: g.maxSelect,
               choices: g.modifiers.map((m) => ({ name: m.name, nameEn: m.nameEn, price: m.price })),
             })),
+          parentId: p.parentId, sizeName: p.sizeName,
         };
       });
+    // المقاسات تُعرض داخل منتجها الأب (صغير/وسط/كبير بأسعارها) لا كمنتجات مستقلة
+    const items = priced
+      .filter((p) => !p.parentId)
+      .map(({ parentId: _p, sizeName: _s, ...p }) => {
+        const sizes = priced.filter((x) => x.parentId === p.id).map((x) => ({ name: x.sizeName ?? x.name, price: x.price, takeawayPrice: x.takeawayPrice }));
+        const hadSizes = products.some((x) => x.parentId === p.id);
+        if (!sizes.length) return hadSizes ? null : { ...p, sizes: [] };
+        return { ...p, price: sizes[0].price, takeawayPrice: null, sizes };
+      })
+      .filter((p): p is NonNullable<typeof p> => !!p);
 
     const body = {
       company: { name: branch.company.name, nameEn: branch.company.nameEn, logoUrl: branch.company.logoUrl },

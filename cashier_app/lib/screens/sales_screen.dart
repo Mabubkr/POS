@@ -46,8 +46,9 @@ class _SalesScreenState extends State<SalesScreen> {
     _applyOrderTypes();
     _loadQuick();
     // تحديث عدّاد وقت الانتظار على شرائط التسليم
+    // وتحديث مدة الوردية في الشريط العلوي
     _tick = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (mounted && _awaiting.isNotEmpty) setState(() {});
+      if (mounted) setState(() {});
     });
     PrinterSettings.load(widget.sync.db).then((p) {
       if (mounted) setState(() => _printer = p);
@@ -75,6 +76,17 @@ class _SalesScreenState extends State<SalesScreen> {
     cart.defaultType = types.first;
     // سلة فارغة: إن عُطّل النوع الحالي يُستخدم الافتراضي
     if (cart.isEmpty && !types.contains(cart.type)) cart.setChannel(types.first, null);
+  }
+
+  /// «الوردية منذ 9:05 ص · 2 س 15 د»
+  String _shiftLabel() {
+    final opened = DateTime.parse(widget.shift['openedAt'] as String).toLocal();
+    final h12 = opened.hour % 12 == 0 ? 12 : opened.hour % 12;
+    final at = '$h12:${opened.minute.toString().padLeft(2, '0')} ${opened.hour < 12 ? 'ص' : 'م'}';
+    final d = DateTime.now().difference(opened);
+    final dur = d.inHours > 0 ? '${d.inHours} س ${d.inMinutes % 60} د' : '${d.inMinutes} د';
+    final day = DateTime.now().day != opened.day ? ' (${opened.day}/${opened.month})' : '';
+    return 'الوردية منذ $at$day · $dur';
   }
 
   /// يوم العمل الحالي على الجهاز (للطلبات بانتظار التسليم)
@@ -206,20 +218,31 @@ class _SalesScreenState extends State<SalesScreen> {
   // ───── إضافة صنف ─────
 
   Future<void> _addProduct(Product p, Menu menu) async {
-    final groups = p.modifierGroupIds
+    final sizes = menu.sizes[p.id] ?? const <Product>[];
+    // إضافات المقاس = إضافات المنتج الأب + الخاصة بالمقاس
+    List<ModifierGroup> groupsOf(Product x) => {...p.modifierGroupIds, ...x.modifierGroupIds}
         .map((id) => menu.modifierGroups[id])
         .whereType<ModifierGroup>()
         .toList();
-    var mods = <Modifier>[];
-    if (groups.isNotEmpty) {
-      final picked = await showDialog<List<Modifier>>(
-        context: context,
-        builder: (_) => _ModifierDialog(product: p, groups: groups),
-      );
-      if (picked == null) return;
-      mods = picked;
+    if (sizes.length == 1) {
+      // مقاس واحد متاح في الفرع: لا داعي للاختيار
+      return _addProduct(sizes.first, menu);
     }
-    setState(() => cart.add(p, mods));
+    if (sizes.isEmpty && groupsOf(p).isEmpty) {
+      setState(() => cart.add(p, const []));
+      return;
+    }
+    final picked = await showDialog<(Product, List<Modifier>)>(
+      context: context,
+      builder: (_) => _ModifierDialog(
+        product: p,
+        sizes: sizes,
+        groupsOf: groupsOf,
+        priceOf: cart.priceOf,
+      ),
+    );
+    if (picked == null) return;
+    setState(() => cart.add(picked.$1, picked.$2));
   }
 
   // ───── الدفع ─────
@@ -433,7 +456,11 @@ class _SalesScreenState extends State<SalesScreen> {
             Image.memory(widget.sync.logo!, height: 36, fit: BoxFit.contain),
             const SizedBox(width: 12),
           ],
-          Text('الكاشير — ${widget.user.name}'),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(widget.user.name),
+            // بداية الوردية ومدتها بخط صغير
+            Text(_shiftLabel(), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline)),
+          ]),
         ]),
         actions: [
           _SyncBadge(sync: widget.sync),
@@ -476,18 +503,20 @@ class _SalesScreenState extends State<SalesScreen> {
     final hasFav = _pinned.isNotEmpty || _top.isNotEmpty;
     var catId = _categoryId ?? (menu.categories.isEmpty ? null : menu.categories.first.id);
     if (catId == _fav && !hasFav) catId = menu.categories.isEmpty ? null : menu.categories.first.id;
-    final byId = {for (final p in menu.products) p.id: p};
     final q = _norm(_search.text.trim());
     final List<Product> products;
     if (q.isNotEmpty) {
       final words = q.split(RegExp(r'\s+'));
-      products = menu.products.where((p) => words.every(_norm(p.name).contains)).toList();
+      products = menu.gridProducts.where((p) => words.every(_norm(p.name).contains)).toList();
     } else if (catId == _fav) {
-      // المثبتة أولًا بترتيب تثبيتها، ثم الأكثر بيعًا
-      final ids = <String>{..._pinned, ..._top};
-      products = [for (final id in ids) if (byId[id] != null) byId[id]!];
+      // المثبتة أولًا بترتيب تثبيتها، ثم الأكثر بيعًا (المقاس المبيع يظهر بمنتجه الأب)
+      final seen = <String>{};
+      products = [
+        for (final id in [..._pinned, ..._top])
+          if (menu.shown(id) case final p? when seen.add(p.id)) p
+      ];
     } else {
-      products = menu.products.where((p) => p.categoryId == catId).toList();
+      products = menu.gridProducts.where((p) => p.categoryId == catId).toList();
     }
     return Column(children: [
       SizedBox(
@@ -609,12 +638,20 @@ class _SalesScreenState extends State<SalesScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              Text(formatSar(cart.priceOf(p)), style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+              Text(_cardPrice(p, menu), style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             ]),
           ),
         ]),
       ),
     );
+  }
+
+  /// سعر البطاقة: للمنتج ذي المقاسات «من» أقل سعر
+  String _cardPrice(Product p, Menu menu) {
+    final sizes = menu.sizes[p.id];
+    if (sizes == null || sizes.isEmpty) return formatSar(cart.priceOf(p));
+    final prices = sizes.map(cart.priceOf).toList()..sort();
+    return prices.first == prices.last ? formatSar(prices.first) : 'من ${formatSar(prices.first)}';
   }
 
   static Color? _hexColor(String? hex) {
@@ -919,9 +956,12 @@ class _SyncBadge extends StatelessWidget {
 }
 
 class _ModifierDialog extends StatefulWidget {
-  const _ModifierDialog({required this.product, required this.groups});
+  const _ModifierDialog({required this.product, required this.sizes, required this.groupsOf, required this.priceOf});
   final Product product;
-  final List<ModifierGroup> groups;
+  /// مقاسات المنتج (فارغة = يُباع بنفسه)
+  final List<Product> sizes;
+  final List<ModifierGroup> Function(Product) groupsOf;
+  final int Function(Product) priceOf;
 
   @override
   State<_ModifierDialog> createState() => _ModifierDialogState();
@@ -929,8 +969,11 @@ class _ModifierDialog extends StatefulWidget {
 
 class _ModifierDialogState extends State<_ModifierDialog> {
   final Map<String, Set<Modifier>> _picked = {};
+  Product? _size;
 
-  bool get _valid => widget.groups.every((g) => (_picked[g.id]?.length ?? 0) >= g.minSelect);
+  Product? get _item => widget.sizes.isEmpty ? widget.product : _size;
+  List<ModifierGroup> get _groups => widget.groupsOf(_item ?? widget.product);
+  bool get _valid => _item != null && _groups.every((g) => (_picked[g.id]?.length ?? 0) >= g.minSelect);
 
   void _toggle(ModifierGroup g, Modifier m) {
     final set = _picked.putIfAbsent(g.id, () => <Modifier>{});
@@ -944,8 +987,17 @@ class _ModifierDialogState extends State<_ModifierDialog> {
     });
   }
 
+  void _done() {
+    final groups = {for (final g in _groups) g.id};
+    Navigator.pop(context, (_item!, [
+      for (final e in _picked.entries)
+        if (groups.contains(e.key)) ...e.value
+    ]));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return AlertDialog(
       title: Text(widget.product.name),
       content: SingleChildScrollView(
@@ -953,7 +1005,28 @@ class _ModifierDialogState extends State<_ModifierDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final g in widget.groups) ...[
+            if (widget.sizes.isNotEmpty) ...[
+              const Text('المقاس', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final z in widget.sizes)
+                  ChoiceChip(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    label: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(z.sizeName ?? z.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      Text(formatSar(widget.priceOf(z)), style: TextStyle(fontSize: 12, color: theme.colorScheme.primary)),
+                    ]),
+                    selected: _size == z,
+                    onSelected: (_) {
+                      setState(() => _size = z);
+                      // مقاس بلا إضافات: الضغطة تكفي للإضافة
+                      if (widget.groupsOf(z).isEmpty) _done();
+                    },
+                  ),
+              ]),
+              const SizedBox(height: 14),
+            ],
+            for (final g in _groups) ...[
               Text(g.minSelect > 0 ? '${g.name} (إلزامي)' : g.name,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               Wrap(spacing: 8, children: [
@@ -972,10 +1045,8 @@ class _ModifierDialogState extends State<_ModifierDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
         FilledButton(
-          onPressed: _valid
-              ? () => Navigator.pop(context, [for (final s in _picked.values) ...s])
-              : null,
-          child: const Text('إضافة'),
+          onPressed: _valid ? _done : null,
+          child: Text(_item == null ? 'اختر المقاس' : 'إضافة ${formatSar(widget.priceOf(_item!) + [for (final g in _groups) ...?_picked[g.id]].fold<int>(0, (s, m) => s + m.price))}'),
         ),
       ],
     );

@@ -1,3 +1,4 @@
+import { ITEM_PREFIX, nextCode } from '../org/codes';
 import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
@@ -165,7 +166,7 @@ export class ImportController {
       const name = req(r.name, 'اسم المنتج');
       const catName = req(r.category, 'التصنيف');
       const price = money(r.price, 'السعر');
-      const sku = opt(r.sku);
+      const sku = opt(r.sku)?.toUpperCase();
 
       // التصنيف غير الموجود يُنشأ تلقائيًا
       let categoryId = categoryCache.get(catName);
@@ -185,7 +186,7 @@ export class ImportController {
       const groupIds = groupNames.map((g) => groups.find((x) => x.name === g)!.id);
 
       const data = {
-        categoryId, name, price, sku: sku ?? null,
+        categoryId, name, price, shortName: opt(r.shortName), sapCode: opt(r.sapCode),
         nameEn: opt(r.nameEn), description: opt(r.description), kitchenStation: opt(r.kitchenStation),
         sortOrder: int(r.sortOrder, 'الترتيب', 0), isActive: bool(r.isActive),
       };
@@ -194,7 +195,7 @@ export class ImportController {
       });
       if (existing) {
         await this.prisma.$transaction([
-          this.prisma.product.update({ where: { id: existing.id }, data }),
+          this.prisma.product.update({ where: { id: existing.id }, data: { ...data, ...(existing.sku ? {} : { sku: sku?.toUpperCase() ?? null }) } }),
           ...(str(r.modifierGroups)
             ? [
                 this.prisma.productModifierGroup.deleteMany({ where: { productId: existing.id } }),
@@ -206,9 +207,12 @@ export class ImportController {
         ]);
         return 'updated';
       }
+      const code = sku?.toUpperCase() ?? await nextCode(this.prisma, a.companyId, 'FG',
+        async (c) => (await this.prisma.product.count({ where: { companyId: a.companyId, sku: c } })) > 0);
       await this.prisma.product.create({
         data: {
           ...data,
+          sku: code,
           companyId: a.companyId,
           modifierGroups: { create: groupIds.map((groupId, i) => ({ groupId, sortOrder: i })) },
         },
@@ -225,17 +229,22 @@ export class ImportController {
       const name = req(r.name, 'اسم الصنف');
       const baseUnit = req(r.baseUnit, 'الوحدة الأساسية');
       const t = str(r.type);
-      const type = !t || ['خام', 'raw', 'RAW'].includes(t) ? 'RAW' : ['مُحضّر', 'محضر', 'prepared', 'PREPARED'].includes(t) ? 'PREPARED' : null;
-      if (!type) throw new RowError('النوع: خام أو مُحضّر');
+      const type = itemType(t);
+      if (!type) throw new RowError('النوع: خام، تغليف، مُحضّر أو جاهز (RM / PK / SF / RD)');
       const purchaseUnit = opt(r.purchaseUnit);
       const factor = str(r.purchaseFactor);
       if (purchaseUnit && !(Number(factor) > 0)) throw new RowError('معامل التحويل مطلوب مع وحدة الشراء');
       const reorder = str(r.reorderLevel);
       if (reorder && !(Number(reorder) >= 0)) throw new RowError('حد إعادة الطلب غير صحيح');
-      const sku = opt(r.sku);
+      const storageUnit = opt(r.storageUnit);
+      const sFactor = str(r.storageFactor);
+      if (storageUnit && !(Number(sFactor) > 0)) throw new RowError('معامل التحويل مطلوب مع وحدة التخزين');
+      // أكواد النظام القديم (فودكس/ساب) تُقبل كما هي عند الترحيل؛ الفارغ يأخذ كودًا تلقائيًا
+      const sku = opt(r.sku)?.toUpperCase();
       const data = {
-        name, nameEn: opt(r.nameEn), sku: sku ?? null, type: type as 'RAW' | 'PREPARED', group: opt(r.group), baseUnit,
+        name, nameEn: opt(r.nameEn), type, group: opt(r.group), baseUnit,
         purchaseUnit: purchaseUnit ?? null, purchaseFactor: purchaseUnit ? factor : '1',
+        storageUnit: storageUnit ?? null, storageFactor: storageUnit ? sFactor : '1', sapCode: opt(r.sapCode) ?? null,
         reorderLevel: reorder || null, isActive: bool(r.isActive),
       };
       const existing = await this.prisma.inventoryItem.findFirst({ where: { companyId: a.companyId, ...(sku ? { sku } : { name }) } });
@@ -243,10 +252,15 @@ export class ImportController {
         if (existing.baseUnit !== baseUnit && (await this.prisma.stockMovement.count({ where: { itemId: existing.id } }))) {
           throw new RowError('لا يمكن تغيير الوحدة الأساسية لصنف له حركات');
         }
-        await this.prisma.inventoryItem.update({ where: { id: existing.id }, data });
+        if (existing.type !== type && (await this.prisma.stockMovement.count({ where: { itemId: existing.id } }))) {
+          throw new RowError('لا يمكن تغيير نوع صنف له حركات');
+        }
+        await this.prisma.inventoryItem.update({ where: { id: existing.id }, data: { ...data, ...(existing.sku ? {} : { sku: sku ?? null }) } });
         return 'updated';
       }
-      await this.prisma.inventoryItem.create({ data: { ...data, companyId: a.companyId } });
+      const code = sku ?? await nextCode(this.prisma, a.companyId, ITEM_PREFIX[type],
+        async (c) => (await this.prisma.inventoryItem.count({ where: { companyId: a.companyId, sku: c } })) > 0);
+      await this.prisma.inventoryItem.create({ data: { ...data, sku: code, companyId: a.companyId } });
       return 'created';
     });
   }
@@ -357,4 +371,14 @@ export class ImportController {
       return 'created';
     });
   }
+}
+
+/** نوع صنف المخزون من نص الملف: عربي أو إنجليزي أو بادئة الكود */
+function itemType(t: string): 'RAW' | 'PACKAGING' | 'PREPARED' | 'RESALE' | null {
+  const v = t.trim().toLowerCase();
+  if (!v || ['خام', 'raw', 'rm'].includes(v)) return 'RAW';
+  if (['تغليف', 'تعبئة', 'packaging', 'pk'].includes(v)) return 'PACKAGING';
+  if (['مُحضّر', 'محضر', 'نصف مصنع', 'prepared', 'sf'].includes(v)) return 'PREPARED';
+  if (['جاهز', 'جاهز للبيع', 'resale', 'rd'].includes(v)) return 'RESALE';
+  return null;
 }

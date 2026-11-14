@@ -23,8 +23,23 @@ class Product {
   final String? imageUrl; // مسار نسبي مثل /uploads/products/x.jpg
   /// أسعار خاصة: {orderType, providerId?, price}
   final List<Map<String, dynamic>> channelPrices;
+  /// FG مُحضّر بوصفة، RD جاهز
+  final String kind;
+  /// الاسم المختصر للإيصال
+  final String? shortName;
+  /// المقاس: معرّف المنتج الأب واسم المقاس ورمزه (لاتيه ← وسط M)
+  final String? parentId;
+  final String? sizeName;
+  final String? sizeCode;
+  final int sortOrder;
   Product.fromJson(Map<String, dynamic> j)
       : imageUrl = j['imageUrl'],
+        kind = j['kind'] ?? 'FG',
+        shortName = j['shortName'],
+        parentId = j['parentId'],
+        sizeName = j['sizeName'],
+        sizeCode = j['sizeCode'],
+        sortOrder = j['sortOrder'] ?? 0,
         channelPrices = List<Map<String, dynamic>>.from(j['channelPrices'] ?? const []),
         id = j['id'],
         categoryId = j['categoryId'],
@@ -163,6 +178,30 @@ class Menu {
   final List<DiningTable> tables;
   final List<DeliveryProvider> deliveryProviders;
   final List<StaffUser> users;
+
+  /// مقاسات كل منتج أب مرتبة (صغير ← كبير)
+  late final Map<String, List<Product>> sizes = () {
+    final m = <String, List<Product>>{};
+    for (final p in products) {
+      if (p.parentId != null) m.putIfAbsent(p.parentId!, () => []).add(p);
+    }
+    for (final l in m.values) {
+      l.sort((a, b) => a.sortOrder != b.sortOrder ? a.sortOrder.compareTo(b.sortOrder) : a.price.compareTo(b.price));
+    }
+    return m;
+  }();
+
+  /// ما يظهر في شبكة البيع: المنتجات بلا أب (المقاسات تُختار من داخل منتجها)
+  late final List<Product> gridProducts = products.where((p) => p.parentId == null).toList();
+
+  late final Map<String, Product> _byId = {for (final p in products) p.id: p};
+  Product? byId(String id) => _byId[id];
+
+  /// المنتج كما يظهر في الشبكة: المقاس يُعرض بمنتجه الأب
+  Product? shown(String id) {
+    final p = _byId[id];
+    return p?.parentId == null ? p : _byId[p!.parentId!];
+  }
 
   Menu.fromJson(Map<String, dynamic> j)
       : store = StoreInfo.fromJson(j['store']),

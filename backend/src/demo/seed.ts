@@ -5,6 +5,7 @@
  *   ← تحضير التيراميسو والكولد برو في الفرع الرئيسي ← تحويل للفرع الآخر ← هالك وجرد
  *   ← منيو بوصفات وإضافات ← مبيعات (محلي/سفري/توصيل/مزودين، خصومات، إلغاءات)
  */
+import { backfillCodes } from '../org/codes';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { StockService } from '../inventory/stock.service';
@@ -167,7 +168,7 @@ export async function seedCoffeeDemo(
   const item = new Map<string, string>();
   for (const r of RAW) {
     const it = await prisma.inventoryItem.create({ data: {
-      companyId: C, name: r[0], type: 'RAW', categoryId: cats.get(r[1]), group: r[1], baseUnit: r[2], purchaseUnit: r[3],
+      companyId: C, name: r[0], type: r[1] === 'تغليف' ? 'PACKAGING' : r[0] === 'مياه صغيرة' ? 'RESALE' : 'RAW', categoryId: cats.get(r[1]), group: r[1], baseUnit: r[2], purchaseUnit: r[3],
       purchaseFactor: String(r[4]), reorderLevel: String(r[6]),
     } });
     item.set(r[0], it.id);
@@ -205,8 +206,11 @@ export async function seedCoffeeDemo(
   const saleMods = MOD_RECIPES.map(([mod]) => modByName.get(mod)!);
   const products: { id: string; name: string; price: number; weight: number; mods: boolean }[] = [];
   for (const [i, m] of MENU.entries()) {
+    // المياه منتج جاهز (RD) يُخصم صنف مخزونه نفسه، والباقي مُحضّر بوصفة (FG)
+    const rd = m[0] === 'مياه';
     const p = await prisma.product.create({ data: {
       companyId: C, categoryId: menuCats.get(m[1])!, name: m[0], price: sar(m[2]), sortOrder: i,
+      kind: rd ? 'RD' : 'FG', stockItemId: rd ? idOf('مياه صغيرة') : null,
       calories: MENU_INFO[m[0]]?.[0] ?? null, description: MENU_INFO[m[0]]?.[1] ?? null,
     } });
     await stock.setRecipe(C, p.id, m[4].map(([n, q]) => ({ itemId: idOf(n), quantity: String(q) })));
@@ -217,6 +221,7 @@ export async function seedCoffeeDemo(
     }
     products.push({ id: p.id, name: m[0], price: sar(m[2]), weight: m[3], mods: m[5] });
   }
+  await backfillCodes(prisma, C);
 
   // ═════════════ الموردون ═════════════
   const supplierOf = new Map<string, string>();

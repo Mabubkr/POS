@@ -15,10 +15,12 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { deleteUpload, saveUpload } from '../storage/files';
 import { BranchPriceDto, CategoryDto, ModifierGroupDto, ProductDto } from './menu.dto';
+import { checkCode, keepCode, nextCode, PRODUCT_PREFIX } from '../org/codes';
 
 const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -91,14 +93,28 @@ export class MenuAdminController {
   async createProduct(@CurrentAdmin() a: AdminContext, @Body() dto: ProductDto) {
     await this.ownCategory(a, dto.categoryId);
     await this.ownGroups(a, dto.modifierGroupIds);
-    const { modifierGroupIds, ...data } = dto;
-    return this.prisma.product.create({
-      data: {
-        ...data,
-        sku: data.sku || null,
-        companyId: a.companyId,
-        modifierGroups: { create: (modifierGroupIds ?? []).map((groupId, i) => ({ groupId, sortOrder: i })) },
-      },
+    const parent = await this.sizeParent(a, null, dto);
+    const kind = parent?.kind ?? dto.kind ?? 'FG';
+    await this.checkStockItem(a, kind, dto.stockItemId);
+    // الكود: مقاس = كود الأب + رمز المقاس (FG-0101-M)، وإلا تلقائي حسب النوع أو يدوي ببادئته
+    const sku = parent
+      ? `${parent.sku}-${dto.sizeCode!.toUpperCase()}`
+      : dto.sku?.trim()
+        ? checkCode(dto.sku, PRODUCT_PREFIX[kind])
+        : await nextCode(this.prisma, a.companyId, PRODUCT_PREFIX[kind], (c) => this.skuTaken(a, c));
+    if (await this.skuTaken(a, sku)) throw new BadRequestException(`الكود ${sku} مستخدم من قبل`);
+    const { modifierGroupIds, ...data } = this.productData(dto, kind, parent);
+    return this.prisma.$transaction(async (tx) => {
+      const p = await tx.product.create({
+        data: {
+          ...data,
+          sku,
+          companyId: a.companyId,
+          modifierGroups: { create: (modifierGroupIds ?? []).map((groupId, i) => ({ groupId, sortOrder: i })) },
+        },
+      });
+      await this.syncResaleRecipe(tx, p.id, kind, data.stockItemId ?? null);
+      return p;
     });
   }
 
@@ -108,10 +124,20 @@ export class MenuAdminController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ProductDto,
   ) {
-    await this.ownProduct(a, id);
+    const existing = await this.ownProduct(a, id);
     await this.ownCategory(a, dto.categoryId);
     await this.ownGroups(a, dto.modifierGroupIds);
-    const { modifierGroupIds, ...data } = dto;
+    keepCode(existing.sku, dto.sku);
+    const parent = await this.sizeParent(a, id, { ...dto, parentId: dto.parentId === undefined ? existing.parentId : dto.parentId });
+    const kind = parent?.kind ?? dto.kind ?? existing.kind;
+    await this.checkStockItem(a, kind, dto.stockItemId === undefined ? existing.stockItemId : dto.stockItemId);
+    const hasSizes = await this.prisma.product.count({ where: { parentId: id } });
+    if (hasSizes && dto.parentId) throw new BadRequestException('منتج له مقاسات لا يكون مقاسًا لمنتج آخر');
+    if (hasSizes && kind === 'RD') throw new BadRequestException('منتج له مقاسات يبقى مُحضّرًا (FG)');
+    // كود قديم فارغ (قبل الأكواد): يُعيَّن الآن
+    const sku = existing.sku ?? (parent ? `${parent.sku}-${dto.sizeCode!.toUpperCase()}`
+      : dto.sku?.trim() ? checkCode(dto.sku, PRODUCT_PREFIX[kind]) : await nextCode(this.prisma, a.companyId, PRODUCT_PREFIX[kind], (c) => this.skuTaken(a, c)));
+    const { modifierGroupIds, ...data } = this.productData(dto, kind, parent);
     return this.prisma.$transaction(async (tx) => {
       if (modifierGroupIds) {
         await tx.productModifierGroup.deleteMany({ where: { productId: id } });
@@ -119,7 +145,17 @@ export class MenuAdminController {
           data: modifierGroupIds.map((groupId, i) => ({ productId: id, groupId, sortOrder: i })),
         });
       }
-      return tx.product.update({ where: { id }, data: { ...data, sku: data.sku || null } });
+      const p = await tx.product.update({ where: { id }, data: { ...data, sku } });
+      // المقاسات تتبع تصنيف الأب ونوعه دائمًا
+      if (hasSizes) {
+        await tx.product.updateMany({ where: { parentId: id }, data: { categoryId: p.categoryId, kind: p.kind } });
+        // اسم المقاس = اسم الأب + المقاس («لاتيه وسط») فيبقى متسقًا بعد إعادة تسمية الأب
+        await tx.$executeRaw`UPDATE "Product" SET "name" = ${p.name} || ' ' || "sizeName",
+          "nameEn" = CASE WHEN ${p.nameEn}::text IS NULL THEN "nameEn" ELSE ${p.nameEn} || ' ' || "sizeCode" END
+          WHERE "parentId" = ${id}::uuid`;
+      }
+      await this.syncResaleRecipe(tx, id, kind, data.stockItemId ?? null);
+      return p;
     });
   }
 
@@ -192,7 +228,7 @@ export class MenuAdminController {
 
   @RequirePermission('menu.modifiers')
   @Post('modifier-groups')
-  createGroup(@CurrentAdmin() a: AdminContext, @Body() dto: ModifierGroupDto) {
+  async createGroup(@CurrentAdmin() a: AdminContext, @Body() dto: ModifierGroupDto) {
     this.checkGroup(dto);
     return this.prisma.modifierGroup.create({
       data: {
@@ -201,7 +237,7 @@ export class MenuAdminController {
         nameEn: dto.nameEn,
         minSelect: dto.minSelect,
         maxSelect: dto.maxSelect,
-        modifiers: { create: dto.modifiers.map(({ id: _id, ...m }) => m) },
+        modifiers: { create: await this.withModifierCodes(a, dto.modifiers.map(({ id: _id, ...m }) => m)) },
       },
       include: { modifiers: true },
     });
@@ -232,10 +268,14 @@ export class MenuAdminController {
       }
       for (const m of dto.modifiers) {
         const data = { name: m.name, nameEn: m.nameEn, price: m.price, isActive: m.isActive ?? true };
-        if (m.id && group.modifiers.some((o) => o.id === m.id)) {
-          await tx.modifier.update({ where: { id: m.id }, data });
+        const old = m.id ? group.modifiers.find((o) => o.id === m.id) : undefined;
+        if (old) {
+          keepCode(old.sku, m.sku);
+          const sku = old.sku ?? (await this.withModifierCodes(a, [m]))[0].sku;
+          await tx.modifier.update({ where: { id: m.id }, data: { ...data, sku } });
         } else {
-          await tx.modifier.create({ data: { ...data, groupId: id } });
+          const [withCode] = await this.withModifierCodes(a, [m]);
+          await tx.modifier.create({ data: { ...data, sku: withCode.sku, groupId: id } });
         }
       }
       return tx.modifierGroup.findUnique({ where: { id }, include: { modifiers: true } });
@@ -243,6 +283,68 @@ export class MenuAdminController {
   }
 
   // ───────────── أدوات ─────────────
+
+  private async skuTaken(a: AdminContext, sku: string) {
+    return (await this.prisma.product.count({ where: { companyId: a.companyId, sku } })) > 0;
+  }
+
+  /** المنتج الأب لمقاس: من نفس المنشأة، ليس هو نفسه مقاسًا، وله كود */
+  private async sizeParent(a: AdminContext, selfId: string | null, dto: ProductDto) {
+    if (!dto.parentId) return null;
+    if (dto.parentId === selfId) throw new BadRequestException('لا يكون المنتج مقاسًا لنفسه');
+    const parent = await this.prisma.product.findFirst({ where: { id: dto.parentId, companyId: a.companyId } });
+    if (!parent) throw new NotFoundException('المنتج الأب غير موجود');
+    if (parent.parentId) throw new BadRequestException('المنتج الأب لا يكون مقاسًا');
+    if (!parent.sku) throw new BadRequestException('أعطِ المنتج الأب كودًا أولًا');
+    if (parent.kind === 'RD') throw new BadRequestException('المقاسات للمنتجات المُحضّرة (FG)؛ المنتج الجاهز بأحجام مختلفة يُسجَّل منتجات منفصلة');
+    if (!dto.sizeName?.trim() || !dto.sizeCode) throw new BadRequestException('اسم المقاس ورمزه مطلوبان (مثل: وسط، M)');
+    return parent;
+  }
+
+  /** RD: صنف مخزون من نوع «منتج جاهز» يُخصم 1:1 */
+  private async checkStockItem(a: AdminContext, kind: string, stockItemId?: string | null) {
+    if (kind !== 'RD') return;
+    if (!stockItemId) throw new BadRequestException('المنتج الجاهز (RD) يحتاج صنف المخزون الذي يُخصم عند بيعه');
+    const item = await this.prisma.inventoryItem.findFirst({ where: { id: stockItemId, companyId: a.companyId } });
+    if (!item) throw new BadRequestException('صنف المخزون غير موجود');
+  }
+
+  private productData(dto: ProductDto, kind: string, parent: { id: string; categoryId: string; name: string; nameEn: string | null } | null) {
+    const { sku: _s, parentId: _p, ...rest } = dto;
+    return {
+      ...rest,
+      ...(parent ? {
+        name: `${parent.name} ${dto.sizeName!.trim()}`,
+        nameEn: parent.nameEn ? `${parent.nameEn} ${dto.sizeCode!.toUpperCase()}` : dto.nameEn,
+      } : {}),
+      kind,
+      shortName: dto.shortName?.trim() || null,
+      sapCode: dto.sapCode?.trim() || null,
+      stockItemId: kind === 'RD' ? dto.stockItemId ?? null : null,
+      parentId: parent?.id ?? null,
+      categoryId: parent?.categoryId ?? dto.categoryId,
+      sizeName: parent ? dto.sizeName!.trim() : null,
+      sizeCode: parent ? dto.sizeCode!.toUpperCase() : null,
+    };
+  }
+
+  /** وصفة المنتج الجاهز = صنف المخزون نفسه بكمية 1، فيعمل خصم المخزون والتكلفة كما في أي وصفة */
+  private async syncResaleRecipe(tx: Prisma.TransactionClient, productId: string, kind: string, stockItemId: string | null) {
+    if (kind !== 'RD' || !stockItemId) return;
+    await tx.recipeLine.deleteMany({ where: { productId } });
+    await tx.recipeLine.create({ data: { productId, itemId: stockItemId, quantity: '1' } });
+  }
+
+  /** كود MD- لكل إضافة بلا كود (أو التحقق من الكود اليدوي) */
+  private async withModifierCodes<T extends { sku?: string }>(a: AdminContext, mods: T[]) {
+    const taken = async (c: string) => (await this.prisma.modifier.count({ where: { sku: c, group: { companyId: a.companyId } } })) > 0;
+    const out: (T & { sku: string })[] = [];
+    for (const m of mods) {
+      const sku = m.sku?.trim() ? checkCode(m.sku, 'MD') : await nextCode(this.prisma, a.companyId, 'MD', taken);
+      out.push({ ...m, sku });
+    }
+    return out;
+  }
 
   private checkGroup(dto: ModifierGroupDto) {
     if (dto.minSelect > dto.maxSelect) throw new BadRequestException('الحد الأدنى أكبر من الحد الأقصى');

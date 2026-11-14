@@ -95,7 +95,7 @@ export default function PurchaseImport({ items, suppliers, branches, existing, c
     });
     hr.height = 30;
     ws.getRow(2).height = 32;
-    const raw = items.filter((i) => i.isActive && i.type === 'RAW');
+    const raw = items.filter((i) => i.isActive && i.type !== 'PREPARED');
     const s = suppliers.find((x) => x.isActive) ?? suppliers[0];
     const b = branches[0];
     const today = new Date().toISOString().slice(0, 10);
@@ -181,7 +181,7 @@ export default function PurchaseImport({ items, suppliers, branches, existing, c
           else inv.errors.push(`سطر ${rowNo}: الوحدة "${unitText}" لا تطابق وحدات "${it.name}" (${[it.purchaseUnit, it.baseUnit].filter(Boolean).join(' أو ')})`);
         }
         if (!it) inv.errors.push(`سطر ${rowNo}: الصنف "${itemText}" غير موجود`);
-        else if (it.type !== 'RAW') inv.errors.push(`سطر ${rowNo}: "${it.name}" صنف مُحضّر لا يُشترى`);
+        else if (it.type === 'PREPARED') inv.errors.push(`سطر ${rowNo}: "${it.name}" صنف مُحضّر لا يُشترى`);
         if (!(Number(qty) > 0)) inv.errors.push(`سطر ${rowNo}: كمية غير صالحة`);
         if (price === '' || Number(price) < 0) inv.errors.push(`سطر ${rowNo}: سعر غير صالح`);
         if (rate !== 15 && rate !== 0) inv.errors.push(`سطر ${rowNo}: نسبة الضريبة ${vatText} غير مدعومة (15 أو 0)`);

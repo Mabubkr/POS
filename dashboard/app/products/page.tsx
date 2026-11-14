@@ -20,12 +20,30 @@ interface Form {
   isActive: boolean;
   modifierGroupIds: string[];
   imageUrl: string | null;
+  kind: 'FG' | 'RD';
+  shortName: string;
+  sapCode: string;
+  stockItemId: string;
+  // مقاس تحت منتج أب
+  parentId: string | null;
+  sizeName: string;
+  sizeCode: string;
+  // مقاسات المنتج الأب (تُحفظ معه)
+  sizes: SizeRow[];
 }
+interface SizeRow { id?: string; sizeName: string; sizeCode: string; price: string; isActive: boolean }
+interface StockOpt { id: string; name: string; sku: string | null; type: string; isActive: boolean }
+
+/** اقتراحات المقاسات الشائعة ورموزها */
+const SIZE_PRESETS: [string, string][] = [['صغير', 'S'], ['وسط', 'M'], ['كبير', 'L']];
 
 const emptyForm = (categoryId = ''): Form => ({
   categoryId, name: '', nameEn: '', description: '', sku: '', price: '', kitchenStation: '', calories: '',
   sortOrder: '0', isActive: true, modifierGroupIds: [], imageUrl: null,
+  kind: 'FG', shortName: '', sapCode: '', stockItemId: '', parentId: null, sizeName: '', sizeCode: '', sizes: [],
 });
+
+const sizesOf = (all: Product[], id: string) => all.filter((x) => x.parentId === id).sort((a, b) => a.sortOrder - b.sortOrder || a.price - b.price);
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -36,6 +54,7 @@ export default function ProductsPage() {
   const [search, setSearch] = useState('');
   const [showInactive, setShowInactive] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
+  const [stockItems, setStockItems] = useState<StockOpt[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -52,21 +71,28 @@ export default function ProductsPage() {
       setError((e as Error).message);
     }
     api<Branch[]>('/admin/branches').then(setBranches).catch(() => undefined);
+    api<StockOpt[]>('/admin/inventory/items').then(setStockItems).catch(() => undefined);
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
   const catName = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c.name])), [categories]);
-  const visible = products.filter((p) =>
+  // المقاسات تظهر داخل منتجها الأب لا في الشبكة
+  const visible = products.filter((p) => !p.parentId &&
     (showInactive || p.isActive) &&
     (!filterCat || p.categoryId === filterCat) &&
-    (!search || p.name.includes(search) || (p.nameEn ?? '').toLowerCase().includes(search.toLowerCase()) || p.sku === search),
+    (!search || p.name.includes(search) || (p.nameEn ?? '').toLowerCase().includes(search.toLowerCase())
+      || (!!p.sku && p.sku.includes(search.toUpperCase())) || p.sapCode === search
+      || products.some((c) => c.parentId === p.id && !!c.sku && c.sku === search.toUpperCase())),
   );
 
   const edit = (p: Product) => setForm({
     id: p.id, categoryId: p.categoryId, name: p.name, nameEn: p.nameEn ?? '', description: p.description ?? '',
     sku: p.sku ?? '', price: toRiyals(p.price), kitchenStation: p.kitchenStation ?? '', calories: p.calories != null ? String(p.calories) : '', sortOrder: String(p.sortOrder),
     isActive: p.isActive, modifierGroupIds: p.modifierGroupIds, imageUrl: p.imageUrl,
+    kind: p.kind ?? 'FG', shortName: p.shortName ?? '', sapCode: p.sapCode ?? '', stockItemId: p.stockItemId ?? '',
+    parentId: p.parentId, sizeName: p.sizeName ?? '', sizeCode: p.sizeCode ?? '',
+    sizes: sizesOf(products, p.id).map((z) => ({ id: z.id, sizeName: z.sizeName ?? '', sizeCode: z.sizeCode ?? '', price: toRiyals(z.price), isActive: z.isActive })),
   });
 
   return (
@@ -94,18 +120,25 @@ export default function ProductsPage() {
       {!categories.length && <p className="muted">ابدأ بإضافة تصنيف من صفحة التصنيفات.</p>}
 
       <div className="product-grid">
-        {visible.map((p) => (
+        {visible.map((p) => {
+          const sizes = sizesOf(products, p.id).filter((z) => z.isActive);
+          return (
           <button key={p.id} className={`product-card ${p.isActive ? '' : 'inactive'}`} onClick={() => edit(p)}>
             <div className="product-img">
               {p.imageUrl ? <img src={imageSrc(p.imageUrl)!} alt="" /> : <span className="placeholder" aria-hidden>{p.name.trim().charAt(0)}</span>}
             </div>
             <div className="product-info">
               <strong>{p.name}</strong>
-              <span className="muted small">{catName[p.categoryId]}{p.isActive ? '' : ' · موقوف'}</span>
-              <span className="price">{sar(p.price)}</span>
+              <span className="muted small">
+                <span className="mono">{p.sku}</span> · {catName[p.categoryId]}{p.kind === 'RD' ? ' · جاهز' : ''}{p.isActive ? '' : ' · موقوف'}
+              </span>
+              <span className="price">
+                {sizes.length ? `${sizes.map((z) => z.sizeCode).join(' / ')} · ${sar(Math.min(...sizes.map((z) => z.price)))}+` : sar(p.price)}
+              </span>
             </div>
           </button>
-        ))}
+          );
+        })}
       </div>
 
       {form && (
@@ -115,6 +148,9 @@ export default function ProductsPage() {
           categories={categories}
           groups={groups}
           branches={branches}
+          products={products}
+          stockItems={stockItems}
+          onOpen={edit}
           product={products.find((p) => p.id === form.id)}
           onClose={() => setForm(null)}
           onSaved={load}
@@ -124,12 +160,15 @@ export default function ProductsPage() {
   );
 }
 
-function ProductModal({ form, setForm, categories, groups, branches, product, onClose, onSaved }: {
+function ProductModal({ form, setForm, categories, groups, branches, products, stockItems, onOpen, product, onClose, onSaved }: {
   form: Form;
   setForm: (f: Form) => void;
   categories: Category[];
   groups: ModifierGroup[];
   branches: Branch[];
+  products: Product[];
+  stockItems: StockOpt[];
+  onOpen: (p: Product) => void;
   product?: Product;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -149,9 +188,20 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
 
   async function save() {
     setError(null);
+    const sizeRows = form.sizes.filter((z) => z.id || z.sizeName.trim() || z.price);
     if (!form.name.trim()) return setError('اسم المنتج مطلوب');
     if (!form.categoryId) return setError('اختر التصنيف');
-    if (form.price === '' || isNaN(parseFloat(form.price))) return setError('السعر مطلوب');
+    for (const z of sizeRows) {
+      if (!z.sizeName.trim() || !/^[A-Za-z0-9]{1,4}$/.test(z.sizeCode) || z.price === '' || isNaN(parseFloat(z.price))) {
+        return setError('أكمل كل مقاس: الاسم، الرمز (حرف أو رقم إنجليزي مثل S)، والسعر');
+      }
+    }
+    if (new Set(sizeRows.map((z) => z.sizeCode.toUpperCase())).size !== sizeRows.length) return setError('رمز المقاس مكرر');
+    const activeSizes = sizeRows.filter((z) => z.isActive);
+    // المنتج ذو المقاسات لا يُباع بنفسه: سعره المرجعي أقل سعر مقاس
+    const price = activeSizes.length ? String(Math.min(...activeSizes.map((z) => parseFloat(z.price)))) : form.price;
+    if (price === '' || isNaN(parseFloat(price))) return setError('السعر مطلوب');
+    if (form.kind === 'RD' && !form.stockItemId) return setError('اختر صنف المخزون الذي يُخصم عند بيع المنتج الجاهز');
     setBusy(true);
     try {
       const body = {
@@ -160,7 +210,12 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
         nameEn: form.nameEn.trim() || undefined,
         description: form.description.trim() || undefined,
         sku: form.sku.trim() || undefined,
-        price: toHalalas(form.price),
+        price: toHalalas(price),
+        kind: form.parentId ? undefined : form.kind,
+        shortName: form.shortName.trim() || undefined,
+        sapCode: form.sapCode.trim() || undefined,
+        stockItemId: form.kind === 'RD' ? form.stockItemId : null,
+        ...(form.parentId ? { sizeName: form.sizeName.trim(), sizeCode: form.sizeCode } : {}),
         kitchenStation: form.kitchenStation.trim() || undefined,
         calories: form.calories.trim() ? Math.max(0, parseInt(form.calories) || 0) : null,
         sortOrder: parseInt(form.sortOrder) || 0,
@@ -174,6 +229,22 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
         const fd = new FormData();
         fd.append('file', file);
         await api(`/admin/menu/products/${saved.id}/image`, { method: 'POST', body: fd });
+      }
+      // المقاسات: منتجات تابعة لها كودها (كود الأب + الرمز) ووصفتها وسعرها
+      for (const [i, z] of sizeRows.entries()) {
+        const child = products.find((x) => x.id === z.id);
+        const sizeBody = {
+          categoryId: form.categoryId, name: form.name.trim(), price: toHalalas(z.price), parentId: saved.id,
+          sizeName: z.sizeName.trim(), sizeCode: z.sizeCode.toUpperCase(), sortOrder: i, isActive: z.isActive,
+          ...(child ? {
+            description: child.description ?? undefined, kitchenStation: child.kitchenStation ?? undefined, calories: child.calories ?? null,
+            shortName: child.shortName ?? undefined, sapCode: child.sapCode ?? undefined,
+          } : { modifierGroupIds: [] }),
+        };
+        if (!child) await post('/admin/menu/products', sizeBody);
+        else if (child.price !== sizeBody.price || child.sizeName !== sizeBody.sizeName || child.isActive !== z.isActive || child.sortOrder !== i) {
+          await put(`/admin/menu/products/${child.id}`, sizeBody);
+        }
       }
       await onSaved();
       onClose();
@@ -207,7 +278,7 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
 
   return (
     <Modal
-      title={form.id ? `تعديل: ${form.name}` : 'منتج جديد'}
+      title={form.parentId ? `مقاس: ${form.name}` : form.id ? `تعديل: ${form.name}` : 'منتج جديد'}
       onClose={onClose}
       footer={
         <>
@@ -235,18 +306,62 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
           <label>الاسم بالعربية *<input value={form.name} onChange={(e) => set('name', e.target.value)} /></label>
           <label>الاسم بالإنجليزية<input value={form.nameEn} dir="ltr" onChange={(e) => set('nameEn', e.target.value)} /></label>
           <div className="row-2">
-            <label>التصنيف *
-              <select value={form.categoryId} onChange={(e) => set('categoryId', e.target.value)}>
-                <option value="">— اختر —</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.isActive ? '' : ' (موقوف)'}</option>)}
-              </select>
-            </label>
-            <label>السعر شامل الضريبة (ر.س) *
-              <input type="number" min="0" step="0.01" value={form.price} dir="ltr" onChange={(e) => set('price', e.target.value)} />
-            </label>
+            {form.parentId ? (
+              <label>المقاس
+                <span className="row-2">
+                  <input value={form.sizeName} onChange={(e) => set('sizeName', e.target.value)} />
+                  <input value={form.sizeCode} dir="ltr" readOnly title="رمز المقاس جزء من الكود الثابت" />
+                </span>
+              </label>
+            ) : (
+              <label>التصنيف *
+                <select value={form.categoryId} onChange={(e) => set('categoryId', e.target.value)}>
+                  <option value="">— اختر —</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.isActive ? '' : ' (موقوف)'}</option>)}
+                </select>
+              </label>
+            )}
+            {form.sizes.some((z) => z.isActive && (z.id || z.sizeName)) ? (
+              <label>السعر<input value="حسب المقاس — أدناه" disabled /></label>
+            ) : (
+              <label>السعر شامل الضريبة (ر.س) *
+                <input type="number" min="0" step="0.01" value={form.price} dir="ltr" onChange={(e) => set('price', e.target.value)} />
+              </label>
+            )}
           </div>
           <div className="row-2">
-            <label>رمز الصنف (SKU)<input value={form.sku} dir="ltr" onChange={(e) => set('sku', e.target.value)} /></label>
+            <label>الكود
+              {form.id && form.sku
+                ? <input value={form.sku} dir="ltr" readOnly title="الكود ثابت لا يتغير ولا يُعاد استخدامه" />
+                : <input value={form.sku} dir="ltr" placeholder={`تلقائي ${form.kind}-0001`} onChange={(e) => set('sku', e.target.value.toUpperCase())} />}
+            </label>
+            <label>الاسم المختصر للإيصال
+              <input value={form.shortName} maxLength={24} placeholder={form.name.slice(0, 24)} onChange={(e) => set('shortName', e.target.value)} />
+            </label>
+          </div>
+          {!form.parentId && (
+            <div className="row-2">
+              <label>نوع المنتج
+                <select value={form.kind} disabled={form.sizes.length > 0} onChange={(e) => set('kind', e.target.value as Form['kind'])}>
+                  <option value="FG">FG · مُحضّر بوصفة (مشروبات، أطباق)</option>
+                  <option value="RD">RD · جاهز يُباع كما هو (مياه، معجنات جاهزة)</option>
+                </select>
+              </label>
+              {form.kind === 'RD' ? (
+                <label>صنف المخزون الذي يُخصم (1 لكل بيع) *
+                  <select value={form.stockItemId} onChange={(e) => set('stockItemId', e.target.value)}>
+                    <option value="">— اختر —</option>
+                    {stockItems.filter((i) => i.type !== 'PREPARED' && (i.isActive || i.id === form.stockItemId))
+                      .sort((a, b) => Number(b.type === 'RESALE') - Number(a.type === 'RESALE'))
+                      .map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
+                  </select>
+                </label>
+              ) : (
+                <label>رقم الصنف في SAP<input value={form.sapCode} dir="ltr" placeholder="يُربط عند تفعيل SAP" onChange={(e) => set('sapCode', e.target.value)} /></label>
+              )}
+            </div>
+          )}
+          <div className="row-2">
             <label>قسم المطبخ
               <input value={form.kitchenStation} list="stations" placeholder="مثل: مشويات" onChange={(e) => set('kitchenStation', e.target.value)} />
             </label>
@@ -266,7 +381,21 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
         </div>
       </div>
 
-      <h3>مجموعات الإضافات</h3>
+      {!form.parentId && form.kind === 'FG' && (
+        <SizesEditor rows={form.sizes} parentCode={form.sku} onChange={(sizes) => set('sizes', sizes)}
+          onOpen={(id) => { const c = products.find((x) => x.id === id); if (c) onOpen(c); }} />
+      )}
+      {form.parentId && (() => {
+        const parent = products.find((x) => x.id === form.parentId);
+        return parent && (
+          <p className="muted small">
+            مقاس من <button className="btn ghost small" onClick={() => onOpen(parent)}>{parent.name}</button> —
+            التصنيف يتبع المنتج الأب، وإضافاته تظهر مع كل مقاساته. الوصفة لكل مقاس من صفحة الوصفات.
+          </p>
+        );
+      })()}
+
+      <h3>{form.parentId ? 'إضافات خاصة بهذا المقاس' : 'مجموعات الإضافات'}</h3>
       {groups.length ? (
         <div className="chips">
           {groups.map((g) => (
@@ -284,6 +413,60 @@ function ProductModal({ form, setForm, categories, groups, branches, product, on
         <option value="مشويات" /><option value="مقلي" /><option value="مشروبات" /><option value="حلويات" /><option value="سلطات" />
       </datalist>
     </Modal>
+  );
+}
+
+/** مقاسات المنتج: كل مقاس منتج مستقل بكوده (FG-0101-M) ووصفته وسعره، ويختاره الكاشير بعد المنتج */
+function SizesEditor({ rows, parentCode, onChange, onOpen }: {
+  rows: SizeRow[]; parentCode: string; onChange: (r: SizeRow[]) => void; onOpen: (id: string) => void;
+}) {
+  const setRow = (i: number, patch: Partial<SizeRow>) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const used = new Set(rows.map((r) => r.sizeCode.toUpperCase()));
+  const nextPreset = SIZE_PRESETS.find(([n, c]) => !used.has(c) && !rows.some((r) => r.sizeName === n));
+  const add = () => onChange([...rows, { sizeName: nextPreset?.[0] ?? '', sizeCode: nextPreset?.[1] ?? '', price: '', isActive: true }]);
+  return (
+    <>
+      <h3>المقاسات</h3>
+      {rows.length === 0 ? (
+        <p className="muted small">
+          بدون مقاسات يُباع المنتج بسعر واحد. أضف مقاسات (صغير/وسط/كبير) إن اختلف السعر أو الوصفة،
+          فيظهر المنتج في الكاشير مرة واحدة ويُختار المقاس عند الطلب.{' '}
+          <button className="btn small" onClick={() => onChange(SIZE_PRESETS.map(([n, c]) => ({ sizeName: n, sizeCode: c, price: '', isActive: true })))}>
+            صغير / وسط / كبير
+          </button>{' '}
+          <button className="btn ghost small" onClick={add}>مقاس واحد</button>
+        </p>
+      ) : (
+        <table>
+          <thead><tr><th>المقاس</th><th>الرمز</th><th>الكود</th><th>السعر (ر.س)</th><th>متاح</th><th></th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.id ?? `new-${i}`} className={r.isActive ? '' : 'dim'}>
+                <td><input value={r.sizeName} maxLength={20} placeholder="وسط" onChange={(e) => setRow(i, { sizeName: e.target.value })} /></td>
+                <td>
+                  <input className="narrow" dir="ltr" value={r.sizeCode} maxLength={4} readOnly={!!r.id} placeholder="M"
+                    title={r.id ? 'الرمز جزء من الكود الثابت' : 'حرف أو رقم إنجليزي'} onChange={(e) => setRow(i, { sizeCode: e.target.value.toUpperCase() })} />
+                </td>
+                <td className="mono small">{parentCode ? `${parentCode}-${r.sizeCode || '?'}` : 'بعد الحفظ'}</td>
+                <td><input className="narrow" type="number" min="0" step="0.01" dir="ltr" value={r.price} onChange={(e) => setRow(i, { price: e.target.value })} /></td>
+                <td><input type="checkbox" checked={r.isActive} onChange={(e) => setRow(i, { isActive: e.target.checked })} /></td>
+                <td className="row-actions">
+                  {r.id
+                    ? <button className="btn ghost small" onClick={() => onOpen(r.id!)} title="أسعار الفروع، الإضافات الخاصة، الاسم المختصر">تفاصيل</button>
+                    : <button className="btn ghost small" onClick={() => onChange(rows.filter((_, k) => k !== i))} aria-label="حذف">✕</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rows.length > 0 && (
+        <p className="muted small">
+          <button className="btn small" onClick={add}>+ مقاس</button>{' '}
+          المقاس المحفوظ لا يُحذف (له مبيعات)، بل يُوقف. الوصفة لكل مقاس من صفحة الوصفات بعد الحفظ.
+        </p>
+      )}
+    </>
   );
 }
 
