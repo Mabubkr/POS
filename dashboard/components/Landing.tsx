@@ -31,6 +31,32 @@ const FAQ = [
   ['هل أستطيع التجربة قبل الالتزام؟', 'نعم. اطلب النسخة التجريبية وستحصل على مقهى تجريبي جاهز بالبيانات تجرّب عليه كل الشاشات.'],
 ];
 
+/** عدّاد يصعد من صفر عند دخول العنصر للعرض (مرة واحدة)، ويعرض القيمة النهائية فورًا لمن يفضّل تقليل الحركة */
+function CountUp({ to, ms = 1200 }: { to: number; ms?: number }) {
+  const ref = useRef<HTMLElement>(null);
+  const [v, setV] = useState(to);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return;
+    setV(0);
+    let raf = 0;
+    const io = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      io.disconnect();
+      const t0 = performance.now();
+      const tick = (t: number) => {
+        const p = Math.min(1, (t - t0) / ms);
+        setV(Math.round(to * (1 - Math.pow(1 - p, 3))));
+        if (p < 1) raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    }, { threshold: 0.6 });
+    io.observe(el);
+    return () => { io.disconnect(); cancelAnimationFrame(raf); };
+  }, [to, ms]);
+  return <b ref={ref}>{v.toLocaleString('en-US')}</b>;
+}
+
 function MockDashboard() {
   const bars = [38, 52, 44, 66, 58, 80, 72, 90, 76, 100, 84, 70];
   return (
@@ -58,7 +84,7 @@ function MockDashboard() {
 function MockCashier() {
   return (
     <div className="lp-pad" aria-hidden>
-      <div className="lp-pad-head"><span>الكاشير</span><b className="off">● دون اتصال — 3 طلبات بانتظار الإرسال</b></div>
+      <div className="lp-pad-head"><span>الكاشير</span><b className="off"><i className="lp-dot" /> دون اتصال — 3 طلبات بانتظار الإرسال</b></div>
       <div className="lp-pad-grid">
         {['لاتيه', 'أمريكانو', 'كابتشينو', 'موكا', 'شاي كرك', 'كرواسون'].map((p) => <div key={p}>{p}</div>)}
       </div>
@@ -131,32 +157,55 @@ function ContactForm() {
 export default function Landing() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState<number | null>(0);
+  const [menu, setMenu] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     document.title = 'زمام — نظام نقاط البيع وإدارة الفروع';
     // الرابط المباشر لقسم (مثل /#contact): الصفحة تُرسم بعد التحميل فنمرّر يدويًا
     if (window.location.hash) setTimeout(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView(), 50);
+    // لون شريط المتصفح على الجوال بلون الهوية
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const made = !meta;
+    if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta); }
+    const prev = meta.content;
+    meta.content = '#0f6b4c';
     const on = () => setScrolled(window.scrollY > 8);
     on();
     window.addEventListener('scroll', on, { passive: true });
-    return () => window.removeEventListener('scroll', on);
+    // ظهور تدريجي للعناصر عند التمرير (مرة واحدة). بلا JS أو مع تقليل الحركة يبقى كل شيء ظاهرًا
+    const el = root.current;
+    let io: IntersectionObserver | undefined;
+    if (el && 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.classList.add('lp-js');
+      io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('is-visible'); io?.unobserve(e.target); } }), { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+      el.querySelectorAll('[data-reveal]').forEach((n) => io!.observe(n));
+    }
+    return () => {
+      window.removeEventListener('scroll', on);
+      io?.disconnect();
+      el?.classList.remove('lp-js');
+      if (made) meta?.remove(); else if (meta) meta.content = prev;
+    };
   }, []);
 
   return (
-    <div className="lp">
+    <div className="lp" ref={root}>
       <header className={`lp-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="lp-wrap lp-nav-in">
           <a href="#top" className="lp-logo"><span aria-hidden>☕</span> زمام</a>
-          <nav aria-label="أقسام الصفحة">
+          <nav aria-label="أقسام الصفحة" id="lp-menu" className={menu ? 'open' : ''} onClick={() => setMenu(false)}>
             <a href="#features">المزايا</a>
             <a href="#cashier">الكاشير</a>
             <a href="#franchise">الامتياز</a>
             <a href="#how">كيف يعمل</a>
             <a href="#faq">أسئلة شائعة</a>
             <a href="#contact">تواصل معنا</a>
+            <Link href="/login" className="lp-menu-login">تسجيل الدخول</Link>
           </nav>
           <div className="lp-nav-cta">
             <Link href="/login" className="lp-btn ghost">تسجيل الدخول</Link>
             <Link href="/demo" className="lp-btn primary">جرّب مجانًا</Link>
+            <button className="lp-burger" aria-label="القائمة" aria-expanded={menu} aria-controls="lp-menu" onClick={() => setMenu(!menu)}><i /><i /><i /></button>
           </div>
         </div>
       </header>
@@ -165,17 +214,17 @@ export default function Landing() {
         <section className="lp-hero">
           <div className="lp-wrap lp-hero-in">
             <div className="lp-hero-text">
-              <span className="lp-pill">نظام نقاط البيع للمقاهي وسلاسل الفروع</span>
-              <h1>أدِر كل فروعك من مكان واحد، وبِع حتى لو انقطع الإنترنت</h1>
-              <p>كاشير سريع للدرايف ثرو والمقهى، ومخزون وتكلفة وفوترة إلكترونية وتقارير، ولوحة واحدة تجمع الفروع المملوكة وفروع الامتياز.</p>
-              <div className="lp-cta">
+              <span className="lp-pill lp-in" style={{ '--d': '0ms' } as React.CSSProperties}>نظام نقاط البيع للمقاهي وسلاسل الفروع</span>
+              <h1 className="lp-in" style={{ '--d': '70ms' } as React.CSSProperties}>أدِر كل فروعك من مكان واحد، وبِع حتى لو انقطع الإنترنت</h1>
+              <p className="lp-in" style={{ '--d': '140ms' } as React.CSSProperties}>كاشير سريع للدرايف ثرو والمقهى، ومخزون وتكلفة وفوترة إلكترونية وتقارير، ولوحة واحدة تجمع الفروع المملوكة وفروع الامتياز.</p>
+              <div className="lp-cta lp-in" style={{ '--d': '210ms' } as React.CSSProperties}>
                 <Link href="/demo" className="lp-btn primary big">ابدأ التجربة المجانية</Link>
                 <Link href="/login" className="lp-btn outline big">تسجيل الدخول</Link>
               </div>
-              <ul className="lp-trust">
-                <li>✓ متوافق مع هيئة الزكاة والضريبة والجمارك</li>
-                <li>✓ مُختبر لشبكات حتى 500 فرع</li>
-                <li>✓ واجهة عربية بالكامل</li>
+              <ul className="lp-trust lp-in" style={{ '--d': '280ms' } as React.CSSProperties}>
+                <li>متوافق مع هيئة الزكاة والضريبة والجمارك</li>
+                <li>مُختبر لشبكات حتى 500 فرع</li>
+                <li>واجهة عربية بالكامل</li>
               </ul>
             </div>
             <MockDashboard />
@@ -184,10 +233,10 @@ export default function Landing() {
 
         <section className="lp-stats" aria-label="أرقام">
           <div className="lp-wrap lp-stats-in">
-            <div><b>500</b><span>فرع تتحمله الشبكة</span></div>
-            <div><b>46</b><span>تقريرًا جاهزًا</span></div>
-            <div><b>0</b><span>طلب يضيع عند انقطاع الإنترنت</span></div>
-            <div><b>ثوانٍ</b><span>لتقرير شهر كامل لكل الفروع</span></div>
+            <div data-reveal><CountUp to={500} /><span>فرع تتحمله الشبكة</span></div>
+            <div data-reveal style={{ '--d': '80ms' } as React.CSSProperties}><CountUp to={46} /><span>تقريرًا جاهزًا</span></div>
+            <div data-reveal style={{ '--d': '160ms' } as React.CSSProperties}><CountUp to={0} /><span>طلب يضيع عند انقطاع الإنترنت</span></div>
+            <div data-reveal style={{ '--d': '240ms' } as React.CSSProperties}><b>ثوانٍ</b><span>لتقرير شهر كامل لكل الفروع</span></div>
           </div>
         </section>
 
@@ -196,8 +245,8 @@ export default function Landing() {
             <h2>كل ما تحتاجه سلسلة فروع في نظام واحد</h2>
             <p className="lp-sub">من نقطة البيع إلى القيد المحاسبي، بلا برامج منفصلة تحتاج ربطها ببعضها.</p>
             <div className="lp-grid">
-              {FEATURES.map(([ic, t, d]) => (
-                <article key={t} className="lp-card">
+              {FEATURES.map(([ic, t, d], i) => (
+                <article key={t} className="lp-card" data-reveal style={{ '--d': `${(i % 3) * 70}ms` } as React.CSSProperties}>
                   <span className="lp-ic" aria-hidden>{ic}</span>
                   <h3>{t}</h3>
                   <p>{d}</p>
@@ -209,8 +258,8 @@ export default function Landing() {
 
         <section id="cashier" className="lp-sec alt">
           <div className="lp-wrap lp-split">
-            <MockCashier />
-            <div>
+            <div data-reveal="start"><MockCashier /></div>
+            <div data-reveal="end">
               <h2>كاشير مصمم لساعات الذروة</h2>
               <p className="lp-sub left">شاشة واضحة وأزرار كبيرة، وإيصال مطبوع بالعربية والإنجليزية. الموظفون يدخلون برمز PIN خاص بكل منهم.</p>
               <ul className="lp-list">
@@ -226,7 +275,7 @@ export default function Landing() {
 
         <section id="franchise" className="lp-sec">
           <div className="lp-wrap lp-split rev">
-            <div>
+            <div data-reveal="start">
               <h2>مملوك وامتياز، بلا خلط في الحسابات</h2>
               <p className="lp-sub left">كل فرع له مالك بتاريخ بداية ونهاية، فتبقى فواتير الأيام السابقة باسم مالكها حتى لو بيع الفرع لاحقًا.</p>
               <ul className="lp-list">
@@ -236,7 +285,7 @@ export default function Landing() {
                 <li><b>رؤية مقيّدة</b>: مستخدم شركة الامتياز لا يرى إلا فروعه.</li>
               </ul>
             </div>
-            <div className="lp-fee" aria-hidden>
+            <div className="lp-fee" aria-hidden data-reveal="end">
               <div className="lp-fee-h">كشف مستحقات — أكتوبر</div>
               {[['مبيعات قبل الضريبة', '412,300'], ['الإتاوة (نسبة)', '20,615'], ['الدعاية (نسبة)', '8,246'], ['الضريبة على المستحقات', '4,329']].map(([a, b]) => (
                 <div key={a} className="lp-fee-r"><span>{a}</span><b>{b}</b></div>
@@ -250,9 +299,10 @@ export default function Landing() {
         <section id="how" className="lp-sec alt">
           <div className="lp-wrap">
             <h2>تبدأ في ثلاث خطوات</h2>
+            <p className="lp-sub">من الإعداد إلى أول عملية بيع في يوم واحد.</p>
             <div className="lp-steps">
-              {STEPS.map(([n, t, d]) => (
-                <div key={n} className="lp-step"><span>{n}</span><h3>{t}</h3><p>{d}</p></div>
+              {STEPS.map(([n, t, d], i) => (
+                <div key={n} className="lp-step" data-reveal style={{ '--d': `${i * 90}ms` } as React.CSSProperties}><span>{n}</span><h3>{t}</h3><p>{d}</p></div>
               ))}
             </div>
           </div>
@@ -261,10 +311,11 @@ export default function Landing() {
         <section id="faq" className="lp-sec">
           <div className="lp-wrap lp-faq">
             <h2>أسئلة شائعة</h2>
+            <p className="lp-sub">إجابات سريعة عن أكثر ما يُسأل عنه.</p>
             {FAQ.map(([q, a], i) => (
               <div key={q} className={`lp-q ${open === i ? 'open' : ''}`}>
-                <button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>{q}<span aria-hidden>{open === i ? '−' : '+'}</span></button>
-                {open === i && <p>{a}</p>}
+                <button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>{q}<span aria-hidden>+</span></button>
+                <div className="lp-a"><div><p>{a}</p></div></div>
               </div>
             ))}
           </div>
@@ -290,8 +341,8 @@ export default function Landing() {
             <h2>جرّب النظام على مقهى تجريبي جاهز</h2>
             <p>سجّل في دقيقة، وتصفّح المنيو والتقارير والمخزون ببيانات حقيقية الشكل.</p>
             <div className="lp-cta center">
-              <Link href="/demo" className="lp-btn light big">ابدأ التجربة المجانية</Link>
-              <Link href="/login" className="lp-btn ghost-light big">لدي حساب</Link>
+              <Link href="/demo" className="lp-btn light huge">ابدأ التجربة المجانية</Link>
+              <Link href="/login" className="lp-link-light">لدي حساب؟ سجّل الدخول</Link>
             </div>
           </div>
         </section>
