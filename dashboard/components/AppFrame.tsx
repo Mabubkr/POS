@@ -94,6 +94,12 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => { setAuthed(!!getToken()); }, [path]);
   const landing = path === '/' && authed === false;
   const bare = landing || path === '/login' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
+  // الصفحات العامة (التعريفية، الدخول، التجربة، إدارة المنصة) لا تحمل شعار أي شركة: أيقونة المتصفح لشعار الشركة داخل حسابها فقط
+  useEffect(() => {
+    if (!bare) return;
+    document.querySelector('link[rel="icon"]')?.remove();
+    document.title = 'زمام';
+  }, [bare, path]);
   const [session, setSession] = useState<Session | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rail, setRail] = useState(false);

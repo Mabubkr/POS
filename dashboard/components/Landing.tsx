@@ -10,7 +10,7 @@ const FEATURES = [
   ['🧾', 'فوترة إلكترونية (ZATCA)', 'فواتير مبسطة بـ QR وإشعارات دائنة للمرتجعات، مع متابعة الإرسال للهيئة من شاشة واحدة.'],
   ['🏪', 'كل الفروع في لوحة واحدة', 'مبيعات اللحظة، مقارنة الفروع والمناطق، وصلاحيات تحدد ما يراه كل مدير ومشرف.'],
   ['📊', '46 تقريرًا جاهزًا', 'الأصناف، الكاشير، طرق الدفع، الخصومات، الربحية، وقت الخدمة، والإقفال. تصدير Excel وطباعة.'],
-  ['📦', 'مخزون وتكلفة تلقائيان', 'كل كوب يُباع يخصم البن والحليب والكوب بحسب الوصفة، وتعرف ربح كل منتج.'],
+  ['📦', 'مخزون وتكلفة تلقائيان', 'كل صنف يُباع يخصم مكوّناته بحسب الوصفة، من البن والحليب إلى اللحوم والخضار، وتعرف ربح كل منتج.'],
   ['🛒', 'مشتريات وموردون', 'فواتير الشراء والمرتجعات، سداد الموردين، الجرد والتحويل بين الفروع والهالك والتصنيع.'],
   ['🤝', 'إدارة الامتياز', 'مالك لكل فرع (مملوك أو شركة امتياز)، نقل ملكية بتاريخ نفاذ، وكشف مستحقات الإتاوة والدعاية.'],
   ['🚗', 'الدرايف ثرو ووقت الخدمة', 'نوع طلب مخصص للسيارات وقياس زمن الخدمة لكل طلب وفرع وفترة.'],
@@ -28,7 +28,7 @@ const FAQ = [
   ['هل يدعم الفروع المملوكة وفروع الامتياز معًا؟', 'نعم. لكل فرع مالك، وللشركات المُمتلِكة أرقامها الضريبية وفوترتها، ويمكن نقل فرع بين مالكين من تاريخ محدد دون المساس بما سبقه.'],
   ['على أي أجهزة يعمل الكاشير؟', 'على أجهزة iPad وأجهزة Windows، ولوحة التحكم تعمل من أي متصفح.'],
   ['كم فرعًا يتحمل النظام؟', 'صُمم واختُبر لشبكات تصل إلى 500 فرع: تقارير شهرية لكل الفروع في ثوانٍ، ومزامنة آلاف الطلبات المتزامنة.'],
-  ['هل أستطيع التجربة قبل الالتزام؟', 'نعم. اطلب النسخة التجريبية وستحصل على مقهى تجريبي جاهز بالبيانات تجرّب عليه كل الشاشات.'],
+  ['هل أستطيع التجربة قبل الالتزام؟', 'نعم. اطلب النسخة التجريبية وستحصل على منشأة تجريبية جاهزة بالبيانات تجرّب عليه كل الشاشات.'],
 ];
 
 /** عدّاد يصعد من صفر عند دخول العنصر للعرض (مرة واحدة)، ويعرض القيمة النهائية فورًا لمن يفضّل تقليل الحركة */
@@ -192,7 +192,7 @@ export default function Landing() {
     <div className="lp" ref={root}>
       <header className={`lp-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="lp-wrap lp-nav-in">
-          <a href="#top" className="lp-logo"><span aria-hidden>☕</span> زمام</a>
+          <a href="#top" className="lp-logo"><span aria-hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span> زمام</a>
           <nav aria-label="أقسام الصفحة" id="lp-menu" className={menu ? 'open' : ''} onClick={() => setMenu(false)}>
             <a href="#features">المزايا</a>
             <a href="#cashier">الكاشير</a>
@@ -214,9 +214,9 @@ export default function Landing() {
         <section className="lp-hero">
           <div className="lp-wrap lp-hero-in">
             <div className="lp-hero-text">
-              <span className="lp-pill lp-in" style={{ '--d': '0ms' } as React.CSSProperties}>نظام نقاط البيع للمقاهي وسلاسل الفروع</span>
+              <span className="lp-pill lp-in" style={{ '--d': '0ms' } as React.CSSProperties}>نظام نقاط البيع للمطاعم والمقاهي وسلاسل الفروع</span>
               <h1 className="lp-in" style={{ '--d': '70ms' } as React.CSSProperties}>أدِر كل فروعك من مكان واحد، وبِع حتى لو انقطع الإنترنت</h1>
-              <p className="lp-in" style={{ '--d': '140ms' } as React.CSSProperties}>كاشير سريع للدرايف ثرو والمقهى، ومخزون وتكلفة وفوترة إلكترونية وتقارير، ولوحة واحدة تجمع الفروع المملوكة وفروع الامتياز.</p>
+              <p className="lp-in" style={{ '--d': '140ms' } as React.CSSProperties}>كاشير سريع للصالة والسفري والدرايف ثرو وتطبيقات التوصيل، ومخزون وتكلفة وفوترة إلكترونية وتقارير، ولوحة واحدة تجمع الفروع المملوكة وفروع الامتياز.</p>
               <div className="lp-cta lp-in" style={{ '--d': '210ms' } as React.CSSProperties}>
                 <Link href="/demo" className="lp-btn primary big">ابدأ التجربة المجانية</Link>
                 <Link href="/login" className="lp-btn outline big">تسجيل الدخول</Link>
@@ -338,7 +338,7 @@ export default function Landing() {
 
         <section className="lp-final">
           <div className="lp-wrap">
-            <h2>جرّب النظام على مقهى تجريبي جاهز</h2>
+            <h2>جرّب النظام على منشأة تجريبية جاهزة</h2>
             <p>سجّل في دقيقة، وتصفّح المنيو والتقارير والمخزون ببيانات حقيقية الشكل.</p>
             <div className="lp-cta center">
               <Link href="/demo" className="lp-btn light huge">ابدأ التجربة المجانية</Link>
@@ -350,7 +350,7 @@ export default function Landing() {
 
       <footer className="lp-foot">
         <div className="lp-wrap lp-foot-in">
-          <span className="lp-logo"><span aria-hidden>☕</span> زمام</span>
+          <span className="lp-logo"><span aria-hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span> زمام</span>
           <span>© {new Date().getFullYear()} جميع الحقوق محفوظة</span>
           <span><Link href="/login">الدخول</Link> · <Link href="/demo">النسخة التجريبية</Link> · <a href="#contact">تواصل معنا</a></span>
         </div>

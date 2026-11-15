@@ -94,7 +94,7 @@ function MenuView() {
   if (failed) {
     return (
       <div className="qm-empty">
-        <div className="qm-empty-icon" aria-hidden>☕</div>
+        <div className="qm-empty-icon" aria-hidden>🍽️</div>
         <h1>{t.unavailable}</h1>
         <p>{t.unavailableHint}</p>
       </div>

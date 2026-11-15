@@ -7,7 +7,7 @@ import { api, post, saveSession, Session } from '../../lib/api';
 
 const POINTS = [
   ['كاشير يعمل دون إنترنت', 'يبيع ويطبع الفاتورة حتى لو انقطع الاتصال، ويرسل كل شيء عند عودته.'],
-  ['المخزون والتكلفة تلقائيًا', 'كل كوب يُباع يخصم البن والحليب والكوب، وتعرف ربح كل منتج.'],
+  ['المخزون والتكلفة تلقائيًا', 'كل صنف يُباع يخصم مكوّناته بحسب الوصفة، وتعرف ربح كل منتج.'],
   ['كل الفروع في لوحة واحدة', 'المبيعات والمشتريات والجرد والتحويل بين الفروع، وإقفال الشهر بثقة.'],
   ['فوترة إلكترونية', 'متوافقة مع متطلبات هيئة الزكاة والضريبة والجمارك.'],
 ];
@@ -56,8 +56,8 @@ function DemoForm() {
   return (
     <div className="demo-page">
       <section className="demo-pitch">
-        <span className="platform-mark" aria-hidden>☕</span>
-        <h1>جرّب نظام نقاط البيع على مقهى تجريبي جاهز</h1>
+        <span className="platform-mark" aria-hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span>
+        <h1>جرّب نظام نقاط البيع على منشأة تجريبية جاهزة</h1>
         <p className="lead">سجّل بياناتك وتدخل فورًا إلى نسخة تجريبية فيها فرعان ومنيو ومخزون ومشتريات ومبيعات 3 أسابيع، لتجرب كل شيء كأنك تديره. التجربة مجانية لمدة {days} يومًا.</p>
         <ul className="demo-points">
           {POINTS.map(([t, d]) => <li key={t}><strong>{t}</strong><span>{d}</span></li>)}
@@ -68,7 +68,7 @@ function DemoForm() {
       <form className="card demo-form" onSubmit={submit} noValidate={false}>
         <h2>افتح نسختك التجريبية</h2>
         {!enabled && <div className="warn-box">التسجيل متوقف حاليًا. تواصل معنا مباشرة.</div>}
-        <label>اسم المنشأة *<input required minLength={2} value={f.companyName} onChange={set('companyName')} placeholder="مثل: مقهى الصباح" autoComplete="organization" /></label>
+        <label>اسم المنشأة *<input required minLength={2} value={f.companyName} onChange={set('companyName')} placeholder="مثل: مطعم الصباح" autoComplete="organization" /></label>
         <div className="row-2">
           <label>اسمك *<input required minLength={3} value={f.fullName} onChange={set('fullName')} autoComplete="name" /></label>
           <label>الجوال *<input required dir="ltr" inputMode="tel" value={f.phone} onChange={set('phone')} placeholder="05xxxxxxxx" autoComplete="tel" /></label>
