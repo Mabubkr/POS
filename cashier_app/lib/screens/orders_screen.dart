@@ -6,6 +6,8 @@ import '../core/money.dart';
 import '../core/permissions.dart';
 import '../models/cash.dart';
 import '../models/menu.dart';
+import '../models/cart.dart';
+import '../printing/kitchen.dart';
 import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
 import '../core/i18n.dart';
@@ -327,6 +329,42 @@ class _OrdersScreenState extends State<OrdersScreen> {
               );
             },
           ),
+          if (o['status'] != 'REFUNDED' && widget.sync.menu != null)
+            TextButton.icon(
+              icon: const Icon(Icons.soup_kitchen_outlined),
+              label: Text(tr('تذكرة المطبخ')),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final printer = await PrinterSettings.load(widget.sync.db);
+                if (!mounted) return;
+                if (!printer.kitchenOn) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('لم تُعدّ طابعات المطبخ — من زر الطابعة في شاشة البيع'))));
+                  return;
+                }
+                final menu = widget.sync.menu!;
+                final tables = {for (final t in menu.tables) t.id: t.name};
+                final r = await printKitchenTickets(
+                  context,
+                  printers: printer.kitchen,
+                  items: kitchenItemsFromOrder(o, menu),
+                  widthDots: printer.widthDots,
+                  header: KitchenHeader(
+                    type: OrderType.values.firstWhere((t) => t.name == o['type'], orElse: () => OrderType.TAKEAWAY),
+                    orderNumber: o['orderNumber'] as int?,
+                    table: tables[o['tableId']],
+                    carPlate: o['carPlate'] as String?,
+                    cashier: staff[o['userId']],
+                    label: 'إعادة طباعة REPRINT',
+                  ),
+                );
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(r.failed.isEmpty
+                      ? tr('أُرسلت تذكرة المطبخ ({0})', [r.printed.length])
+                      : tr('تعذّرت طباعة تذكرة المطبخ: {0}', [r.failed.join('، ')])),
+                ));
+              },
+            ),
           if (o['type'] == 'DRIVE_THRU' && o['status'] == 'PAID' && o['deliveredAt'] == null)
             FilledButton.tonalIcon(
               icon: const Icon(Icons.check_circle),

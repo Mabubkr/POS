@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,26 +17,41 @@ const _methodLabels = {'CASH': 'نقدًا', 'CARD': 'بطاقة', 'ONLINE': 'أ
 
 /// إعدادات الطابعة المحفوظة على الجهاز
 class PrinterSettings {
-  PrinterSettings({this.host, this.port = 9100, this.widthDots = 576, this.autoPrint = true});
+  PrinterSettings({this.host, this.port = 9100, this.widthDots = 576, this.autoPrint = true, Map<String, String>? kitchen})
+      : kitchen = kitchen ?? {};
   String? host;
   int port;
   int widthDots; // 576 = 80 مم، 384 = 58 مم
   bool autoPrint;
+  /// طابعات المطبخ: قسم المطبخ ← «IP» أو «IP:المنفذ». المفتاح '' للأصناف بلا قسم
+  Map<String, String> kitchen;
 
   bool get configured => host != null && host!.isNotEmpty;
+  bool get kitchenOn => kitchen.values.any((v) => v.trim().isNotEmpty);
 
   static Future<PrinterSettings> load(LocalDb db) async => PrinterSettings(
         host: await db.get('printer_host'),
         port: int.tryParse(await db.get('printer_port') ?? '') ?? 9100,
         widthDots: int.tryParse(await db.get('printer_width') ?? '') ?? 576,
         autoPrint: (await db.get('printer_auto')) != '0',
+        kitchen: _decodeKitchen(await db.get('kitchen_printers')),
       );
+
+  static Map<String, String> _decodeKitchen(String? v) {
+    if (v == null || v.isEmpty) return {};
+    try {
+      return (jsonDecode(v) as Map).map((k, x) => MapEntry('$k', '$x'));
+    } catch (_) {
+      return {};
+    }
+  }
 
   Future<void> save(LocalDb db) async {
     await db.set('printer_host', host ?? '');
     await db.set('printer_port', '$port');
     await db.set('printer_width', '$widthDots');
     await db.set('printer_auto', autoPrint ? '1' : '0');
+    await db.set('kitchen_printers', jsonEncode({for (final e in kitchen.entries) if (e.value.trim().isNotEmpty) e.key: e.value.trim()}));
   }
 }
 

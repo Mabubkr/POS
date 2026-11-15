@@ -10,6 +10,7 @@ import '../models/cash.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import '../printing/escpos.dart';
+import '../printing/kitchen.dart';
 import '../printing/receipt.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
@@ -169,6 +170,10 @@ class _SalesScreenState extends State<SalesScreen> {
       );
       if (name == null) return;
     }
+    // الطلب المفتوح (طاولة مثلًا): يُرسل للمطبخ عند التعليق، وما يُضاف لاحقًا يُرسل كإضافة
+    // (التعليق التلقائي عند تبديل المستخدم أو إغلاق الوردية لا يرسل شيئًا)
+    if (label == null) await _sendToKitchen(label: name);
+    if (!mounted) return;
     final entry = {
       'id': _uuid.v4(),
       'label': name,
@@ -327,7 +332,11 @@ class _SalesScreenState extends State<SalesScreen> {
     await widget.sync.db.saveOrder(order); // الحفظ المحلي أولًا — لا ننتظر الشبكة
     widget.sync.pushNow(); // بدون await: المزامنة في الخلفية
     final tableName = cart.table?.name;
+    // تذاكر المطبخ لما لم يُرسل بعد، تُطبع في الخلفية دون تأخير الفاتورة
+    final kitchenItems = widget.sync.menu != null && _printer.kitchenOn ? pendingKitchenItems(cart, widget.sync.menu!) : null;
+    final kitchenHeader = _kitchenHeader(orderNumber: orderNumber);
     if (!mounted) return;
+    if (kitchenItems != null && kitchenItems.isNotEmpty) unawaited(_printKitchen(kitchenItems, kitchenHeader));
     setState(() {
       cart.clear();
       _cartGen++;
@@ -335,7 +344,6 @@ class _SalesScreenState extends State<SalesScreen> {
     _loadQuick();
     if (change > 0) _snack(tr('الباقي للعميل: {0}', [formatSar(change)]));
 
-    // TODO: توجيه الأصناف لطابعات الأقسام حسب kitchenStation
     // TODO (ZATCA المرحلة 2): تجزئة الفاتورة وتوقيعها قبل الطباعة
     await showDialog<void>(
       context: context,
@@ -351,6 +359,41 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 
+  // ───── المطبخ ─────
+
+  KitchenHeader _kitchenHeader({int? orderNumber, String? label}) => KitchenHeader(
+        type: cart.type,
+        orderNumber: orderNumber,
+        table: cart.table?.name,
+        label: label,
+        carPlate: cart.carPlate.trim(),
+        provider: cart.provider?.name,
+        cashier: widget.user.name,
+        addition: cart.lines.any((l) => l.sentQty > 0) || cart.removedSent.isNotEmpty,
+      );
+
+  Future<({Set<String> printed, List<String> failed})> _printKitchen(
+      Map<String, List<KitchenItem>> items, KitchenHeader header) async {
+    final r = await printKitchenTickets(context,
+        printers: _printer.kitchen, items: items, header: header, widthDots: _printer.widthDots);
+    if (r.failed.isNotEmpty && mounted) {
+      _snack(tr('تعذّرت طباعة تذكرة المطبخ: {0} — أعد طباعتها من سجل الطلبات', [r.failed.join('، ')]));
+    }
+    return r;
+  }
+
+  /// يرسل للمطبخ ما لم يُرسل من السلة الحالية ويعلّمه مُرسلًا
+  Future<void> _sendToKitchen({String? label}) async {
+    final menu = widget.sync.menu;
+    if (menu == null || !_printer.kitchenOn) return;
+    final items = pendingKitchenItems(cart, menu);
+    if (items.isEmpty) return;
+    final r = await _printKitchen(items, _kitchenHeader(label: label));
+    // الأقسام التي ليس لها طابعة لا تنتظر شيئًا
+    final noPrinter = items.keys.where((k) => (_printer.kitchen[k] ?? '').trim().isEmpty);
+    markKitchenSent(cart, menu: menu, onlyStations: {...r.printed, ...noPrinter});
+  }
+
   // ───── الطابعة ─────
 
   PrinterSettings _printer = PrinterSettings();
@@ -358,7 +401,11 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _printerSettings() async {
     final s = await showDialog<PrinterSettings>(
       context: context,
-      builder: (_) => PrinterSettingsDialog(db: widget.sync.db, settings: _printer),
+      builder: (_) => PrinterSettingsDialog(
+        db: widget.sync.db,
+        settings: _printer,
+        stations: widget.sync.menu == null ? const [] : menuStations(widget.sync.menu!),
+      ),
     );
     if (s != null) setState(() => _printer = s);
   }
@@ -850,8 +897,8 @@ class _SalesScreenState extends State<SalesScreen> {
         child: Row(children: [
           Expanded(
             child: OutlinedButton.icon(
-              icon: const Icon(Icons.pause_circle_outline),
-              label: Text(tr('تعليق')),
+              icon: Icon(_printer.kitchenOn ? Icons.soup_kitchen_outlined : Icons.pause_circle_outline),
+              label: Text(_printer.kitchenOn ? tr('تعليق وإرسال للمطبخ') : tr('تعليق')),
               onPressed: cart.isEmpty ? null : () => _hold(),
             ),
           ),
@@ -918,12 +965,17 @@ class _SalesScreenState extends State<SalesScreen> {
             ListTile(
               dense: true,
               title: Text(l.label),
-              subtitle: Text(formatSar(l.unitGross)),
+              subtitle: Text(l.sentQty > 0
+                  ? '${formatSar(l.unitGross)}  •  ${tr('أُرسل للمطبخ: {0}', [l.sentQty])}'
+                  : formatSar(l.unitGross)),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   icon: const Icon(Icons.remove_circle_outline),
                   onPressed: () => setState(() {
-                    if (--l.quantity == 0) cart.lines.remove(l);
+                    if (--l.quantity == 0) {
+                      cart.lines.remove(l);
+                      if (l.sentQty > 0) cart.removedSent.add(l);
+                    }
                   }),
                 ),
                 Text('${l.quantity}'),

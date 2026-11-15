@@ -20,6 +20,8 @@ class CartLine {
   final List<Modifier> modifiers;
   int quantity;
   String? notes;
+  /// الكمية التي أُرسلت للمطبخ (للطلبات المفتوحة: يُرسل الفرق فقط عند الإضافة)
+  int sentQty = 0;
 
   /// سعر الصنف حسب قناة البيع (محلي/سفري/توصيل/مزود)
   int basePrice;
@@ -46,6 +48,8 @@ class CartLine {
 /// بحيث: subtotal + vat == total دائمًا (وهذا ما يتحقق منه الخادم).
 class Cart {
   final List<CartLine> lines = [];
+  /// أسطر أُرسلت للمطبخ ثم حُذفت من السلة (تُطبع لها تذكرة إلغاء)
+  final List<CartLine> removedSent = [];
   /// النوع الافتراضي لكل طلب جديد (أول نوع مفعّل في إعدادات المنشأة)
   OrderType defaultType = OrderType.TAKEAWAY;
   late OrderType type = defaultType;
@@ -128,6 +132,7 @@ class Cart {
 
   void clear() {
     lines.clear();
+    removedSent.clear();
     clearDiscount();
     table = null;
     provider = null;
@@ -158,6 +163,7 @@ class Cart {
               'name': l.title,
               'quantity': l.quantity,
               if (l.notes != null) 'notes': l.notes,
+              if (l.sentQty > 0) 'sent': l.sentQty,
               'modifiers': l.modifiers.map((m) => m.toJson()).toList(),
             }
         ],
@@ -194,7 +200,9 @@ class Cart {
         ],
         quantity: l['quantity'] as int,
         basePrice: priceOf(p),
-      )..notes = l['notes'] as String?;
+      )
+        ..notes = l['notes'] as String?
+        ..sentQty = l['sent'] as int? ?? 0;
       lines.add(line);
     }
     discountPercent = h['discountPercent'] as int?;
