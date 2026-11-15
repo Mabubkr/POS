@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../data/api_client.dart';
 import '../data/local_db.dart';
 import '../sync/sync_service.dart';
+import 'lang_button.dart';
 import 'pin_screen.dart';
+import '../core/i18n.dart';
 
 /// الإعداد الأول للجهاز: عنوان الخادم ومعرّف الجهاز ورمزه (من npm run seed أو لوحة التحكم)
 class SetupScreen extends StatefulWidget {
@@ -36,11 +38,12 @@ class _SetupScreenState extends State<SetupScreen> {
       await widget.db.set('device_config', jsonEncode(cfg.toJson()));
       if (!mounted) return;
       final sync = SyncService(widget.db, api)..start();
+      runningSync = sync;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => PinScreen(sync: sync)),
       );
     } catch (e) {
-      setState(() => _error = 'تعذّر الاتصال: $e');
+      setState(() => _error = tr('تعذّر الاتصال: {0}', [e]));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -49,6 +52,12 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        automaticallyImplyLeading: false,
+        actions: [Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: LangButton(db: widget.db))],
+      ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -58,10 +67,10 @@ class _SetupScreenState extends State<SetupScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('إعداد جهاز الكاشير',
+                Text(tr('إعداد جهاز الكاشير'),
                     style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 24),
-                TextField(controller: _url, decoration: const InputDecoration(labelText: 'عنوان الخادم')),
+                TextField(controller: _url, decoration: InputDecoration(labelText: tr('عنوان الخادم'))),
                 TextField(controller: _id, decoration: const InputDecoration(labelText: 'DEVICE_ID')),
                 TextField(controller: _token, decoration: const InputDecoration(labelText: 'DEVICE_TOKEN')),
                 const SizedBox(height: 16),
@@ -70,7 +79,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 const SizedBox(height: 8),
                 FilledButton(
                   onPressed: _loading ? null : _connect,
-                  child: Text(_loading ? 'جارٍ الاتصال…' : 'ربط الجهاز'),
+                  child: Text(_loading ? tr('جارٍ الاتصال…') : tr('ربط الجهاز')),
                 ),
               ],
             ),

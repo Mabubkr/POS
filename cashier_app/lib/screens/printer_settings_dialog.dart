@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/local_db.dart';
 import '../printing/escpos.dart';
 import '../printing/receipt.dart';
+import '../core/i18n.dart';
 
 /// إعداد طابعة الفواتير (طابعة حرارية متصلة بالشبكة)
 class PrinterSettingsDialog extends StatefulWidget {
@@ -31,12 +32,12 @@ class _PrinterSettingsDialogState extends State<PrinterSettingsDialog> {
   Future<void> _test() async {
     final s = _current;
     if (!s.configured) return;
-    setState(() => _status = 'جارٍ الاتصال…');
+    setState(() => _status = tr('جارٍ الاتصال…'));
     try {
       await EscPosPrinter(s.host!, port: s.port).printTest();
-      setState(() => _status = 'نجح الاتصال — تحقق من الورقة المطبوعة');
+      setState(() => _status = tr('نجح الاتصال — تحقق من الورقة المطبوعة'));
     } catch (e) {
-      setState(() => _status = 'فشل الاتصال: $e');
+      setState(() => _status = tr('فشل الاتصال: {0}', [e]));
     }
   }
 
@@ -49,31 +50,31 @@ class _PrinterSettingsDialogState extends State<PrinterSettingsDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('إعدادات الطابعة'),
+      title: Text(tr('إعدادات الطابعة')),
       content: SizedBox(
         width: 380,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
             controller: _host,
-            decoration: const InputDecoration(labelText: 'عنوان IP للطابعة', hintText: '192.168.1.100'),
+            decoration: InputDecoration(labelText: tr('عنوان IP للطابعة'), hintText: '192.168.1.100'),
           ),
           TextField(
             controller: _port,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'المنفذ'),
+            decoration: InputDecoration(labelText: tr('المنفذ')),
           ),
           const SizedBox(height: 12),
           SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 576, label: Text('ورق 80 مم')),
-              ButtonSegment(value: 384, label: Text('ورق 58 مم')),
+            segments: [
+              ButtonSegment(value: 576, label: Text(tr('ورق 80 مم'))),
+              ButtonSegment(value: 384, label: Text(tr('ورق 58 مم'))),
             ],
             selected: {_width},
             onSelectionChanged: (s) => setState(() => _width = s.first),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('طباعة تلقائية بعد الدفع'),
+            title: Text(tr('طباعة تلقائية بعد الدفع')),
             value: _auto,
             onChanged: (v) => setState(() => _auto = v),
           ),
@@ -81,9 +82,9 @@ class _PrinterSettingsDialogState extends State<PrinterSettingsDialog> {
         ]),
       ),
       actions: [
-        TextButton(onPressed: _test, child: const Text('طباعة اختبار')),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
-        FilledButton(onPressed: _save, child: const Text('حفظ')),
+        TextButton(onPressed: _test, child: Text(tr('طباعة اختبار'))),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
+        FilledButton(onPressed: _save, child: Text(tr('حفظ'))),
       ],
     );
   }

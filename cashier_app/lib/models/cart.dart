@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 import '../core/money.dart';
 import 'menu.dart';
+import '../core/i18n.dart';
 
 const _uuid = Uuid();
 
@@ -32,6 +33,10 @@ class CartLine {
   int get lineNet => netFromGross(lineGross, product.taxRateBp);
   int get lineVat => lineGross - lineNet;
 
+  /// الاسم بلغة الواجهة للعرض في السلة (title يبقى عربيًا للفاتورة)
+  String get label => modifiers.isEmpty
+      ? (isEn ? product.label : (product.shortName ?? product.name))
+      : '${isEn ? product.label : (product.shortName ?? product.name)} (${modifiers.map((m) => m.label).join(isEn ? ', ' : '، ')})';
   String get title => modifiers.isEmpty
       ? (product.shortName ?? product.name)
       : '${product.shortName ?? product.name} (${modifiers.map((m) => m.name).join('، ')})';

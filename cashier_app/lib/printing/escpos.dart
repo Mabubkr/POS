@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import '../core/i18n.dart';
 
 /// طباعة على طابعة حرارية عبر الشبكة (المنفذ 9100) بأوامر ESC/POS.
 /// الفاتورة تُطبع كصورة، لأن أغلب الطابعات الحرارية لا تدعم تشكيل الحروف العربية.
@@ -22,7 +23,7 @@ class EscPosPrinter {
     final logicalWidth = boundary.size.width;
     final image = await boundary.toImage(pixelRatio: widthDots / logicalWidth);
     final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (data == null) throw Exception('تعذّر تحويل الفاتورة إلى صورة');
+    if (data == null) throw Exception(tr('تعذّر تحويل الفاتورة إلى صورة'));
 
     final bytes = BytesBuilder();
     bytes.add([0x1B, 0x40]); // ESC @  تهيئة

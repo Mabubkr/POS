@@ -62,7 +62,7 @@ function DemoForm() {
         <ul className="demo-points">
           {POINTS.map(([t, d]) => <li key={t}><strong>{t}</strong><span>{d}</span></li>)}
         </ul>
-        <p className="faint small">لديك حساب؟ <a href="/login">سجّل الدخول</a></p>
+        <p className="faint small">لديك حساب؟ <a href="/login">سجّل الدخول</a> · <a href="/">الصفحة الرئيسية</a></p>
       </section>
 
       <form className="card demo-form" onSubmit={submit} noValidate={false}>

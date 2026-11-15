@@ -30,6 +30,7 @@ export default function LoginPage() {
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
+        <a href="/" className="small faint" style={{ alignSelf: 'flex-start' }}>→ الصفحة الرئيسية</a>
         <h1>تسجيل الدخول</h1>
         <p className="muted">لوحة تحكم نظام نقاط البيع</p>
         <label>

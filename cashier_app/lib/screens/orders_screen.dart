@@ -8,9 +8,10 @@ import '../models/cash.dart';
 import '../models/menu.dart';
 import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
+import '../core/i18n.dart';
 
-const _typeLabels = {'DRIVE_THRU': 'درايف ثرو', 'DINE_IN': 'محلي', 'TAKEAWAY': 'سفري', 'DELIVERY': 'توصيل'};
-const _methodLabels = {'CASH': 'نقدًا', 'CARD': 'بطاقة', 'ONLINE': 'أونلاين', 'OTHER': 'أخرى'};
+Map<String, String> get _typeLabels => {'DRIVE_THRU': tr('درايف ثرو'), 'DINE_IN': tr('محلي'), 'TAKEAWAY': tr('سفري'), 'DELIVERY': tr('توصيل')};
+Map<String, String> get _methodLabels => {'CASH': tr('نقدًا'), 'CARD': tr('بطاقة'), 'ONLINE': tr('أونلاين'), 'OTHER': tr('أخرى')};
 const _uuid = Uuid();
 
 /// طلبات هذا الجهاز (اليوم أو آخر 7 أيام): مراجعة، مرتجع جزئي، إلغاء بموافقة المشرف، وتقرير الوردية (X).
@@ -60,7 +61,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       sync: widget.sync,
       current: widget.user,
       permission: Perm.voidOrder,
-      action: 'إلغاء الطلب رقم ${order['orderNumber']} (${formatSar(order['total'])})',
+      action: tr('إلغاء الطلب رقم {0} ({1})', [order['orderNumber'], formatSar(order['total'])]),
     );
     if (approver == null) return;
 
@@ -76,7 +77,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     await _load();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('أُلغي الطلب رقم ${order['orderNumber']} بموافقة ${approver.name}')),
+      SnackBar(content: Text(tr('أُلغي الطلب رقم {0} بموافقة {1}', [order['orderNumber'], approver.name]))),
     );
   }
 
@@ -109,7 +110,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       sync: widget.sync,
       current: widget.user,
       permission: Perm.refund,
-      action: 'مرتجع من الطلب رقم ${order['orderNumber']} (${formatSar(draft.total)})',
+      action: tr('مرتجع من الطلب رقم {0} ({1})', [order['orderNumber'], formatSar(draft.total)]),
     );
     if (approver == null || !mounted) return;
 
@@ -144,7 +145,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     await _load();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('مرتجع ${formatSar(draft.total)} من الطلب رقم ${order['orderNumber']} بموافقة ${approver.name}'),
+      content: Text(tr('مرتجع {0} من الطلب رقم {1} بموافقة {2}', [formatSar(draft.total), order['orderNumber'], approver.name])),
     ));
     final staff = {for (final u in widget.sync.menu?.users ?? const <StaffUser>[]) u.id: u.name};
     final printer = await PrinterSettings.load(widget.sync.db);
@@ -170,7 +171,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       sync: widget.sync,
       current: widget.user,
       permission: Perm.shiftReport,
-      action: 'عرض تقرير الوردية',
+      action: tr('عرض تقرير الوردية'),
     );
     if (approver == null || !mounted) return;
 
@@ -186,7 +187,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     for (final o in [...paid, ...refunds]) {
       final sign = o['status'] == 'REFUNDED' ? -1 : 1;
       for (final p in o['payments'] as List) {
-        final name = (p['name'] ?? _methodLabels[p['method']] ?? p['method']) as String;
+        final name = tr((p['name'] ?? _methodLabels[p['method']] ?? p['method']) as String);
         byMethod[name] = (byMethod[name] ?? 0) + sign * (p['amount'] as int);
         if (p['method'] == 'CASH') cash += sign * (p['amount'] as int);
       }
@@ -199,30 +200,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('تقرير الوردية (X)'),
+        title: Text(tr('تقرير الوردية (X)')),
         content: SizedBox(
           width: 360,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _row('عدد الطلبات المدفوعة', '${paid.length}'),
-            _row('إجمالي المبيعات', formatSar(sum(paid, 'total'))),
-            if (refunds.isNotEmpty) _row('المرتجعات (${refunds.length})', formatSar(-sum(refunds, 'total'))),
-            if (refunds.isNotEmpty) _row('صافي المبيعات', formatSar(sum(paid, 'total') - sum(refunds, 'total')), bold: true),
-            _row('الصافي قبل الضريبة', formatSar(sum(paid, 'subtotal') - sum(refunds, 'subtotal'))),
-            _row('ضريبة القيمة المضافة', formatSar(sum(paid, 'vatAmount') - sum(refunds, 'vatAmount'))),
-            _row('الخصومات (صافي)', formatSar(sum(paid, 'discount'))),
+            _row(tr('عدد الطلبات المدفوعة'), '${paid.length}'),
+            _row(tr('إجمالي المبيعات'), formatSar(sum(paid, 'total'))),
+            if (refunds.isNotEmpty) _row(tr('المرتجعات ({0})', [refunds.length]), formatSar(-sum(refunds, 'total'))),
+            if (refunds.isNotEmpty) _row(tr('صافي المبيعات'), formatSar(sum(paid, 'total') - sum(refunds, 'total')), bold: true),
+            _row(tr('الصافي قبل الضريبة'), formatSar(sum(paid, 'subtotal') - sum(refunds, 'subtotal'))),
+            _row(tr('ضريبة القيمة المضافة'), formatSar(sum(paid, 'vatAmount') - sum(refunds, 'vatAmount'))),
+            _row(tr('الخصومات (صافي)'), formatSar(sum(paid, 'discount'))),
             const Divider(),
             for (final e in byMethod.entries) _row(e.key, formatSar(e.value)),
             const Divider(),
-            _row('طلبات ملغاة', '${voided.length} — ${formatSar(sum(voided, 'total'))}'),
+            _row(tr('طلبات ملغاة'), '${voided.length} — ${formatSar(sum(voided, 'total'))}'),
             const Divider(),
-            _row('النقد الافتتاحي', formatSar(opening)),
+            _row(tr('النقد الافتتاحي'), formatSar(opening)),
             for (final m in moves)
-              _row('${cashReasons[m['reason']] ?? m['reason']}${m['reference'] != null ? ' #${m['reference']}' : ''}',
+              _row('${tr(cashReasons[m['reason']] ?? m['reason'])}${m['reference'] != null ? ' #${m['reference']}' : ''}',
                   formatSar((m['type'] == 'OUT' ? -1 : 1) * (m['amount'] as int))),
-            _row('النقد المتوقع في الدرج', formatSar(opening + cash + movesNet), bold: true),
+            _row(tr('النقد المتوقع في الدرج'), formatSar(opening + cash + movesNet), bold: true),
           ]),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إغلاق')))],
       ),
     );
   }
@@ -253,8 +254,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(isRefund
-            ? 'مرتجع رقم ${o['orderNumber']} — من الطلب ${o['refundOfNumber'] ?? ''}'
-            : 'طلب رقم ${o['orderNumber']} — ${_typeLabels[o['type']] ?? ''}'),
+            ? tr('مرتجع رقم {0} — من الطلب {1}', [o['orderNumber'], o['refundOfNumber'] ?? ''])
+            : tr('طلب رقم {0} — {1}', [o['orderNumber'], _typeLabels[o['type']] ?? ''])),
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
@@ -264,41 +265,41 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     formatSar((i['unitPrice'] as int) * (i['quantity'] as int))),
               const Divider(),
               if ((o['discount'] as int) > 0)
-                _row('الخصم (صافي)${o['discountById'] != null ? ' — ${staff[o['discountById']] ?? ''}' : ''}',
+                _row(tr('الخصم (صافي){0}', [o['discountById'] != null ? ' — ${staff[o['discountById']] ?? ''}' : '']),
                     formatSar(-(o['discount'] as int))),
-              _row('الصافي', formatSar(o['subtotal'])),
-              _row('الضريبة', formatSar(o['vatAmount'])),
-              _row('الإجمالي', formatSar(o['total']), bold: true),
+              _row(tr('الصافي'), formatSar(o['subtotal'])),
+              _row(tr('الضريبة'), formatSar(o['vatAmount'])),
+              _row(tr('الإجمالي'), formatSar(o['total']), bold: true),
               for (final p in o['payments'] as List) ...[
-                _row('الدفع: ${p['name'] ?? _methodLabels[p['method']] ?? p['method']}${p['reference'] != null ? ' #${p['reference']}' : ''}', formatSar(p['amount'])),
+                _row(tr('الدفع: {0}{1}', [tr((p['name'] ?? _methodLabels[p['method']] ?? p['method']) as String), p['reference'] != null ? ' #${p['reference']}' : '']), formatSar(p['amount'])),
                 if (p['tendered'] != null)
-                  _row('  المستلم / الباقي', '${formatSar(p['tendered'])} / ${formatSar((p['tendered'] as int) - (p['amount'] as int))}'),
+                  _row(tr('  المستلم / الباقي'), '${formatSar(p['tendered'])} / ${formatSar((p['tendered'] as int) - (p['amount'] as int))}'),
               ],
-              _row('الكاشير', staff[o['userId']] ?? '—'),
+              _row(tr('الكاشير'), staff[o['userId']] ?? '—'),
               if (o['carPlate'] != null || o['carColor'] != null)
-                _row('السيارة', [o['carColor'], o['carPlate']].whereType<String>().join(' ')),
-              if (o['customerPhone'] != null) _row('جوال العميل', '${o['customerPhone']}'),
+                _row(tr('السيارة'), [o['carColor'], o['carPlate']].whereType<String>().join(' ')),
+              if (o['customerPhone'] != null) _row(tr('جوال العميل'), '${o['customerPhone']}'),
               if (o['startedAt'] != null) ...[
-                _row('أخذ الطلب', _span(o['startedAt'], o['paidAt'])),
-                if (o['deliveredAt'] != null) _row('التسليم بعد الدفع', _span(o['paidAt'], o['deliveredAt'])),
-                if (o['deliveredAt'] != null) _row('وقت الخدمة الإجمالي', _span(o['startedAt'], o['deliveredAt']), bold: true),
+                _row(tr('أخذ الطلب'), _span(o['startedAt'], o['paidAt'])),
+                if (o['deliveredAt'] != null) _row(tr('التسليم بعد الدفع'), _span(o['paidAt'], o['deliveredAt'])),
+                if (o['deliveredAt'] != null) _row(tr('وقت الخدمة الإجمالي'), _span(o['startedAt'], o['deliveredAt']), bold: true),
               ],
               if (o['status'] == 'VOIDED' || isRefund) ...[
                 const Divider(),
-                _row(isRefund ? 'المرتجع بموافقة' : 'ملغى بموافقة', staff[o['voidedById']] ?? '—'),
-                _row('السبب', '${o['voidReason'] ?? ''}'),
-                if (isRefund) _row('إعادة للمخزون', o['restock'] == true ? 'نعم' : 'لا'),
+                _row(isRefund ? tr('المرتجع بموافقة') : tr('ملغى بموافقة'), staff[o['voidedById']] ?? '—'),
+                _row(tr('السبب'), '${o['voidReason'] ?? ''}'),
+                if (isRefund) _row(tr('إعادة للمخزون'), o['restock'] == true ? tr('نعم') : tr('لا')),
               ],
               if (refunds.isNotEmpty) ...[
                 const Divider(),
                 for (final r in refunds)
-                  _row('مرتجع رقم ${r['orderNumber']} (${(r['items'] as List).map((i) => '${i['quantity']}×${i['nameSnapshot']}').join('، ')})',
+                  _row(tr('مرتجع رقم {0} ({1})', [r['orderNumber'], (r['items'] as List).map((i) => '${i['quantity']}×${i['nameSnapshot']}').join('، ')]),
                       formatSar(-(r['total'] as int))),
-                _row('الصافي بعد المرتجعات', formatSar((o['total'] as int) - refundedTotal), bold: true),
+                _row(tr('الصافي بعد المرتجعات'), formatSar((o['total'] as int) - refundedTotal), bold: true),
               ],
               if (o['_syncError'] != null) ...[
                 const Divider(),
-                Text('رفضه الخادم: ${o['_syncError']}',
+                Text(tr('رفضه الخادم: {0}', [o['_syncError']]),
                     style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ],
             ]),
@@ -307,7 +308,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         actions: [
           TextButton.icon(
             icon: const Icon(Icons.print),
-            label: const Text('إعادة طباعة'),
+            label: Text(tr('إعادة طباعة')),
             onPressed: () async {
               Navigator.pop(ctx);
               final printer = (await PrinterSettings.load(widget.sync.db))..autoPrint = false;
@@ -329,7 +330,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           if (o['type'] == 'DRIVE_THRU' && o['status'] == 'PAID' && o['deliveredAt'] == null)
             FilledButton.tonalIcon(
               icon: const Icon(Icons.check_circle),
-              label: const Text('تم التسليم'),
+              label: Text(tr('تم التسليم')),
               onPressed: () async {
                 Navigator.pop(ctx);
                 await widget.sync.db.markDelivered(o);
@@ -340,7 +341,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           if (o['status'] == 'PAID' && refundedTotal < (o['total'] as int))
             TextButton.icon(
               icon: const Icon(Icons.assignment_return),
-              label: const Text('مرتجع'),
+              label: Text(tr('مرتجع')),
               onPressed: () {
                 Navigator.pop(ctx);
                 _refund(o);
@@ -351,13 +352,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
             TextButton.icon(
               icon: const Icon(Icons.block),
               style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-              label: const Text('إلغاء الطلب'),
+              label: Text(tr('إلغاء الطلب')),
               onPressed: () {
                 Navigator.pop(ctx);
                 _void(o);
               },
             ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إغلاق'))),
         ],
       ),
     );
@@ -372,10 +373,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final todayTotal = paid.fold<int>(0, (s, o) => s + (o['total'] as int)) - refunded.fold<int>(0, (s, o) => s + (o['total'] as int));
     return Scaffold(
       appBar: AppBar(
-        title: Text('${_days == 1 ? 'طلبات اليوم' : 'آخر 7 أيام'} — ${paid.length} طلب · ${formatSar(todayTotal)}'),
+        title: Text(tr('{0} — {1} طلب · {2}', [_days == 1 ? 'طلبات اليوم' : 'آخر 7 أيام', paid.length, formatSar(todayTotal)])),
         actions: [
           SegmentedButton<int>(
-            segments: const [ButtonSegment(value: 1, label: Text('اليوم')), ButtonSegment(value: 7, label: Text('7 أيام'))],
+            segments: [ButtonSegment(value: 1, label: Text(tr('اليوم'))), ButtonSegment(value: 7, label: Text(tr('7 أيام')))],
             selected: {_days},
             showSelectedIcon: false,
             onSelectionChanged: (v) {
@@ -386,7 +387,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           const SizedBox(width: 8),
           TextButton.icon(
             icon: const Icon(Icons.summarize),
-            label: const Text('تقرير الوردية'),
+            label: Text(tr('تقرير الوردية')),
             onPressed: _shiftReport,
           ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -395,7 +396,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _orders.isEmpty
-              ? const Center(child: Text('لا توجد طلبات اليوم'))
+              ? Center(child: Text(tr('لا توجد طلبات اليوم')))
               : ListView.separated(
                   itemCount: _orders.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
@@ -413,11 +414,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ),
                       title: Text(
                         isRefund
-                            ? 'مرتجع من الطلب ${o['refundOfNumber'] ?? ''} · ${(o['items'] as List).length} صنف'
-                            : '${_typeLabels[o['type']] ?? ''} · ${(o['items'] as List).length} صنف',
+                            ? tr('مرتجع من الطلب {0} · {1} صنف', [o['refundOfNumber'] ?? '', (o['items'] as List).length])
+                            : tr('{0} · {1} صنف', [_typeLabels[o['type']] ?? '', (o['items'] as List).length]),
                         style: voided ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
                       ),
-                      subtitle: Text(voided ? '$hhmm · ملغى' : hhmm),
+                      subtitle: Text(voided ? tr('{0} · ملغى', [hhmm]) : hhmm),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                         Text(formatSar(isRefund ? -(o['total'] as int) : o['total'] as int),
                             style: TextStyle(
@@ -435,9 +436,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Widget _syncIcon(int synced) => switch (synced) {
-        1 => const Tooltip(message: 'تمت المزامنة', child: Icon(Icons.cloud_done, color: Colors.green, size: 20)),
-        -1 => const Tooltip(message: 'رفضه الخادم', child: Icon(Icons.error, color: Colors.red, size: 20)),
-        _ => const Tooltip(message: 'بانتظار المزامنة', child: Icon(Icons.cloud_upload, color: Colors.orange, size: 20)),
+        1 => Tooltip(message: tr('تمت المزامنة'), child: Icon(Icons.cloud_done, color: Colors.green, size: 20)),
+        -1 => Tooltip(message: tr('رفضه الخادم'), child: Icon(Icons.error, color: Colors.red, size: 20)),
+        _ => Tooltip(message: tr('بانتظار المزامنة'), child: Icon(Icons.cloud_upload, color: Colors.orange, size: 20)),
       };
 }
 
@@ -457,12 +458,12 @@ class _VoidReasonDialogState extends State<_VoidReasonDialog> {
   Widget build(BuildContext context) {
     final value = _reason ?? _other.text.trim();
     return AlertDialog(
-      title: const Text('سبب الإلغاء'),
+      title: Text(tr('سبب الإلغاء')),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final r in _reasons)
             ChoiceChip(
-              label: Text(r),
+              label: Text(tr(r)),
               selected: _reason == r,
               onSelected: (_) => setState(() => _reason = r),
             ),
@@ -470,15 +471,15 @@ class _VoidReasonDialogState extends State<_VoidReasonDialog> {
         const SizedBox(height: 12),
         TextField(
           controller: _other,
-          decoration: const InputDecoration(labelText: 'سبب آخر'),
+          decoration: InputDecoration(labelText: tr('سبب آخر')),
           onChanged: (_) => setState(() => _reason = null),
         ),
       ]),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('رجوع'))),
         FilledButton(
           onPressed: value.isEmpty ? null : () => Navigator.pop(context, value),
-          child: const Text('متابعة'),
+          child: Text(tr('متابعة')),
         ),
       ],
     );
@@ -609,12 +610,12 @@ class _RefundDialogState extends State<_RefundDialog> {
     final reason = _reason ?? _other.text.trim();
     final theme = Theme.of(context);
     return AlertDialog(
-      title: Text('مرتجع من الطلب رقم ${widget.order['orderNumber']}'),
+      title: Text(tr('مرتجع من الطلب رقم {0}', [widget.order['orderNumber']])),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('اختر الكمية المُرجعة من كل صنف', style: theme.textTheme.labelLarge),
+            Text(tr('اختر الكمية المُرجعة من كل صنف'), style: theme.textTheme.labelLarge),
             const SizedBox(height: 4),
             for (var i = 0; i < _lines.length; i++)
               Padding(
@@ -625,8 +626,8 @@ class _RefundDialogState extends State<_RefundDialog> {
                       Text('${_lines[i]['nameSnapshot']}'),
                       Text(
                         _max[i] == 0
-                            ? 'أُرجع بالكامل سابقًا'
-                            : 'المباع ${_lines[i]['quantity']} · المتاح للإرجاع ${_max[i]} · ${formatSar(_lines[i]['unitPrice'] as int)}',
+                            ? tr('أُرجع بالكامل سابقًا')
+                            : tr('المباع {0} · المتاح للإرجاع {1} · {2}', [_lines[i]['quantity'], _max[i], formatSar(_lines[i]['unitPrice'] as int)]),
                         style: theme.textTheme.bodySmall,
                       ),
                     ]),
@@ -650,53 +651,53 @@ class _RefundDialogState extends State<_RefundDialog> {
                     _qty[i] = _max[i];
                   }
                 }),
-                child: const Text('إرجاع كل المتبقي'),
+                child: Text(tr('إرجاع كل المتبقي')),
               ),
             ),
             const Divider(),
-            Text('السبب', style: theme.textTheme.labelLarge),
+            Text(tr('السبب'), style: theme.textTheme.labelLarge),
             const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final r in _reasons)
-                ChoiceChip(label: Text(r), selected: _reason == r, onSelected: (_) => setState(() => _reason = r)),
+                ChoiceChip(label: Text(tr(r)), selected: _reason == r, onSelected: (_) => setState(() => _reason = r)),
             ]),
             TextField(
               controller: _other,
-              decoration: const InputDecoration(labelText: 'سبب آخر'),
+              decoration: InputDecoration(labelText: tr('سبب آخر')),
               onChanged: (_) => setState(() => _reason = null),
             ),
             const SizedBox(height: 12),
-            Text('طريقة رد المبلغ', style: theme.textTheme.labelLarge),
+            Text(tr('طريقة رد المبلغ'), style: theme.textTheme.labelLarge),
             const SizedBox(height: 6),
             Wrap(spacing: 8, children: [
               for (final t in widget.tenders)
-                ChoiceChip(label: Text(t.name), selected: _tender == t, onSelected: (_) => setState(() => _tender = t)),
+                ChoiceChip(label: Text(t.label), selected: _tender == t, onSelected: (_) => setState(() => _tender = t)),
             ]),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               value: _restock,
               onChanged: (v) => setState(() => _restock = v ?? false),
-              title: const Text('إرجاع للمخزون'),
-              subtitle: const Text('فقط لمنتج لم يُفتح ولم يُحضَّر (مثل الماء والمعلّبات). المشروبات والأطباق المحضّرة تبقى هدرًا.'),
+              title: Text(tr('إرجاع للمخزون')),
+              subtitle: Text(tr('فقط لمنتج لم يُفتح ولم يُحضَّر (مثل الماء والمعلّبات). المشروبات والأطباق المحضّرة تبقى هدرًا.')),
             ),
             if (d != null) ...[
               const Divider(),
               Row(children: [
-                Expanded(child: Text('مبلغ المرتجع (شامل الضريبة)', style: theme.textTheme.titleMedium)),
+                Expanded(child: Text(tr('مبلغ المرتجع (شامل الضريبة)'), style: theme.textTheme.titleMedium)),
                 Text(formatSar(d.total), style: theme.textTheme.titleLarge?.copyWith(color: theme.colorScheme.error)),
               ]),
               if (d.discount > 0)
-                Text('محسوب بعد خصم الطلب الأصلي', style: theme.textTheme.bodySmall),
+                Text(tr('محسوب بعد خصم الطلب الأصلي'), style: theme.textTheme.bodySmall),
             ],
           ]),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('رجوع'))),
         FilledButton.icon(
           icon: const Icon(Icons.assignment_return),
           onPressed: d == null || d.total <= 0 || reason.isEmpty ? null : () => Navigator.pop(context, _draft()),
-          label: const Text('تنفيذ المرتجع'),
+          label: Text(tr('تنفيذ المرتجع')),
         ),
       ],
     );

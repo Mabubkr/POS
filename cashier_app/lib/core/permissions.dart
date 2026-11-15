@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
+import '../core/i18n.dart';
 
 /// أسماء الصلاحيات — نفس النصوص المخزّنة في Role.permissions على الخادم
 class Perm {
@@ -59,9 +60,9 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
       if (u.pinHash == hash) match = u;
     }
     if (match == null) {
-      setState(() => _error = 'رمز غير صحيح');
+      setState(() => _error = tr('رمز غير صحيح'));
     } else if (!match.can(widget.permission)) {
-      setState(() => _error = '${match!.name} لا يملك صلاحية هذه العملية');
+      setState(() => _error = tr('{0} لا يملك صلاحية هذه العملية', [match!.name]));
     } else {
       Navigator.pop(context, match);
       return;
@@ -73,9 +74,9 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       icon: const Icon(Icons.admin_panel_settings, size: 36),
-      title: const Text('موافقة المشرف'),
+      title: Text(tr('موافقة المشرف')),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('العملية: ${widget.action}'),
+        Text(tr('العملية: {0}', [widget.action])),
         const SizedBox(height: 12),
         TextField(
           controller: _pin,
@@ -84,13 +85,13 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
           keyboardType: TextInputType.number,
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 24, letterSpacing: 8),
-          decoration: InputDecoration(labelText: 'رمز المشرف', errorText: _error),
+          decoration: InputDecoration(labelText: tr('رمز المشرف'), errorText: _error),
           onSubmitted: (_) => _submit(),
         ),
       ]),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
-        FilledButton(onPressed: _submit, child: const Text('موافقة')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
+        FilledButton(onPressed: _submit, child: Text(tr('موافقة'))),
       ],
     );
   }

@@ -108,7 +108,10 @@ export class SyncService {
       // فرع الامتياز: الإيصال باسم شركة الامتياز ورقمها الضريبي (الشعار والعلامة التجارية للمنشأة)
       store: {
         companyName: sellerOf(branch).name, // البائع القانوني
+        companyNameEn: sellerOf(branch).nameEn,
         brandName: branch.company.name, // العلامة التجارية
+        brandNameEn: branch.company.nameEn,
+        branchNameEn: branch.nameEn,
         dayCutoffMinutes: branch.company.dayCutoffMinutes, // بداية يوم العمل
         orderTypes: branch.company.orderTypes, // أنواع الطلب المفعّلة، والأول افتراضي
         logoUrl: branch.company.logoUrl,
@@ -148,7 +151,7 @@ export class SyncService {
       tenders: await this.prisma.tender.findMany({
         where: { companyId: device.companyId, isActive: true },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        select: { id: true, code: true, name: true, kind: true, requiresRef: true },
+        select: { id: true, code: true, name: true, nameEn: true, kind: true, requiresRef: true },
       }),
       deliveryProviders: await this.prisma.deliveryProvider.findMany({
         where: { companyId: device.companyId, isActive: true },

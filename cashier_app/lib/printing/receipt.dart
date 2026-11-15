@@ -7,10 +7,11 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../core/money.dart';
 import '../data/local_db.dart';
 import '../models/menu.dart';
+import '../core/i18n.dart';
 import 'escpos.dart';
 import 'zatca_qr.dart';
 
-const _typeLabels = {'DRIVE_THRU': 'درايف ثرو', 'DINE_IN': 'محلي', 'TAKEAWAY': 'سفري', 'DELIVERY': 'توصيل'};
+const _typeLabels = {'DRIVE_THRU': 'درايف ثرو Drive-thru', 'DINE_IN': 'محلي Dine-in', 'TAKEAWAY': 'سفري Takeaway', 'DELIVERY': 'توصيل Delivery'};
 const _methodLabels = {'CASH': 'نقدًا', 'CARD': 'بطاقة', 'ONLINE': 'أونلاين', 'OTHER': 'أخرى'};
 
 /// إعدادات الطابعة المحفوظة على الجهاز
@@ -38,7 +39,11 @@ class PrinterSettings {
   }
 }
 
+/// المبالغ في الإيصال بالعربية دائمًا
+String _sar(int v) => formatSar(v, arabic: true);
+
 /// الفاتورة الضريبية المبسّطة كما تُطبع (أسود على أبيض، عرض ثابت)
+/// ثنائية اللغة دائمًا (العربية أولًا كما تشترط الهيئة، والإنجليزية بجانبها) أيًا كانت لغة الواجهة.
 class ReceiptView extends StatelessWidget {
   const ReceiptView({super.key, required this.order, required this.store, required this.cashierName, this.tableName, this.logo});
   final Map<String, dynamic> order;
@@ -75,7 +80,7 @@ class ReceiptView extends StatelessWidget {
               maxLines: 1, overflow: TextOverflow.clip, style: base),
         );
 
-    return Container(
+    return Directionality(textDirection: TextDirection.rtl, child: Container(
       width: width,
       color: Colors.white,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -96,48 +101,52 @@ class ReceiptView extends StatelessWidget {
           ),
         Text(store.brandName, textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black, fontSize: 22, fontWeight: FontWeight.bold)),
+        if (store.brandNameEn?.isNotEmpty == true) Text(store.brandNameEn!, textAlign: TextAlign.center, style: bold),
         // فرع امتياز: البائع القانوني تحت العلامة التجارية
         if (store.companyName != store.brandName) Text(store.companyName, textAlign: TextAlign.center, style: base),
-        Text(store.branchName, textAlign: TextAlign.center, style: base),
+        if (store.companyName != store.brandName && store.companyNameEn?.isNotEmpty == true)
+          Text(store.companyNameEn!, textAlign: TextAlign.center, style: base),
+        Text(store.branchNameEn?.isNotEmpty == true ? '${store.branchName} - ${store.branchNameEn}' : store.branchName, textAlign: TextAlign.center, style: base),
         if (store.branchAddress != null) Text(store.branchAddress!, textAlign: TextAlign.center, style: base),
-        if (store.vatNumber != null) Text('الرقم الضريبي: ${store.vatNumber}', textAlign: TextAlign.center, style: base),
-        if (store.crNumber != null) Text('س.ت: ${store.crNumber}', textAlign: TextAlign.center, style: base),
+        if (store.vatNumber != null) Text('الرقم الضريبي VAT No: ${store.vatNumber}', textAlign: TextAlign.center, style: base),
+        if (store.crNumber != null) Text('س.ت CR: ${store.crNumber}', textAlign: TextAlign.center, style: base),
         const SizedBox(height: 6),
         Text(refund ? 'إشعار دائن (مرتجع)' : 'فاتورة ضريبية مبسّطة', textAlign: TextAlign.center, style: bold),
+        Text(refund ? 'Credit Note (Refund)' : 'Simplified Tax Invoice', textAlign: TextAlign.center, style: base),
         if (order['invoiceNumber'] != null)
-          Text('${refund ? 'رقم الإشعار' : 'رقم الفاتورة'}: ${order['invoiceNumber']}', textAlign: TextAlign.center, style: bold),
+          Text('${refund ? 'رقم الإشعار Note No' : 'رقم الفاتورة Invoice No'}: ${order['invoiceNumber']}', textAlign: TextAlign.center, style: bold),
         if (refund && order['refundOfInvoice'] != null)
-          Text('مرجع: الفاتورة ${order['refundOfInvoice']}', textAlign: TextAlign.center, style: base)
+          Text('مرجع الفاتورة Ref: ${order['refundOfInvoice']}', textAlign: TextAlign.center, style: base)
         else if (refund && order['refundOfNumber'] != null)
-          Text('مرجع: الطلب رقم ${order['refundOfNumber']}', textAlign: TextAlign.center, style: base),
+          Text('مرجع الطلب Ref order: ${order['refundOfNumber']}', textAlign: TextAlign.center, style: base),
         dashed(),
-        Text('طلب رقم ${order['orderNumber']}', textAlign: TextAlign.center,
+        Text('طلب Order ${order['orderNumber']}', textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black, fontSize: 28, fontWeight: FontWeight.bold)),
-        row('النوع', '${_typeLabels[order['type']] ?? ''}${tableName != null ? ' — طاولة $tableName' : ''}'),
+        row('النوع Type', '${_typeLabels[order['type']] ?? ''}${tableName != null ? ' — طاولة Table $tableName' : ''}'),
         if (order['carPlate'] != null || order['carColor'] != null)
-          row('السيارة', [order['carColor'], order['carPlate']].whereType<String>().join(' ')),
-        row('التاريخ', date),
-        row('الكاشير', cashierName),
-        if (refund && order['voidReason'] != null) row('السبب', '${order['voidReason']}'),
+          row('السيارة Car', [order['carColor'], order['carPlate']].whereType<String>().join(' ')),
+        row('التاريخ Date', date),
+        row('الكاشير Cashier', cashierName),
+        if (refund && order['voidReason'] != null) row('السبب Reason', '${order['voidReason']}'),
         dashed(),
         for (final i in order['items'] as List) ...[
           Text(i['nameSnapshot'], style: bold),
-          row('  ${i['quantity']} × ${formatSar(i['unitPrice'])}',
-              formatSar((i['unitPrice'] as int) * (i['quantity'] as int))),
+          row('  ${i['quantity']} × ${_sar(i['unitPrice'])}',
+              _sar((i['unitPrice'] as int) * (i['quantity'] as int))),
         ],
         dashed(),
-        if (discount > 0) row('الخصم (قبل الضريبة)', formatSar(-discount)),
-        row('الإجمالي قبل الضريبة', formatSar(order['subtotal'])),
-        row('ضريبة القيمة المضافة 15%', formatSar(order['vatAmount'])),
-        row('الإجمالي شامل الضريبة', formatSar(order['total']),
+        if (discount > 0) row('الخصم Discount', _sar(-discount)),
+        row('الإجمالي قبل الضريبة\nTotal excl. VAT', _sar(order['subtotal'])),
+        row('ضريبة القيمة المضافة 15%\nVAT 15%', _sar(order['vatAmount'])),
+        row('الإجمالي شامل الضريبة\nTotal incl. VAT', _sar(order['total']),
             style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold)),
         for (final p in order['payments'] as List) ...[
           if (p['tendered'] != null) ...[
-            row('${p['name'] ?? _methodLabels[p['method']] ?? p['method']}: المستلم', formatSar(p['tendered'])),
-            row('الباقي', formatSar((p['tendered'] as int) - (p['amount'] as int))),
+            row('${p['name'] ?? _methodLabels[p['method']] ?? p['method']}: المستلم Paid', _sar(p['tendered'])),
+            row('الباقي Change', _sar((p['tendered'] as int) - (p['amount'] as int))),
           ] else
-            row('${refund ? 'المُعاد' : 'الدفع'}: ${p['name'] ?? _methodLabels[p['method']] ?? p['method']}${p['reference'] != null ? ' #${p['reference']}' : ''}',
-                formatSar(p['amount'])),
+            row('${refund ? 'المُعاد Refund' : 'الدفع Paid'}: ${p['name'] ?? _methodLabels[p['method']] ?? p['method']}${p['reference'] != null ? ' #${p['reference']}' : ''}',
+                _sar(p['amount'])),
         ],
         const SizedBox(height: 10),
         Center(
@@ -151,8 +160,9 @@ class ReceiptView extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(refund ? 'تم رد المبلغ أعلاه للعميل' : 'شكرًا لزيارتكم', textAlign: TextAlign.center, style: bold),
+        Text(refund ? 'Amount above refunded to customer' : 'Thank you for your visit', textAlign: TextAlign.center, style: base),
       ]),
-    );
+    ));
   }
 
   static String _2(int n) => n.toString().padLeft(2, '0');
@@ -200,12 +210,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
 
   Future<void> _print({bool closeAfter = false}) async {
     if (!widget.printer.configured) {
-      setState(() => _status = 'لم تُعدّ الطابعة — من زر الإعدادات في شاشة البيع');
+      setState(() => _status = tr('لم تُعدّ الطابعة — من زر الإعدادات في شاشة البيع'));
       return;
     }
     setState(() {
       _printing = true;
-      _status = 'جارٍ الطباعة…';
+      _status = tr('جارٍ الطباعة…');
     });
     try {
       final boundary = _key.currentContext!.findRenderObject() as RenderRepaintBoundary;
@@ -219,9 +229,9 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
         Navigator.pop(context);
         return;
       }
-      setState(() => _status = 'تمت الطباعة');
+      setState(() => _status = tr('تمت الطباعة'));
     } catch (e) {
-      if (mounted) setState(() => _status = 'فشلت الطباعة: $e');
+      if (mounted) setState(() => _status = tr('فشلت الطباعة: {0}', [e]));
     } finally {
       if (mounted) setState(() => _printing = false);
     }
@@ -253,10 +263,10 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
       actions: [
         TextButton.icon(
           icon: const Icon(Icons.print),
-          label: const Text('طباعة'),
+          label: Text(tr('طباعة')),
           onPressed: _printing ? null : () => _print(),
         ),
-        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('طلب جديد')),
+        FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('طلب جديد'))),
       ],
     );
   }

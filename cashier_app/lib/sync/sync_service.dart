@@ -7,8 +7,12 @@ import '../core/error_reporter.dart';
 import '../data/api_client.dart';
 import '../data/local_db.dart';
 import '../models/menu.dart';
+import '../core/i18n.dart';
 
 enum SyncState { online, offline, syncing }
+
+/// خدمة المزامنة العاملة (تُنشأ مرة واحدة: عند التشغيل أو بعد ربط الجهاز)
+SyncService? runningSync;
 
 /// خدمة المزامنة: تعمل في الخلفية ولا توقف البيع أبدًا.
 /// - تدفع الورديات والطلبات المعلّقة كل 15 ثانية (وفورًا بعد كل بيع).
@@ -112,7 +116,7 @@ class SyncService extends ChangeNotifier {
         for (final r in res['orders'] as List) {
           if (r['result'] == 'rejected') {
             await db.markOrderRejected(r['id'], r['reason'] ?? '');
-            ErrorReporter.add('طلب رفضه الخادم: ${r['reason'] ?? ''}', null, screen: 'sync');
+            ErrorReporter.add(tr('طلب رفضه الخادم: {0}', [r['reason'] ?? '']), null, screen: 'sync');
           } else {
             await db.markOrderSynced(r['id']); // accepted أو duplicate
           }
@@ -120,7 +124,7 @@ class SyncService extends ChangeNotifier {
         for (final r in (res['cashMovements'] as List?) ?? const []) {
           final rejected = r['result'] == 'rejected';
           await db.markCashMovement(r['id'], rejected ? 2 : 1);
-          if (rejected) ErrorReporter.add('حركة نقد رفضها الخادم: ${r['reason'] ?? ''}', null, screen: 'sync');
+          if (rejected) ErrorReporter.add(tr('حركة نقد رفضها الخادم: {0}', [r['reason'] ?? '']), null, screen: 'sync');
         }
         lastSync = DateTime.now();
       }

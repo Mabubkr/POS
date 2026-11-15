@@ -1,12 +1,17 @@
 // نسخة محلية من المنيو كما تأتي من /sync/menu
+import '../core/i18n.dart';
 
 class Category {
   final String id;
   final String name;
   final int sortOrder;
   final String? color; // مثل #F59E0B
+  final String? nameEn;
+  /// الاسم بلغة الواجهة
+  String get label => nm(name, nameEn);
   Category.fromJson(Map<String, dynamic> j)
       : id = j['id'],
+        nameEn = j['nameEn'],
         name = j['name'],
         sortOrder = j['sortOrder'] ?? 0,
         color = j['color'];
@@ -32,8 +37,12 @@ class Product {
   final String? sizeName;
   final String? sizeCode;
   final int sortOrder;
+  final String? nameEn;
+  /// الاسم بلغة الواجهة (للعرض فقط؛ الفاتورة بالاسم العربي)
+  String get label => nm(name, nameEn);
   Product.fromJson(Map<String, dynamic> j)
       : imageUrl = j['imageUrl'],
+        nameEn = j['nameEn'],
         kind = j['kind'] ?? 'FG',
         shortName = j['shortName'],
         parentId = j['parentId'],
@@ -54,11 +63,14 @@ class Modifier {
   final String id;
   final String name;
   final int price;
+  final String? nameEn;
+  String get label => nm(name, nameEn);
   Modifier.fromJson(Map<String, dynamic> j)
       : id = j['id'],
+        nameEn = j['nameEn'],
         name = j['name'],
         price = j['price'] ?? 0;
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'price': price};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'nameEn': nameEn, 'price': price};
 }
 
 class ModifierGroup {
@@ -67,8 +79,11 @@ class ModifierGroup {
   final int minSelect;
   final int maxSelect;
   final List<Modifier> modifiers;
+  final String? nameEn;
+  String get label => nm(name, nameEn);
   ModifierGroup.fromJson(Map<String, dynamic> j)
       : id = j['id'],
+        nameEn = j['nameEn'],
         name = j['name'],
         minSelect = j['minSelect'] ?? 0,
         maxSelect = j['maxSelect'] ?? 1,
@@ -117,6 +132,10 @@ class StoreInfo {
   final String? crNumber;
   final String branchName;
   final String? branchAddress;
+  /// الأسماء الإنجليزية للإيصال ثنائي اللغة (اختيارية)
+  final String? companyNameEn;
+  final String? brandNameEn;
+  final String? branchNameEn;
   /// بداية يوم العمل بالدقائق بعد منتصف الليل
   final int dayCutoffMinutes;
   /// أنواع الطلب المفعّلة بالترتيب (الأول افتراضي)
@@ -133,6 +152,9 @@ class StoreInfo {
         crNumber = j?['crNumber'],
         branchName = j?['branchName'] ?? '',
         branchAddress = j?['branchAddress'],
+        companyNameEn = j?['companyNameEn'],
+        brandNameEn = j?['brandNameEn'],
+        branchNameEn = j?['branchNameEn'],
         dayCutoffMinutes = j?['dayCutoffMinutes'] ?? 240,
         orderTypes = List<String>.from(j?['orderTypes'] ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY']),
         invoiceTemplate = j?['invoiceTemplate'],
@@ -164,9 +186,13 @@ class Tender {
   /// التصنيف: CASH يدخل الدرج ويقبل الباقي، CARD، ONLINE، OTHER
   final String kind;
   final bool requiresRef;
-  const Tender({this.id, required this.code, required this.name, required this.kind, this.requiresRef = false});
+  final String? nameEn;
+  /// الاسم بلغة الواجهة (الإيصال يبقى بالاسم العربي)
+  String get label => nameEn != null ? nm(name, nameEn) : tr(name);
+  const Tender({this.id, required this.code, required this.name, required this.kind, this.requiresRef = false, this.nameEn});
   Tender.fromJson(Map<String, dynamic> j)
       : id = j['id'],
+        nameEn = j['nameEn'],
         code = j['code'],
         name = j['name'],
         kind = j['kind'] ?? 'OTHER',

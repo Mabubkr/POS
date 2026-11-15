@@ -8,7 +8,9 @@ import 'package:uuid/uuid.dart';
 import '../core/money.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
+import 'lang_button.dart';
 import 'sales_screen.dart';
+import '../core/i18n.dart';
 
 /// دخول الموظف برمز PIN — يعمل بدون إنترنت من نسخة المستخدمين المحفوظة محليًا.
 class PinScreen extends StatefulWidget {
@@ -56,7 +58,7 @@ class _PinScreenState extends State<PinScreen> {
     if (user == null) {
       setState(() {
         _pin = '';
-        _error = users.isEmpty ? 'لم يُحمَّل المنيو بعد — تحقق من الاتصال' : 'رمز غير صحيح';
+        _error = users.isEmpty ? tr('لم يُحمَّل المنيو بعد — تحقق من الاتصال') : tr('رمز غير صحيح');
       });
       return;
     }
@@ -105,23 +107,22 @@ class _PinScreenState extends State<PinScreen> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        title: Text('وردية $name ما زالت مفتوحة'),
+        title: Text(tr('وردية {0} ما زالت مفتوحة', [name])),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('فُتحت ${opened.day}/${opened.month} ${opened.hour.toString().padLeft(2, '0')}:${opened.minute.toString().padLeft(2, '0')}. '
-              'لا تُفتح وردية جديدة على الجهاز قبل إغلاقها.'),
+          Text(tr('فُتحت {0}/{1} {2}:{3}. لا تُفتح وردية جديدة على الجهاز قبل إغلاقها.', [opened.day, opened.month, opened.hour.toString().padLeft(2, '0'), opened.minute.toString().padLeft(2, '0')])),
           const SizedBox(height: 8),
-          Text('النقد المتوقع في الدرج: ${formatSar(expected)}'),
+          Text(tr('النقد المتوقع في الدرج: {0}', [formatSar(expected)])),
           TextField(
             controller: c,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'النقد المعدود فعليًا (ريال) — اتركه فارغًا إن لم يُعدّ'),
+            decoration: InputDecoration(labelText: tr('النقد المعدود فعليًا (ريال) — اتركه فارغًا إن لم يُعدّ')),
           ),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, -1), child: const Text('رجوع')),
+          TextButton(onPressed: () => Navigator.pop(ctx, -1), child: Text(tr('رجوع'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, c.text.trim().isEmpty ? -2 : ((double.tryParse(c.text) ?? 0) * 100).round()),
-            child: const Text('إغلاق الوردية'),
+            child: Text(tr('إغلاق الوردية')),
           ),
         ],
       ),
@@ -142,17 +143,17 @@ class _PinScreenState extends State<PinScreen> {
     return showDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('فتح الوردية'),
+        title: Text(tr('فتح الوردية')),
         content: TextField(
           controller: c,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'النقد الافتتاحي في الدرج (ريال)'),
+          decoration: InputDecoration(labelText: tr('النقد الافتتاحي في الدرج (ريال)')),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إلغاء'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ((double.tryParse(c.text) ?? 0) * 100).round()),
-            child: const Text('فتح'),
+            child: Text(tr('فتح')),
           ),
         ],
       ),
@@ -174,6 +175,12 @@ class _PinScreenState extends State<PinScreen> {
         );
 
     return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        automaticallyImplyLeading: false,
+        actions: [Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: LangButton(db: widget.sync.db))],
+      ),
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -185,7 +192,7 @@ class _PinScreenState extends State<PinScreen> {
               Text(widget.sync.menu!.store.brandName, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 12),
             ],
-            Text('أدخل رمز الدخول', style: Theme.of(context).textTheme.headlineSmall),
+            Text(tr('أدخل رمز الدخول'), style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 16),
             Text('●' * _pin.length + '○' * math.max(0, 4 - _pin.length),
                 style: const TextStyle(fontSize: 32, letterSpacing: 8)),

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, canAny, getSession, getToken, hasFeature, imageSrc, logout, reportClientError, saveSession, Session } from '../lib/api';
 import Icon from './Icon';
+import Landing from './Landing';
 
 /**
  * هيكل التنقل: 6 أقسام رئيسية. كل قسم يفتح في القائمة الجانبية ليُظهر شاشاته،
@@ -88,7 +89,11 @@ export const useFrame = () => useContext(FrameContext);
 export default function AppFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const bare = path === '/login' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
+  // الصفحة الرئيسية لزائر غير مسجّل = الصفحة التعريفية (ومنها الدخول والنسخة التجريبية)
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  useEffect(() => { setAuthed(!!getToken()); }, [path]);
+  const landing = path === '/' && authed === false;
+  const bare = landing || path === '/login' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
   const [session, setSession] = useState<Session | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rail, setRail] = useState(false);
@@ -102,7 +107,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (bare) return;
     if (!getToken()) {
-      router.replace('/login');
+      if (path !== '/') router.replace('/login');
       return;
     }
     setSession(getSession());
@@ -171,7 +176,9 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   const updateSession = useCallback((s: Session, token?: string) => { saveSession(token ?? getToken()!, s); setSession(s); }, []);
   const ctx = useMemo(() => ({ session, groups, openMenu, updateSession }), [session, groups, openMenu, updateSession]);
 
+  if (landing) return <Landing />;
   if (bare) return <>{children}</>;
+  if (path === '/' && authed === null) return null;
 
   const target = pending ?? path;
   const activeGroup = groups.find((g) => g.items.some((i) => i.href === target));

@@ -13,6 +13,7 @@ import '../printing/escpos.dart';
 import '../printing/receipt.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
+import '../core/i18n.dart';
 
 const _uuid = Uuid();
 
@@ -86,9 +87,9 @@ class _SalesScreenState extends State<SalesScreen> {
     final h12 = opened.hour % 12 == 0 ? 12 : opened.hour % 12;
     final at = '$h12:${opened.minute.toString().padLeft(2, '0')} ${opened.hour < 12 ? 'ص' : 'م'}';
     final d = DateTime.now().difference(opened);
-    final dur = d.inHours > 0 ? '${d.inHours} س ${d.inMinutes % 60} د' : '${d.inMinutes} د';
+    final dur = d.inHours > 0 ? tr('{0} س {1} د', [d.inHours, d.inMinutes % 60]) : tr('{0} د', [d.inMinutes]);
     final day = DateTime.now().day != opened.day ? ' (${opened.day}/${opened.month})' : '';
-    return 'الوردية منذ $at$day · $dur';
+    return tr('الوردية منذ {0}{1} · {2}', [at, day, dur]);
   }
 
   /// يوم العمل الحالي على الجهاز (للطلبات بانتظار التسليم)
@@ -106,7 +107,7 @@ class _SalesScreenState extends State<SalesScreen> {
     widget.sync.pushNow();
     await _loadQuick();
     final car = [o['carColor'], o['carPlate']].whereType<String>().join(' ');
-    _snack('سُلّم الطلب ${o['orderNumber']}${car.isEmpty ? '' : ' — $car'}');
+    _snack(tr('سُلّم الطلب {0}{1}', [o['orderNumber'], car.isEmpty ? '' : ' — $car']));
   }
 
   /// الطلبات المعلّقة + المفضلة المثبتة + الأكثر بيعًا آخر 14 يومًا (من هذا الجهاز)
@@ -133,7 +134,7 @@ class _SalesScreenState extends State<SalesScreen> {
     list.contains(p.id) ? list.remove(p.id) : list.add(p.id);
     await widget.sync.db.savePinnedProducts(list);
     setState(() => _pinned = list);
-    _snack(list.contains(p.id) ? 'أُضيف «${p.name}» للمفضلة' : 'أُزيل «${p.name}» من المفضلة');
+    _snack(list.contains(p.id) ? tr('أُضيف «{0}» للمفضلة', [p.label]) : tr('أُزيل «{0}» من المفضلة', [p.label]));
   }
 
   // ───── تعليق الطلب ─────
@@ -146,22 +147,22 @@ class _SalesScreenState extends State<SalesScreen> {
       name = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('تعليق الطلب'),
+          title: Text(tr('تعليق الطلب')),
           content: TextField(
             controller: c,
             autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'اسم العميل أو ملاحظة (اختياري)',
-              hintText: 'مثال: أحمد — ينتظر صديقه',
+            decoration: InputDecoration(
+              labelText: tr('اسم العميل أو ملاحظة (اختياري)'),
+              hintText: tr('مثال: أحمد — ينتظر صديقه'),
             ),
             onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('رجوع')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('رجوع'))),
             FilledButton.icon(
               icon: const Icon(Icons.pause_circle),
               onPressed: () => Navigator.pop(ctx, c.text.trim()),
-              label: const Text('تعليق'),
+              label: Text(tr('تعليق')),
             ),
           ],
         ),
@@ -187,7 +188,7 @@ class _SalesScreenState extends State<SalesScreen> {
       cart.clear();
       _cartGen++;
     });
-    _snack('عُلّق الطلب${name.isEmpty ? '' : ' «$name»'} — السلة جاهزة لعميل جديد');
+    _snack(tr('عُلّق الطلب{0} — السلة جاهزة لعميل جديد', [name.isEmpty ? '' : ' «$name»']));
   }
 
   Future<void> _showHeld(Menu menu) async {
@@ -205,7 +206,7 @@ class _SalesScreenState extends State<SalesScreen> {
     );
     if (picked == null || !mounted) return;
     // السلة الحالية ليست فارغة: تُعلّق تلقائيًا كي لا تضيع
-    if (!cart.isEmpty) await _hold(label: 'معلّق تلقائيًا ${TimeOfDay.now().format(context)}');
+    if (!cart.isEmpty) await _hold(label: tr('معلّق تلقائيًا {0}', [TimeOfDay.now().format(context)]));
     final list = _held.where((x) => x['id'] != picked['id']).toList();
     await widget.sync.db.saveHeldOrders(list);
     late List<String> missing;
@@ -214,7 +215,7 @@ class _SalesScreenState extends State<SalesScreen> {
       missing = cart.restore((picked['cart'] as Map).cast<String, dynamic>(), menu);
       _cartGen++;
     });
-    if (missing.isNotEmpty) _snack('أصناف لم تعد في المنيو ولم تُسترجع: ${missing.join('، ')}');
+    if (missing.isNotEmpty) _snack(tr('أصناف لم تعد في المنيو ولم تُسترجع: {0}', [missing.join('، ')]));
   }
 
   // ───── إضافة صنف ─────
@@ -273,12 +274,12 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _pay(List<Map<String, dynamic>> payments) async {
     if (cart.isEmpty) return;
     if (cart.type == OrderType.DINE_IN && cart.table == null) {
-      _snack('اختر الطاولة أولًا');
+      _snack(tr('اختر الطاولة أولًا'));
       return;
     }
     final phone = cart.customerPhone.replaceAll(RegExp(r'\s'), '');
     if (phone.isNotEmpty && !RegExp(r'^(\+?966|0)?5\d{8}$').hasMatch(phone)) {
-      _snack('رقم الجوال غير صحيح (مثال: 0501234567)');
+      _snack(tr('رقم الجوال غير صحيح (مثال: 0501234567)'));
       return;
     }
     final now = DateTime.now().toUtc().toIso8601String();
@@ -332,7 +333,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _cartGen++;
     });
     _loadQuick();
-    if (change > 0) _snack('الباقي للعميل: ${formatSar(change)}');
+    if (change > 0) _snack(tr('الباقي للعميل: {0}', [formatSar(change)]));
 
     // TODO: توجيه الأصناف لطابعات الأقسام حسب kitchenStation
     // TODO (ZATCA المرحلة 2): تجزئة الفاتورة وتوقيعها قبل الطباعة
@@ -381,8 +382,8 @@ class _SalesScreenState extends State<SalesScreen> {
       current: widget.user,
       permission: Perm.discount,
       action: result.percent != null
-          ? 'خصم ${result.percent}%'
-          : 'خصم ${formatSar(result.fixed)}',
+          ? tr('خصم {0}%', [result.percent])
+          : tr('خصم {0}', [formatSar(result.fixed)]),
     );
     if (approver == null) return;
     setState(() => cart.setDiscount(
@@ -429,7 +430,7 @@ class _SalesScreenState extends State<SalesScreen> {
     }
     if (!mounted) return;
     final now = await widget.sync.db.expectedCash(widget.shift);
-    _snack('${cashReasons[m['reason']]}: ${formatSar(m['amount'] as int)} — المتوقع في الدرج الآن ${formatSar(now)}');
+    _snack(tr('{0}: {1} — المتوقع في الدرج الآن {2}', [tr(cashReasons[m['reason']] ?? ''), formatSar(m['amount'] as int), formatSar(now)]));
   }
 
   // ───── إغلاق الوردية ─────
@@ -441,19 +442,19 @@ class _SalesScreenState extends State<SalesScreen> {
       final go = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('طلبات غير مدفوعة'),
+          title: Text(tr('طلبات غير مدفوعة')),
           content: Text([
-            if (!cart.isEmpty) 'في السلة طلب لم يُدفع (${formatSar(cart.total)}).',
-            if (_held.isNotEmpty) 'يوجد ${_held.length} طلب معلّق — يبقى محفوظًا على الجهاز للوردية التالية.',
+            if (!cart.isEmpty) tr('في السلة طلب لم يُدفع ({0}).', [formatSar(cart.total)]),
+            if (_held.isNotEmpty) tr('يوجد {0} طلب معلّق — يبقى محفوظًا على الجهاز للوردية التالية.', [_held.length]),
           ].join('\n')),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('متابعة الإغلاق')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('رجوع'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('متابعة الإغلاق'))),
           ],
         ),
       );
       if (go != true || !mounted) return;
-      if (!cart.isEmpty) await _hold(label: 'من وردية ${widget.user.name}');
+      if (!cart.isEmpty) await _hold(label: tr('من وردية {0}', [widget.user.name]));
       if (!mounted) return;
     }
     final c = TextEditingController();
@@ -462,28 +463,28 @@ class _SalesScreenState extends State<SalesScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
-          title: const Text('إغلاق الوردية'),
+          title: Text(tr('إغلاق الوردية')),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('النقد المتوقع في الدرج: ${formatSar(expected)}'),
+            Text(tr('النقد المتوقع في الدرج: {0}', [formatSar(expected)])),
             TextField(
               controller: c,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'النقد المعدود فعليًا (ريال)'),
+              decoration: InputDecoration(labelText: tr('النقد المعدود فعليًا (ريال)')),
             ),
             const SizedBox(height: 8),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               value: endsDay,
               onChanged: (v) => setD(() => endsDay = v ?? false),
-              title: const Text('آخر وردية اليوم — إقفال يوم العمل'),
-              subtitle: const Text('يُقفل اليوم فور الإغلاق ولو بعد منتصف الليل، وأي وردية تُفتح بعدها تتبع اليوم التالي.'),
+              title: Text(tr('آخر وردية اليوم — إقفال يوم العمل')),
+              subtitle: Text(tr('يُقفل اليوم فور الإغلاق ولو بعد منتصف الليل، وأي وردية تُفتح بعدها تتبع اليوم التالي.')),
             ),
           ]),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إلغاء'))),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, ((double.tryParse(c.text) ?? 0) * 100).round()),
-              child: Text(endsDay ? 'إغلاق وإقفال اليوم' : 'إغلاق'),
+              child: Text(endsDay ? tr('إغلاق وإقفال اليوم') : tr('إغلاق')),
             ),
           ],
         ),
@@ -500,7 +501,7 @@ class _SalesScreenState extends State<SalesScreen> {
     widget.sync.pushNow();
     if (!mounted) return;
     final diff = counted - expected;
-    _snack(diff == 0 ? 'الصندوق مطابق' : 'فرق الصندوق: ${formatSar(diff)}');
+    _snack(diff == 0 ? tr('الصندوق مطابق') : tr('فرق الصندوق: {0}', [formatSar(diff)]));
     Navigator.of(context).pop();
   }
 
@@ -529,30 +530,30 @@ class _SalesScreenState extends State<SalesScreen> {
           _SyncBadge(sync: widget.sync),
           TextButton.icon(
             icon: const Icon(Icons.receipt_long),
-            label: const Text('الطلبات'),
+            label: Text(tr('الطلبات')),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
             )),
           ),
           IconButton(
-            tooltip: 'حركة نقد: إيداع، مصروف نثري، فكة',
+            tooltip: tr('حركة نقد: إيداع، مصروف نثري، فكة'),
             icon: const Icon(Icons.currency_exchange),
             onPressed: _cashMove,
           ),
           IconButton(
-            tooltip: 'إعدادات الطابعة',
+            tooltip: tr('إعدادات الطابعة'),
             icon: Icon(Icons.print, color: _printer.configured ? null : Colors.orange),
             onPressed: _printerSettings,
           ),
           IconButton(
-            tooltip: 'إغلاق الوردية',
+            tooltip: tr('إغلاق الوردية'),
             icon: const Icon(Icons.lock_clock),
             onPressed: _closeShift,
           ),
         ],
       ),
       body: menu == null
-          ? const Center(child: Text('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله'))
+          ? Center(child: Text(tr('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله')))
           : Row(children: [
               Expanded(flex: 3, child: _menuPanel(menu)),
               const VerticalDivider(width: 1),
@@ -600,7 +601,7 @@ class _SalesScreenState extends State<SalesScreen> {
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: 'بحث عن صنف',
+                  hintText: tr('بحث عن صنف'),
                   prefixIcon: const Icon(Icons.search, size: 20),
                   suffixIcon: _search.text.isEmpty
                       ? null
@@ -618,7 +619,7 @@ class _SalesScreenState extends State<SalesScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: ChoiceChip(
                   avatar: const Icon(Icons.star, size: 18, color: Colors.amber),
-                  label: const Text('المفضلة'),
+                  label: Text(tr('المفضلة')),
                   selected: q.isEmpty && catId == _fav,
                   onSelected: (_) => setState(() {
                     _categoryId = _fav;
@@ -630,7 +631,7 @@ class _SalesScreenState extends State<SalesScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: ChoiceChip(
-                  label: Text(c.name),
+                  label: Text(c.label),
                   selected: q.isEmpty && c.id == catId,
                   selectedColor: _hexColor(c.color)?.withValues(alpha: 0.25),
                   side: _hexColor(c.color) == null ? null : BorderSide(color: _hexColor(c.color)!),
@@ -646,7 +647,7 @@ class _SalesScreenState extends State<SalesScreen> {
       if (products.isEmpty)
         Expanded(
           child: Center(
-            child: Text(q.isNotEmpty ? 'لا يوجد صنف بهذا الاسم' : 'لا أصناف هنا',
+            child: Text(q.isNotEmpty ? tr('لا يوجد صنف بهذا الاسم') : tr('لا أصناف هنا'),
                 style: TextStyle(color: Theme.of(context).colorScheme.outline)),
           ),
         )
@@ -670,7 +671,7 @@ class _SalesScreenState extends State<SalesScreen> {
     Widget fallback() => Container(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           alignment: Alignment.center,
-          child: Text(p.name.characters.first,
+          child: Text(p.label.characters.first,
               style: TextStyle(fontSize: 40, color: Theme.of(context).colorScheme.outline)),
         );
     return Card(
@@ -701,7 +702,7 @@ class _SalesScreenState extends State<SalesScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
             child: Column(children: [
-              Text(p.name,
+              Text(p.label,
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -719,7 +720,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final sizes = menu.sizes[p.id];
     if (sizes == null || sizes.isEmpty) return formatSar(cart.priceOf(p));
     final prices = sizes.map(cart.priceOf).toList()..sort();
-    return prices.first == prices.last ? formatSar(prices.first) : 'من ${formatSar(prices.first)}';
+    return prices.first == prices.last ? formatSar(prices.first) : tr('من {0}', [formatSar(prices.first)]);
   }
 
   static Color? _hexColor(String? hex) {
@@ -751,7 +752,7 @@ class _SalesScreenState extends State<SalesScreen> {
       color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.4),
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('بانتظار التسليم (${_awaiting.length}) — اضغط عند التسليم', style: theme.textTheme.labelMedium),
+        Text(tr('بانتظار التسليم ({0}) — اضغط عند التسليم', [_awaiting.length]), style: theme.textTheme.labelMedium),
         const SizedBox(height: 4),
         SizedBox(
           height: 40,
@@ -790,7 +791,7 @@ class _SalesScreenState extends State<SalesScreen> {
               key: ValueKey('plate$_cartGen'),
               initialValue: cart.carPlate,
               maxLength: 12,
-              decoration: const InputDecoration(isDense: true, counterText: '', labelText: 'رقم السيارة', prefixIcon: Icon(Icons.directions_car, size: 18)),
+              decoration: InputDecoration(isDense: true, counterText: '', labelText: tr('رقم السيارة'), prefixIcon: Icon(Icons.directions_car, size: 18)),
               onChanged: (v) => cart.carPlate = v,
             ),
           ),
@@ -801,7 +802,7 @@ class _SalesScreenState extends State<SalesScreen> {
               initialValue: cart.customerPhone,
               keyboardType: TextInputType.phone,
               maxLength: 13,
-              decoration: const InputDecoration(isDense: true, counterText: '', labelText: 'جوال العميل', prefixIcon: Icon(Icons.phone, size: 18)),
+              decoration: InputDecoration(isDense: true, counterText: '', labelText: tr('جوال العميل'), prefixIcon: Icon(Icons.phone, size: 18)),
               onChanged: (v) => cart.customerPhone = v,
             ),
           ),
@@ -810,7 +811,7 @@ class _SalesScreenState extends State<SalesScreen> {
         Wrap(spacing: 6, runSpacing: 4, children: [
           for (final e in _carColors.entries)
             Tooltip(
-              message: e.key,
+              message: tr(e.key),
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () => setState(() => cart.carColor = cart.carColor == e.key ? null : e.key),
@@ -850,7 +851,7 @@ class _SalesScreenState extends State<SalesScreen> {
           Expanded(
             child: OutlinedButton.icon(
               icon: const Icon(Icons.pause_circle_outline),
-              label: const Text('تعليق'),
+              label: Text(tr('تعليق')),
               onPressed: cart.isEmpty ? null : () => _hold(),
             ),
           ),
@@ -863,7 +864,7 @@ class _SalesScreenState extends State<SalesScreen> {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.playlist_play),
-                  label: const Text('المعلّقة'),
+                  label: Text(tr('المعلّقة')),
                   onPressed: _held.isEmpty ? null : () => _showHeld(menu),
                 ),
               ),
@@ -876,7 +877,7 @@ class _SalesScreenState extends State<SalesScreen> {
         child: SegmentedButton<OrderType>(
           showSelectedIcon: false,
           segments: [
-            for (final t in {...types, cart.type}) ButtonSegment(value: t, label: Text(orderTypeLabels[t]!)),
+            for (final t in {...types, cart.type}) ButtonSegment(value: t, label: Text(tr(orderTypeLabels[t]!))),
           ],
           selected: {cart.type},
           onSelectionChanged: (s) => setState(() => cart.setChannel(s.first, cart.provider)),
@@ -888,7 +889,7 @@ class _SalesScreenState extends State<SalesScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Wrap(spacing: 6, runSpacing: 6, children: [
             ChoiceChip(
-              label: const Text('توصيل خاص'),
+              label: Text(tr('توصيل خاص')),
               selected: cart.provider == null,
               onSelected: (_) => setState(() => cart.setChannel(OrderType.DELIVERY, null)),
             ),
@@ -905,7 +906,7 @@ class _SalesScreenState extends State<SalesScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: DropdownButton<DiningTable>(
             isExpanded: true,
-            hint: const Text('اختر الطاولة'),
+            hint: Text(tr('اختر الطاولة')),
             value: cart.table,
             items: [for (final t in menu.tables) DropdownMenuItem(value: t, child: Text(t.name))],
             onChanged: (t) => setState(() => cart.table = t),
@@ -916,7 +917,7 @@ class _SalesScreenState extends State<SalesScreen> {
           for (final l in cart.lines)
             ListTile(
               dense: true,
-              title: Text(l.title),
+              title: Text(l.label),
               subtitle: Text(formatSar(l.unitGross)),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
@@ -939,21 +940,21 @@ class _SalesScreenState extends State<SalesScreen> {
         padding: const EdgeInsets.all(12),
         child: Column(children: [
           if (cart.hasDiscount) ...[
-            _totalRow('قبل الخصم', cart.grossBeforeDiscount),
+            _totalRow(tr('قبل الخصم'), cart.grossBeforeDiscount),
             _totalRow(
-              cart.discountPercent != null ? 'الخصم ${cart.discountPercent}%' : 'الخصم',
+              cart.discountPercent != null ? tr('الخصم {0}%', [cart.discountPercent]) : tr('الخصم'),
               -cart.discountGross,
             ),
           ],
-          _totalRow('الصافي', cart.subtotal),
-          _totalRow('ضريبة القيمة المضافة 15%', cart.vat),
-          _totalRow('الإجمالي', cart.total, bold: true),
+          _totalRow(tr('الصافي'), cart.subtotal),
+          _totalRow(tr('ضريبة القيمة المضافة 15%'), cart.vat),
+          _totalRow(tr('الإجمالي'), cart.total, bold: true),
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
               icon: const Icon(Icons.percent),
-              label: Text(cart.hasDiscount ? 'تعديل الخصم' : 'خصم'),
+              label: Text(cart.hasDiscount ? tr('تعديل الخصم') : tr('خصم')),
               onPressed: cart.isEmpty ? null : _discount,
             ),
           ),
@@ -978,7 +979,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final shown = menu.tenders.where((t) => t.kind != 'ONLINE').toList();
     final online = menu.tenders.where((t) => t.kind == 'ONLINE').firstOrNull;
     Widget btn(Tender t, {bool primary = false, String? label}) {
-      final child = FittedBox(child: Text(label ?? t.name));
+      final child = FittedBox(child: Text(label ?? t.label));
       final icon = Icon(_tenderIcons[t.kind] ?? Icons.payment, size: 20);
       final onPressed = off ? null : () => _payWith(t, menu);
       return primary
@@ -986,11 +987,11 @@ class _SalesScreenState extends State<SalesScreen> {
           : FilledButton.tonalIcon(icon: icon, label: child, onPressed: onPressed);
     }
     final buttons = <Widget>[
-      if (cart.provider != null && online != null) btn(online, primary: true, label: 'عبر ${cart.provider!.name}'),
+      if (cart.provider != null && online != null) btn(online, primary: true, label: tr('عبر {0}', [cart.provider!.name])),
       for (final (i, t) in shown.indexed) btn(t, primary: i == 0 && cart.provider == null),
       OutlinedButton.icon(
         icon: const Icon(Icons.call_split, size: 20),
-        label: const FittedBox(child: Text('تقسيم الدفع')),
+        label: FittedBox(child: Text(tr('تقسيم الدفع'))),
         onPressed: off ? null : () => _split(menu),
       ),
     ];
@@ -1027,16 +1028,16 @@ class _SyncBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, label, color) = switch (sync.state) {
-      SyncState.online => (Icons.cloud_done, 'متصل', Colors.green),
-      SyncState.syncing => (Icons.sync, 'مزامنة…', Colors.blue),
-      SyncState.offline => (Icons.cloud_off, 'بدون إنترنت', Colors.orange),
+      SyncState.online => (Icons.cloud_done, tr('متصل'), Colors.green),
+      SyncState.syncing => (Icons.sync, tr('مزامنة…'), Colors.blue),
+      SyncState.offline => (Icons.cloud_off, tr('بدون إنترنت'), Colors.orange),
     };
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(children: [
         Icon(icon, color: color),
         const SizedBox(width: 4),
-        Text(sync.pending > 0 ? '$label · ${sync.pending} معلّق' : label),
+        Text(sync.pending > 0 ? tr('{0} · {1} معلّق', [label, sync.pending]) : label),
       ]),
     );
   }
@@ -1086,21 +1087,21 @@ class _ModifierDialogState extends State<_ModifierDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
-      title: Text(widget.product.name),
+      title: Text(widget.product.label),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (widget.sizes.isNotEmpty) ...[
-              const Text('المقاس', style: TextStyle(fontWeight: FontWeight.bold)),
+              Text(tr('المقاس'), style: TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (final z in widget.sizes)
                   ChoiceChip(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     label: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text(z.sizeName ?? z.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      Text(z.sizeName != null ? tr(z.sizeName!) : z.label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                       Text(formatSar(widget.priceOf(z)), style: TextStyle(fontSize: 12, color: theme.colorScheme.primary)),
                     ]),
                     selected: _size == z,
@@ -1114,12 +1115,12 @@ class _ModifierDialogState extends State<_ModifierDialog> {
               const SizedBox(height: 14),
             ],
             for (final g in _groups) ...[
-              Text(g.minSelect > 0 ? '${g.name} (إلزامي)' : g.name,
+              Text(g.minSelect > 0 ? tr('{0} (إلزامي)', [g.label]) : g.label,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               Wrap(spacing: 8, children: [
                 for (final m in g.modifiers)
                   FilterChip(
-                    label: Text(m.price > 0 ? '${m.name} +${formatSar(m.price)}' : m.name),
+                    label: Text(m.price > 0 ? '${m.label} +${formatSar(m.price)}' : m.label),
                     selected: _picked[g.id]?.contains(m) ?? false,
                     onSelected: (_) => _toggle(g, m),
                   ),
@@ -1130,10 +1131,10 @@ class _ModifierDialogState extends State<_ModifierDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
         FilledButton(
           onPressed: _valid ? _done : null,
-          child: Text(_item == null ? 'اختر المقاس' : 'إضافة ${formatSar(widget.priceOf(_item!) + [for (final g in _groups) ...?_picked[g.id]].fold<int>(0, (s, m) => s + m.price))}'),
+          child: Text(_item == null ? tr('اختر المقاس') : tr('إضافة {0}', [formatSar(widget.priceOf(_item!) + [for (final g in _groups) ...?_picked[g.id]].fold<int>(0, (s, m) => s + m.price))])),
         ),
       ],
     );
@@ -1163,7 +1164,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
   void _fixed() {
     final v = ((double.tryParse(_amount.text) ?? 0) * 100).round();
     if (v <= 0 || v > widget.gross) {
-      setState(() => _error = 'المبلغ بين 0.01 و ${formatSar(widget.gross)}');
+      setState(() => _error = tr('المبلغ بين 0.01 و {0}', [formatSar(widget.gross)]));
       return;
     }
     Navigator.pop(context, _DiscountChoice(fixed: v));
@@ -1172,9 +1173,9 @@ class _DiscountDialogState extends State<_DiscountDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('خصم على الطلب'),
+      title: Text(tr('خصم على الطلب')),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('نسبة مئوية'),
+        Text(tr('نسبة مئوية')),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final p in const [5, 10, 15, 20, 25, 50, 100])
@@ -1184,27 +1185,27 @@ class _DiscountDialogState extends State<_DiscountDialog> {
             ),
         ]),
         const SizedBox(height: 16),
-        const Text('أو مبلغ ثابت (شامل الضريبة)'),
+        Text(tr('أو مبلغ ثابت (شامل الضريبة)')),
         Row(children: [
           Expanded(
             child: TextField(
               controller: _amount,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(suffixText: 'ر.س', errorText: _error),
+              decoration: InputDecoration(suffixText: tr('ر.س'), errorText: _error),
               onSubmitted: (_) => _fixed(),
             ),
           ),
           const SizedBox(width: 8),
-          FilledButton(onPressed: _fixed, child: const Text('تطبيق')),
+          FilledButton(onPressed: _fixed, child: Text(tr('تطبيق'))),
         ]),
       ]),
       actions: [
         if (widget.hasDiscount)
           TextButton(
             onPressed: () => Navigator.pop(context, const _DiscountChoice(remove: true)),
-            child: const Text('إزالة الخصم'),
+            child: Text(tr('إزالة الخصم')),
           ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إغلاق'))),
       ],
     );
   }
@@ -1225,47 +1226,47 @@ class _HeldDialogState extends State<_HeldDialog> {
 
   String _ago(String iso) {
     final m = DateTime.now().difference(DateTime.parse(iso)).inMinutes;
-    if (m < 1) return 'الآن';
-    if (m < 60) return 'منذ $m د';
-    if (m < 24 * 60) return 'منذ ${m ~/ 60} س';
-    return 'منذ ${m ~/ (24 * 60)} يوم';
+    if (m < 1) return tr('الآن');
+    if (m < 60) return tr('منذ {0} د', [m]);
+    if (m < 24 * 60) return tr('منذ {0} س', [m ~/ 60]);
+    return tr('منذ {0} يوم', [m ~/ (24 * 60)]);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
-      title: Text('الطلبات المعلّقة (${_list.length})'),
+      title: Text(tr('الطلبات المعلّقة ({0})', [_list.length])),
       content: SizedBox(
         width: 480,
         child: _list.isEmpty
-            ? const Text('لا توجد طلبات معلّقة')
+            ? Text(tr('لا توجد طلبات معلّقة'))
             : ListView(shrinkWrap: true, children: [
                 for (final h in _list.reversed)
                   Card(
                     child: ListTile(
                       onTap: () => Navigator.pop(context, h),
                       leading: const Icon(Icons.pause_circle),
-                      title: Text((h['label'] as String?)?.isNotEmpty == true ? h['label'] : 'بدون اسم'),
+                      title: Text((h['label'] as String?)?.isNotEmpty == true ? h['label'] : tr('بدون اسم')),
                       subtitle: Text([
-                        ((h['cart'] as Map)['lines'] as List).map((l) => '${l['quantity']}× ${l['name']}').join('، '),
+                        ((h['cart'] as Map)['lines'] as List).map((l) => '${l['quantity']}× ${l['name']}').join(tr('، ')),
                         '${_ago(h['createdAt'])} · ${h['userName'] ?? ''}${h['tableName'] != null ? ' · ${h['tableName']}' : ''}',
                       ].join('\n')),
                       isThreeLine: true,
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                         Text(formatSar(h['total'] as int), style: theme.textTheme.titleMedium),
                         IconButton(
-                          tooltip: 'حذف الطلب المعلّق',
+                          tooltip: tr('حذف الطلب المعلّق'),
                           icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
                           onPressed: () async {
                             final ok = await showDialog<bool>(
                               context: context,
                               builder: (ctx) => AlertDialog(
-                                title: const Text('حذف الطلب المعلّق؟'),
-                                content: const Text('العميل لن يكمل الطلب. لا يُسجَّل كبيع ولا يُخصم من المخزون.'),
+                                title: Text(tr('حذف الطلب المعلّق؟')),
+                                content: Text(tr('العميل لن يكمل الطلب. لا يُسجَّل كبيع ولا يُخصم من المخزون.')),
                                 actions: [
-                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
-                                  FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف')),
+                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('رجوع'))),
+                                  FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('حذف'))),
                                 ],
                               ),
                             );
@@ -1279,7 +1280,7 @@ class _HeldDialogState extends State<_HeldDialog> {
                   ),
               ]),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إغلاق')))],
     );
   }
 }
@@ -1324,12 +1325,12 @@ class _PayDialogState extends State<_PayDialog> {
   int get _change => _remaining < 0 && _nonCash <= widget.total ? -_remaining : 0;
 
   String? get _problem {
-    if (_nonCash > widget.total) return 'مبالغ البطاقات أكبر من الإجمالي';
-    if (_remaining > 0) return 'المتبقي ${formatSar(_remaining)}';
+    if (_nonCash > widget.total) return tr('مبالغ البطاقات أكبر من الإجمالي');
+    if (_remaining > 0) return tr('المتبقي {0}', [formatSar(_remaining)]);
     for (final t in widget.tenders) {
-      if (t.requiresRef && _val(t) > 0 && _ref[t]!.text.trim().isEmpty) return 'أدخل رقم العملية لـ ${t.name}';
+      if (t.requiresRef && _val(t) > 0 && _ref[t]!.text.trim().isEmpty) return tr('أدخل رقم العملية لـ {0}', [t.label]);
     }
-    if (widget.tenders.every((t) => _val(t) == 0)) return 'أدخل المبالغ';
+    if (widget.tenders.every((t) => _val(t) == 0)) return tr('أدخل المبالغ');
     return null;
   }
 
@@ -1362,7 +1363,7 @@ class _PayDialogState extends State<_PayDialog> {
     final theme = Theme.of(context);
     final problem = _problem;
     return AlertDialog(
-      title: Text('الدفع — ${formatSar(widget.total)}'),
+      title: Text(tr('الدفع — {0}', [formatSar(widget.total)])),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -1372,7 +1373,7 @@ class _PayDialogState extends State<_PayDialog> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Column(children: [
                   Row(children: [
-                    SizedBox(width: 110, child: Text(t.name, style: const TextStyle(fontWeight: FontWeight.w600))),
+                    SizedBox(width: 110, child: Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600))),
                     Expanded(
                       child: TextField(
                         controller: _amount[t],
@@ -1382,13 +1383,13 @@ class _PayDialogState extends State<_PayDialog> {
                           isDense: true,
                           border: const OutlineInputBorder(),
                           hintText: '0.00',
-                          helperText: t.isCash ? 'المستلم من العميل' : null,
+                          helperText: t.isCash ? tr('المستلم من العميل') : null,
                         ),
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    TextButton(onPressed: () => _fill(t), child: const Text('الباقي')),
+                    TextButton(onPressed: () => _fill(t), child: Text(tr('الباقي'))),
                   ]),
                   if (t.requiresRef && _val(t) > 0)
                     Padding(
@@ -1396,7 +1397,7 @@ class _PayDialogState extends State<_PayDialog> {
                       child: TextField(
                         controller: _ref[t],
                         textDirection: TextDirection.ltr,
-                        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'رقم العملية'),
+                        decoration: InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: tr('رقم العملية')),
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
@@ -1404,7 +1405,7 @@ class _PayDialogState extends State<_PayDialog> {
               ),
             const Divider(),
             Row(children: [
-              Text(_change > 0 ? 'الباقي للعميل' : 'المتبقي', style: theme.textTheme.titleMedium),
+              Text(_change > 0 ? tr('الباقي للعميل') : tr('المتبقي'), style: theme.textTheme.titleMedium),
               const Spacer(),
               Text(
                 formatSar(_change > 0 ? _change : (_remaining > 0 ? _remaining : 0)),
@@ -1420,8 +1421,8 @@ class _PayDialogState extends State<_PayDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
-        FilledButton(onPressed: problem == null ? _done : null, child: const Text('تأكيد الدفع')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
+        FilledButton(onPressed: problem == null ? _done : null, child: Text(tr('تأكيد الدفع'))),
       ],
     );
   }
@@ -1454,9 +1455,9 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
   int get _value => ((double.tryParse(_amount.text.replaceAll(',', '.').trim()) ?? 0) * 100).round();
 
   String? get _problem {
-    if (_value <= 0) return 'أدخل المبلغ';
-    if (_type == 'OUT' && _value > widget.available) return 'أكبر من النقد المتوقع في الدرج (${formatSar(widget.available)})';
-    if (_reason.startsWith('OTHER') && _note.text.trim().isEmpty) return 'اكتب سبب الحركة في الملاحظة';
+    if (_value <= 0) return tr('أدخل المبلغ');
+    if (_type == 'OUT' && _value > widget.available) return tr('أكبر من النقد المتوقع في الدرج ({0})', [formatSar(widget.available)]);
+    if (_reason.startsWith('OTHER') && _note.text.trim().isEmpty) return tr('اكتب سبب الحركة في الملاحظة');
     return null;
   }
 
@@ -1465,16 +1466,16 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
     final reasons = _type == 'OUT' ? cashOutReasons : cashInReasons;
     final problem = _problem;
     return AlertDialog(
-      title: const Text('حركة نقد في الدرج'),
+      title: Text(tr('حركة نقد في الدرج')),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SegmentedButton<String>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 'OUT', icon: Icon(Icons.north_east), label: Text('إخراج من الدرج')),
-                ButtonSegment(value: 'IN', icon: Icon(Icons.south_west), label: Text('إدخال للدرج')),
+              segments: [
+                ButtonSegment(value: 'OUT', icon: Icon(Icons.north_east), label: Text(tr('إخراج من الدرج'))),
+                ButtonSegment(value: 'IN', icon: Icon(Icons.south_west), label: Text(tr('إدخال للدرج'))),
               ],
               selected: {_type},
               onSelectionChanged: (s) => setState(() {
@@ -1485,7 +1486,7 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final e in reasons.entries)
-                ChoiceChip(label: Text(e.value), selected: _reason == e.key, onSelected: (_) => setState(() => _reason = e.key)),
+                ChoiceChip(label: Text(tr(e.value)), selected: _reason == e.key, onSelected: (_) => setState(() => _reason = e.key)),
             ]),
             const SizedBox(height: 12),
             TextField(
@@ -1494,9 +1495,9 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               textDirection: TextDirection.ltr,
               decoration: InputDecoration(
-                labelText: 'المبلغ (ريال)',
+                labelText: tr('المبلغ (ريال)'),
                 border: const OutlineInputBorder(),
-                helperText: 'المتوقع في الدرج الآن: ${formatSar(widget.available)}',
+                helperText: tr('المتوقع في الدرج الآن: {0}', [formatSar(widget.available)]),
               ),
               onChanged: (_) => setState(() {}),
             ),
@@ -1506,7 +1507,7 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
                 controller: _ref,
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
-                  labelText: _reason == 'BANK_DEPOSIT' ? 'رقم إيصال الإيداع' : 'رقم الفاتورة أو الإيصال (اختياري)',
+                  labelText: _reason == 'BANK_DEPOSIT' ? tr('رقم إيصال الإيداع') : tr('رقم الفاتورة أو الإيصال (اختياري)'),
                   border: const OutlineInputBorder(),
                 ),
               ),
@@ -1515,8 +1516,8 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
             TextField(
               controller: _note,
               decoration: InputDecoration(
-                labelText: _reason.startsWith('OTHER') ? 'السبب *' : 'ملاحظة (اختياري)',
-                hintText: _reason == 'PETTY_EXPENSE' ? 'مثل: شراء ثلج، أدوات تنظيف' : null,
+                labelText: _reason.startsWith('OTHER') ? tr('السبب *') : tr('ملاحظة (اختياري)'),
+                hintText: _reason == 'PETTY_EXPENSE' ? tr('مثل: شراء ثلج، أدوات تنظيف') : null,
                 border: const OutlineInputBorder(),
               ),
               onChanged: (_) => setState(() {}),
@@ -1529,7 +1530,7 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
         FilledButton(
           onPressed: problem != null
               ? null
@@ -1540,7 +1541,7 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
                     if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
                     if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
                   }),
-          child: Text(_type == 'OUT' ? 'إخراج' : 'إدخال'),
+          child: Text(_type == 'OUT' ? tr('إخراج') : tr('إدخال')),
         ),
       ],
     );
