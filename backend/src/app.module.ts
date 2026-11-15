@@ -12,6 +12,7 @@ import { SupportModule } from './support/support.module';
 import { DemoModule } from './demo/demo.module';
 import { MenuQrModule } from './menu-qr/menu-qr.module';
 import { DaysModule } from './days/days.module';
+import { InsightsModule } from './insights/insights.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { DaysModule } from './days/days.module';
     SupportModule,
     DemoModule,
     MenuQrModule,
+    InsightsModule,
   ],
   controllers: [HealthController],
 })

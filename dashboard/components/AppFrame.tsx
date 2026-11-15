@@ -21,6 +21,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/', label: 'لوحة القيادة', perm: ['reports.view'] },
     { href: '/reports', label: 'مركز التقارير', perm: ['reports.view'] },
     { href: '/service-time', label: 'وقت الخدمة', perm: ['reports.view'] },
+    { href: '/insights', label: 'التحليلات الذكية', perm: ['insights.view'], feature: 'insights' },
   ] },
   { key: 'menu', label: 'المنيو', icon: 'products', items: [
     { href: '/products', label: 'المنتجات', perm: ['menu.products'] },

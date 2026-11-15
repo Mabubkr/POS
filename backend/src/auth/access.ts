@@ -12,6 +12,7 @@ export const FEATURES = [
   { key: 'zatca', label: 'الفوترة الإلكترونية (الربط مع الهيئة)' },
   { key: 'import', label: 'استيراد البيانات من Excel' },
   { key: 'qrmenu', label: 'المنيو الإلكتروني (QR)' },
+  { key: 'insights', label: 'التحليلات الذكية (الحالات غير المعتادة، هندسة المنيو، الملخص اليومي)' },
 ] as const;
 export const ALL_FEATURES: string[] = FEATURES.map((f) => f.key);
 
@@ -26,6 +27,7 @@ export function featureForPath(path: string): string | null {
   if (p.startsWith('/admin/zatca')) return 'zatca';
   if (p.startsWith('/admin/import')) return 'import';
   if (p.startsWith('/admin/menu-qr')) return 'qrmenu';
+  if (p.startsWith('/admin/insights')) return 'insights';
   return null;
 }
 
@@ -47,7 +49,10 @@ export async function companyState(prisma: PrismaService, companyId: string): Pr
   if (hit && Date.now() - hit.at < TTL) return hit.v;
   const c = await prisma.company.findUnique({
     where: { id: companyId },
-    select: { status: true, isDemo: true, subscriptionEndsAt: true, planRef: { select: { features: true } } },
+    select: {
+      status: true, isDemo: true, subscriptionEndsAt: true, planRef: { select: { features: true } },
+      features: { where: { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }, select: { feature: true, mode: true } },
+    },
   });
   let v: CompanyState;
   if (!c) v = { suspended: true, reason: 'المنشأة غير موجودة', features: [], isDemo: false };
@@ -56,7 +61,7 @@ export async function companyState(prisma: PrismaService, companyId: string): Pr
     v = {
       suspended: c.status === 'SUSPENDED' || trialOver,
       reason: c.status === 'SUSPENDED' ? 'حساب المنشأة موقوف — تواصل مع مزوّد النظام' : trialOver ? 'انتهت الفترة التجريبية — تواصل معنا لتفعيل الاشتراك' : null,
-      features: c.planRef ? c.planRef.features : ALL_FEATURES,
+      features: effectiveFeatures(c.planRef ? c.planRef.features : ALL_FEATURES, c.features),
       isDemo: c.isDemo,
     };
   }
@@ -76,3 +81,13 @@ export async function userActive(prisma: PrismaService, userId: string, tv: numb
 
 export const forgetCompany = (companyId?: string) => (companyId ? companyCache.delete(companyId) : companyCache.clear());
 export const forgetUser = (userId: string) => userCache.delete(userId);
+
+/** خصائص الباقة + الإضافات السارية − الإيقافات السارية */
+export function effectiveFeatures(plan: string[], overrides: { feature: string; mode: string }[]) {
+  const set = new Set(plan);
+  for (const o of overrides) {
+    if (o.mode === 'ADD') set.add(o.feature);
+    else if (o.mode === 'REMOVE') set.delete(o.feature);
+  }
+  return ALL_FEATURES.filter((f) => set.has(f));
+}

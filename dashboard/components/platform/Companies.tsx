@@ -36,6 +36,7 @@ export default function Companies({ me }: { me: PMe }) {
   const [reset, setReset] = useState<{ c: PCompany; password: string; done?: string } | null>(null);
   const [created, setCreated] = useState<{ name: string; email: string; password: string } | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [features, setFeatures] = useState<PCompany | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const manage = canDo(me, 'companies.manage');
@@ -173,7 +174,12 @@ export default function Companies({ me }: { me: PMe }) {
                     {c.isDemo && <span className="badge b-warn">تجريبية</span>}
                     <div className="faint small" dir="ltr" style={{ textAlign: 'start' }}>{c.owner?.email ?? 'بدون مدير'}</div>
                   </td>
-                  <td className="small">{c.plan ?? <span className="faint">—</span>}</td>
+                  <td className="small">
+                    {c.plan ?? <span className="faint">—</span>}
+                    {!!c.overrides?.length && (
+                      <span className="badge b-info" title={c.overrides.map((o) => `${o.mode === 'ADD' ? '+' : '−'} ${o.feature}${o.expiresAt ? ` حتى ${o.expiresAt.slice(0, 10)}` : ''}`).join('\n')}>مخصّصة</span>
+                    )}
+                  </td>
                   <td>{limit(c.branches, c.maxBranches)}</td>
                   <td>
                     {limit(c.devices.active, c.maxDevices)}
@@ -202,6 +208,7 @@ export default function Companies({ me }: { me: PMe }) {
                       id: c.id, name: c.name, planCode: c.planCode ?? '', maxBranches: c.maxBranches?.toString() ?? '', maxDevices: c.maxDevices?.toString() ?? '',
                       maxUsers: c.maxUsers?.toString() ?? '', subscriptionEndsAt: c.subscriptionEndsAt?.slice(0, 10) ?? '', platformNotes: c.platformNotes ?? '', isDemo: c.isDemo,
                     })}>تعديل</button>}
+                    {manage && <button className="btn small" onClick={() => setFeatures(c)}>الخصائص</button>}
                     {canDo(me, 'companies.password') && <button className="btn small" disabled={!c.owner} onClick={() => setReset({ c, password: strongPassword() })}>كلمة مرور المدير</button>}
                     {manage && <button className={`btn small ${c.status === 'ACTIVE' ? 'ghost' : 'primary'}`} disabled={busy} onClick={() => toggle(c)}>
                       {c.status === 'ACTIVE' ? 'إيقاف' : 'تفعيل'}
@@ -328,6 +335,8 @@ export default function Companies({ me }: { me: PMe }) {
           <p className="warn-text small">لن تظهر كلمة المرور مرة أخرى.</p>
         </Modal>
       )}
+
+      {features && <FeaturesModal company={features} onClose={() => setFeatures(null)} onSaved={load} />}
 
       {edit && (
         <Modal title="تعديل المنشأة" onClose={() => setEdit(null)}
@@ -509,5 +518,103 @@ function DataBox({ company, onDeleted }: { company: { id: string; name: string; 
         </div>
       )}
     </div>
+  );
+}
+
+interface FeatureState {
+  catalog: { key: string; label: string }[];
+  plan: { code: string | null; name: string | null; features: string[] };
+  overrides: { feature: string; mode: 'ADD' | 'REMOVE'; expiresAt: string | null; note: string | null; by: string; updatedAt: string; active: boolean }[];
+  effective: string[];
+}
+type Row = { mode: '' | 'ADD' | 'REMOVE'; expiresAt: string; note: string };
+
+/**
+ * خصائص منشأة فوق باقتها: لكل خاصية «حسب الباقة» أو «تفعيل إضافي» (لما ليس في الباقة) أو «إيقاف» (لما فيها)،
+ * مع تاريخ انتهاء اختياري يعود بعده الوضع حسب الباقة تلقائيًا.
+ */
+function FeaturesModal({ company, onClose, onSaved }: { company: PCompany; onClose: () => void; onSaved: () => Promise<void> | void }) {
+  const [st, setSt] = useState<FeatureState | null>(null);
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const apply = (s: FeatureState) => {
+    setSt(s);
+    setRows(Object.fromEntries(s.catalog.map((f) => {
+      const o = s.overrides.find((x) => x.feature === f.key && x.active);
+      return [f.key, { mode: o?.mode ?? '', expiresAt: o?.expiresAt?.slice(0, 10) ?? '', note: o?.note ?? '' }];
+    })));
+  };
+  useEffect(() => { papi<FeatureState>(`/companies/${company.id}/features`).then(apply).catch((e) => setError(e.message)); }, [company.id]);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const overrides = Object.entries(rows).filter(([, r]) => r.mode).map(([feature, r]) => ({
+        feature, mode: r.mode,
+        // نهاية اليوم المختار بتوقيت الرياض
+        expiresAt: r.expiresAt ? new Date(`${r.expiresAt}T23:59:59+03:00`).toISOString() : null,
+        note: r.note.trim() || undefined,
+      }));
+      apply(await papi<FeatureState>(`/companies/${company.id}/features`, { method: 'PUT', body: JSON.stringify({ overrides }) }));
+      await onSaved();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inPlan = (k: string) => !!st?.plan.features.includes(k);
+  const effective = (k: string) => {
+    const r = rows[k];
+    if (r?.mode === 'ADD') return true;
+    if (r?.mode === 'REMOVE') return false;
+    return inPlan(k);
+  };
+
+  return (
+    <Modal size="wide" title={`خصائص ${company.name}`} onClose={onClose}
+      footer={<><ErrorBox error={error} /><button className="btn" onClick={onClose}>إلغاء</button><button className="btn primary" disabled={busy || !st} onClick={save}>حفظ</button></>}>
+      {!st ? <div className="empty">جارٍ التحميل…</div> : (
+        <>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            الباقة: <strong>{st.plan.name ?? 'بدون باقة (كل الخصائص)'}</strong>. فعّل خاصية ليست في الباقة، أو أوقف خاصية منها، لهذه المنشأة وحدها.
+            بعد تاريخ الانتهاء يعود الوضع حسب الباقة تلقائيًا. إيقاف خاصية يخفي شاشاتها ولا يحذف بياناتها. كل تعديل يُسجَّل في سجل تدقيق المنشأة.
+          </p>
+          <table>
+            <thead><tr><th>الخاصية</th><th>في الباقة</th><th>الاستثناء</th><th>ينتهي في (اختياري)</th><th>ملاحظة</th><th>الحالة الفعلية</th></tr></thead>
+            <tbody>
+              {st.catalog.map((f) => {
+                const r = rows[f.key] ?? { mode: '', expiresAt: '', note: '' };
+                const set = (patch: Partial<Row>) => setRows({ ...rows, [f.key]: { ...r, ...patch } });
+                const on = effective(f.key);
+                return (
+                  <tr key={f.key}>
+                    <td>{f.label}</td>
+                    <td>{inPlan(f.key) ? <span className="pos">✓</span> : <span className="faint">—</span>}</td>
+                    <td>
+                      <select value={r.mode} onChange={(e) => set({ mode: e.target.value as Row['mode'], ...(e.target.value ? {} : { expiresAt: '', note: '' }) })}>
+                        <option value="">حسب الباقة</option>
+                        {inPlan(f.key) ? <option value="REMOVE">إيقاف لهذه المنشأة</option> : <option value="ADD">تفعيل إضافي</option>}
+                      </select>
+                    </td>
+                    <td><input type="date" disabled={!r.mode} value={r.expiresAt} min={new Date(Date.now() + 3 * 3600_000 + 86400_000).toISOString().slice(0, 10)} onChange={(e) => set({ expiresAt: e.target.value })} /></td>
+                    <td><input disabled={!r.mode} value={r.note} maxLength={200} onChange={(e) => set({ note: e.target.value })} placeholder={r.mode === 'ADD' ? 'مثل: تجربة 30 يومًا' : ''} /></td>
+                    <td>{on ? <span className="badge b-ok">مفعّلة</span> : <span className="badge b-wait">غير مفعّلة</span>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {st.overrides.some((o) => !o.active) && (
+            <p className="faint small">استثناءات منتهية: {st.overrides.filter((o) => !o.active).map((o) => `${st.catalog.find((c) => c.key === o.feature)?.label ?? o.feature} (انتهت ${o.expiresAt?.slice(0, 10)})`).join('، ')}</p>
+          )}
+        </>
+      )}
+    </Modal>
   );
 }

@@ -184,6 +184,11 @@ export class PlatformController {
       this.prisma.errorLog.groupBy({ by: ['companyId'], where: { resolvedAt: null, lastAt: { gte: daysAgo(7) } }, _count: true }),
       this.prisma.supportTicket.groupBy({ by: ['companyId'], where: { status: { in: ['NEW', 'OPEN', 'WAITING'] } }, _count: true }),
     ]);
+    // استثناءات الخصائص السارية (شارة «مخصّصة» وتنبيه قرب انتهاء الإضافة)
+    const overrides = await this.prisma.companyFeature.findMany({
+      where: { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      select: { companyId: true, feature: true, mode: true, expiresAt: true },
+    });
     const owners = await this.prisma.user.findMany({
       where: { role: { permissions: { has: '*' } }, passwordHash: { not: null } },
       orderBy: { createdAt: 'asc' }, select: { companyId: true, name: true, email: true },
@@ -203,6 +208,9 @@ export class PlatformController {
       if (zatcaRejected7 > 0) flags.push(`${zatcaRejected7} فاتورة مرفوضة أو متعثرة (7 أيام)`);
       if (errors7 > 0) flags.push(`${errors7} خطأ مرصود (7 أيام)`);
       if (c.status === 'ACTIVE' && dev.active > 0 && (!lastOrderAt || Date.now() - +lastOrderAt > 3 * 86400_000)) flags.push('لا مبيعات منذ 3 أيام');
+      const ov = overrides.filter((x) => x.companyId === c.id);
+      const ending = ov.filter((x) => x.mode === 'ADD' && x.expiresAt && +x.expiresAt - Date.now() < 7 * 86400_000);
+      if (ending.length) flags.push(`${ending.length} خاصية إضافية تنتهي خلال 7 أيام`);
       if (c.subscriptionEndsAt && +c.subscriptionEndsAt - Date.now() < 14 * 86400_000) flags.push(+c.subscriptionEndsAt < Date.now() ? 'الاشتراك منتهٍ' : 'الاشتراك ينتهي قريبًا');
       return {
         id: c.id, name: c.name, nameEn: c.nameEn, vatNumber: c.vatNumber, crNumber: c.crNumber, logoUrl: c.logoUrl,
@@ -220,6 +228,7 @@ export class PlatformController {
         lastOrderAt,
         zatcaRejected7, errors7,
         openTickets: by(tickets, c.id)?._count ?? 0,
+        overrides: ov.map((x) => ({ feature: x.feature, mode: x.mode, expiresAt: x.expiresAt })),
         flags,
       };
     });

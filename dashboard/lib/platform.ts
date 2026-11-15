@@ -47,6 +47,8 @@ export interface PCompany {
   users: number; lastLoginAt: string | null;
   orders30: number; sales30: number; ordersToday: number; lastOrderAt: string | null;
   zatcaRejected7: number; errors7: number; openTickets: number;
+  /** استثناءات الخصائص السارية فوق الباقة */
+  overrides?: { feature: string; mode: 'ADD' | 'REMOVE'; expiresAt: string | null }[];
   flags: string[];
 }
 

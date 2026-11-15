@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Shell, { ErrorBox } from '../components/Shell';
 import SetupGuide from '../components/SetupGuide';
+import Digest from '../components/Digest';
 import {
   ColumnChart, Delta, KpiTile, RankBars, Segment, StackBar, TrendChart, TrendPoint,
 } from '../components/charts';
@@ -194,6 +195,7 @@ export default function DashboardPage() {
   return (
     <Shell title="لوحة القيادة" exportInfo={`الفترة ${rangeText} · ${branchName}`}>
       <SetupGuide />
+      <Digest compact />
       <div className="toolbar">
         <div className="seg" role="group" aria-label="الفترة">
           {ps.map((p) => (
