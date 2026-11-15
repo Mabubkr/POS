@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { AggSpec, aggregateSql, Col, day, F, INVOICE_NO, OWNER_AT, normalize, orderWhere, totalsOf, TYPE_LABEL } from './engine';
+import { AggSpec, aggregateSql, branchCountSql, Col, day, F, INVOICE_NO, OWNER_AT, normalize, orderHasLine, orderWhere, totalsOf, TYPE_LABEL } from './engine';
 
 export interface Result {
   columns: Col[];
@@ -50,11 +50,6 @@ const SCOPE = ['range', 'scope'];
 
 async function invoices(c: Ctx, opts: { refunds?: boolean } = {}): Promise<Result> {
   const f = { ...c.f, refundsOnly: opts.refunds || c.f.refundsOnly };
-  const lineFilter = f.categoryId || f.product
-    ? Prisma.sql`AND EXISTS (SELECT 1 FROM "OrderItem" i3 LEFT JOIN "Product" p3 ON p3.id = i3."productId" WHERE i3."orderId" = x.id
-        ${f.categoryId ? Prisma.sql`AND p3."categoryId" = ${f.categoryId}::uuid` : Prisma.empty}
-        ${f.product ? Prisma.sql`AND (p3.name ILIKE ${`%${f.product}%`} OR p3.sku ILIKE ${`%${f.product}%`} OR i3."nameSnapshot" ILIKE ${`%${f.product}%`})` : Prisma.empty})`
-    : Prisma.empty;
   const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
     SELECT COALESCE(fr.name, 'مملوك') AS tenant, x."createdAt" AS "createdAt", x."businessDate" AS date, ${TYPE_LABEL} AS type,
       ${INVOICE_NO} AS invoice, COALESCE(ref."invoiceNumber", ref."invoiceCounter"::text) AS "refInvoice", b."warehouseCode" AS warehouse, b.name AS branch,
@@ -65,12 +60,12 @@ async function invoices(c: Ctx, opts: { refunds?: boolean } = {}): Promise<Resul
       CASE WHEN x.status = 'REFUNDED' THEN -1 ELSE 1 END * x.total AS total,
       u.name AS cashier,
       (SELECT string_agg(COALESCE(t.name, pm.method::text), ' + ') FROM "Payment" pm LEFT JOIN "Tender" t ON t.id = pm."tenderId" WHERE pm."orderId" = x.id) AS tenders
-    FROM "Order" x
+    -- أحدث الفواتير أولًا من فهرس (companyId, createdAt) دون المرور على كل فواتير الفترة
+    FROM (SELECT o.* FROM "Order" o WHERE ${orderWhere(f)} ${orderHasLine(f)} ORDER BY o."createdAt" DESC LIMIT ${LIMIT + 1}) x
     JOIN "Branch" b ON b.id = x."branchId" ${OWNER_AT}
     JOIN "User" u ON u.id = x."userId" LEFT JOIN "Customer" cu ON cu.id = x."customerId"
     LEFT JOIN "Order" ref ON ref.id = x."refundOfId"
-    WHERE ${orderWhereAs(f)} ${lineFilter}
-    ORDER BY x."createdAt" DESC LIMIT ${LIMIT + 1}`;
+    ORDER BY x."createdAt" DESC`;
   const columns: Col[] = [
     col('tenant', 'المستأجر', 'text'), col('date', 'يوم العمل', 'date'), col('createdAt', 'الوقت', 'datetime'), col('type', 'طريقة البيع', 'text'),
     col('invoice', 'رقم الفاتورة', 'text'),
@@ -84,21 +79,19 @@ async function invoices(c: Ctx, opts: { refunds?: boolean } = {}): Promise<Resul
   return { columns, rows: out, totals: totalsOf(out, columns), truncated: rows.length > LIMIT };
 }
 
-/** نفس شروط orderWhere لكن على الاسم المستعار x */
-function orderWhereAs(f: F) {
-  return Prisma.sql`x.id IN (SELECT o.id FROM "Order" o WHERE ${orderWhere(f)})`;
-}
-
 async function lines(c: Ctx, tenantSummary = false): Promise<Result> {
   if (tenantSummary) {
     return agg(c, { fact: 'line', dims: ['tenant', 'warehouse', 'branch', 'productCode', 'product'], measures: ['qty', 'net', 'vat', 'total'] });
   }
   const f = c.f;
   const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
-    WITH x AS (
+    WITH o0 AS (
+      -- أحدث الفواتير التي فيها أسطر مطابقة: كل فاتورة لها سطر واحد على الأقل، فتكفي لأحدث الأسطر المطلوبة
+      SELECT o.* FROM "Order" o WHERE ${orderWhere(f)} ${orderHasLine(f)} ORDER BY o."createdAt" DESC LIMIT ${LIMIT + 1}
+    ), x AS (
       SELECT o.*, i."productId", i."nameSnapshot", i.quantity, i."unitPrice", CASE WHEN o.status = 'REFUNDED' THEN -1 ELSE 1 END AS s,
         i."lineTotal"::numeric * o.subtotal / NULLIF(SUM(i."lineTotal") OVER (PARTITION BY o.id), 0) AS net
-      FROM "Order" o JOIN "OrderItem" i ON i."orderId" = o.id WHERE ${orderWhere(f)}
+      FROM o0 o JOIN "OrderItem" i ON i."orderId" = o.id
     )
     SELECT COALESCE(fr.name, 'مملوك') AS tenant, b.code AS "branchCode", b."warehouseCode" AS warehouse, b.name AS branch, ${INVOICE_NO} AS invoice,
       x."createdAt" AS "createdAt", p.sku AS "productCode", COALESCE(p.name, x."nameSnapshot") AS product,
@@ -237,8 +230,7 @@ export const REPORTS: ReportDef[] = [
       const r = await agg(c, { fact: 'order', dims, measures: ['invoices', 'net', 'total', 'avg'], orderBy: 'net', desc: true });
       const sum = r.rows.reduce((n, x) => n + Number(x.net ?? 0), 0);
       const rows = r.rows.map((x) => ({ ...x, share: sum ? Number(x.net ?? 0) / sum : 0 }));
-      const branches = await c.prisma.$queryRaw<{ n: bigint }[]>`
-        SELECT COUNT(DISTINCT o."branchId") AS n FROM "Order" o WHERE ${orderWhere(c.f)}`;
+      const branches = await c.prisma.$queryRaw<{ n: bigint }[]>(branchCountSql(c.f));
       return {
         ...r, rows, columns: [...r.columns, col('share', 'الحصة', 'pct')],
         chart: { x: lv, y: 'net', kind: 'bar' },
@@ -384,12 +376,15 @@ export const REPORTS: ReportDef[] = [
     filters: [...SCOPE, 'category'],
     run: async (c) => {
       const f = c.f;
+      // ما بيع في الفترة من محرك التقارير (التجميعات اليومية + اليوم المفتوح)
+      const sold = await c.prisma.$queryRaw<{ productId: string }[]>(aggregateSql({ fact: 'line', dims: ['productId'], measures: ['qty'] }, { ...f, includeRefunds: false }).sql);
+      const soldIds = sold.map((x) => x.productId);
       const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
         SELECT p.sku AS "productCode", p.name AS product, c.name AS category, p.price
         FROM "Product" p JOIN "Category" c ON c.id = p."categoryId"
         WHERE p."companyId" = ${f.companyId}::uuid AND p."isActive" AND NOT EXISTS (SELECT 1 FROM "Product" ch WHERE ch."parentId" = p.id)
           ${f.categoryId ? Prisma.sql`AND p."categoryId" = ${f.categoryId}::uuid` : Prisma.empty}
-          AND NOT EXISTS (SELECT 1 FROM "OrderItem" i JOIN "Order" o ON o.id = i."orderId" WHERE i."productId" = p.id AND ${orderWhere({ ...f, includeRefunds: false })})
+          AND NOT (p.id = ANY(${soldIds}::uuid[]))
         ORDER BY c.name, p.name`;
       const columns = [col('productCode', 'كود المنتج', 'text'), col('product', 'اسم الصنف', 'text'), col('category', 'الفئة', 'text'), col('price', 'السعر', 'money')];
       return { columns, rows: normalize(rows, columns) };
@@ -462,7 +457,9 @@ export const REPORTS: ReportDef[] = [
           (SELECT u.name FROM "Shift" s JOIN "User" u ON u.id = s."userId" WHERE s."branchId" = d."branchId" AND s."businessDate" = d.date ORDER BY s."openedAt" LIMIT 1) AS "startBy",
           (SELECT MAX(s."closedAt") FROM "Shift" s WHERE s."branchId" = d."branchId" AND s."businessDate" = d.date) AS "endAt",
           (SELECT u.name FROM "Shift" s JOIN "User" u ON u.id = s."userId" WHERE s."branchId" = d."branchId" AND s."businessDate" = d.date AND s."closedAt" IS NOT NULL ORDER BY s."closedAt" DESC LIMIT 1) AS "endBy",
-          (SELECT COALESCE(SUM(CASE WHEN o.status = 'REFUNDED' THEN -o.total ELSE o.total END), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status IN ('PAID', 'REFUNDED')) AS total,
+          -- اليوم المقفل من لقطته (صافي بعد المرتجع)، والمفتوح من طلباته
+          COALESCE(CASE WHEN d.status = 'CLOSED' THEN (d.snapshot->>'net')::bigint END,
+            (SELECT COALESCE(SUM(CASE WHEN o.status = 'REFUNDED' THEN -o.total ELSE o.total END), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status IN ('PAID', 'REFUNDED'))) AS total,
           (SELECT SUM(s."expectedCash") FROM "Shift" s WHERE s."branchId" = d."branchId" AND s."businessDate" = d.date) AS expected,
           (SELECT SUM(s."closingCash") FROM "Shift" s WHERE s."branchId" = d."branchId" AND s."businessDate" = d.date) AS counted
         FROM "BusinessDay" d JOIN "Branch" b ON b.id = d."branchId"
@@ -543,9 +540,7 @@ export const REPORTS: ReportDef[] = [
     id: '37', group: G.promo, title: 'مبيعات الولاء', desc: 'فواتير العملاء المسجلين (رقم الجوال) ونقاطهم.',
     filters: [...SCOPE, 'cashier', 'customer', 'type'],
     run: async (c) => {
-      const r = await invoices(c);
-      r.rows = r.rows.filter((x) => x.customer);
-      r.totals = totalsOf(r.rows, r.columns);
+      const r = await invoices({ ...c, f: { ...c.f, hasCustomer: true } });
       return { ...r, note: 'برنامج الولاء (كسب النقاط واستبدالها) لم يُفعّل بعد؛ تظهر هنا فواتير العملاء المسجلين برقم الجوال.' };
     },
   },
@@ -612,8 +607,10 @@ export const REPORTS: ReportDef[] = [
       };
       const sums = await c.prisma.$queryRaw<{ branchId: string; date: Date; sales: bigint; refunds: bigint; petty: bigint }[]>`
         SELECT d."branchId", d.date,
-          (SELECT COALESCE(SUM(o.total), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status = 'PAID') AS sales,
-          (SELECT COALESCE(SUM(o.total), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status = 'REFUNDED') AS refunds,
+          COALESCE(CASE WHEN d.status = 'CLOSED' THEN (d.snapshot->>'sales')::bigint END,
+            (SELECT COALESCE(SUM(o.total), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status = 'PAID')) AS sales,
+          COALESCE(CASE WHEN d.status = 'CLOSED' THEN (d.snapshot->>'refunds')::bigint END,
+            (SELECT COALESCE(SUM(o.total), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status = 'REFUNDED')) AS refunds,
           (SELECT COALESCE(SUM(m.amount), 0) FROM "CashMovement" m WHERE m."branchId" = d."branchId" AND m."businessDate" = d.date AND m.reason = 'PETTY_EXPENSE') AS petty
         FROM "BusinessDay" d WHERE d.id = ANY(${days.map((d) => d.id)}::uuid[])`;
       const key = (b: string, d: Date) => `${b}|${d.toISOString().slice(0, 10)}`;

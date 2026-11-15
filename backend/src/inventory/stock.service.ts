@@ -435,24 +435,30 @@ export class StockService {
 
   /** طلبات مدفوعة لم يُخصم مخزونها (تعثّر سابق) — يُستدعى دوريًا */
   async backfillConsumption() {
-    const orders = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT o.id FROM "Order" o
-      WHERE o.status IN ('PAID', 'VOIDED')
-        AND (EXISTS (SELECT 1 FROM "OrderItem" oi JOIN "RecipeLine" r ON r."productId" = oi."productId" WHERE oi."orderId" = o.id)
-          -- أو طلب فيه إضافة لها وصفة (المنتج نفسه قد يكون بلا وصفة)
-          OR EXISTS (SELECT 1 FROM "OrderItem" oi, jsonb_array_elements(CASE WHEN jsonb_typeof(oi.modifiers) = 'array' THEN oi.modifiers ELSE '[]'::jsonb END) e
-                     JOIN "ModifierRecipeLine" mr ON mr."modifierId"::text = e->>'id' WHERE oi."orderId" = o.id))
-        AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
-        AND o.status = 'PAID'
-      ORDER BY o."createdAt" LIMIT 200`;
-    for (const o of orders) await this.onOrderSynced(o.id);
-    // مرتجعات «للمخزون» لم تُعَد مكوناتها بعد
-    const refunds = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT o.id FROM "Order" o
-      WHERE o.status = 'REFUNDED' AND o.restock = true
-        AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
-      ORDER BY o."createdAt" LIMIT 100`;
-    for (const o of refunds) await this.onOrderSynced(o.id);
+    // آخر 3 أيام لكل منشأة لها وصفات (فهرس companyId, createdAt): لا يمر على ملايين الطلبات القديمة
+    const since = new Date(Date.now() - 3 * 86400_000);
+    const companies = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT DISTINCT p."companyId" AS id FROM "RecipeLine" r JOIN "Product" p ON p.id = r."productId"
+      UNION SELECT DISTINCT g."companyId" FROM "ModifierRecipeLine" mr JOIN "Modifier" m ON m.id = mr."modifierId" JOIN "ModifierGroup" g ON g.id = m."groupId"`;
+    for (const c of companies) {
+      const orders = await this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT o.id FROM "Order" o
+        WHERE o."companyId" = ${c.id}::uuid AND o."createdAt" >= ${since} AND o.status = 'PAID'
+          AND (EXISTS (SELECT 1 FROM "OrderItem" oi JOIN "RecipeLine" r ON r."productId" = oi."productId" WHERE oi."orderId" = o.id)
+            -- أو طلب فيه إضافة لها وصفة (المنتج نفسه قد يكون بلا وصفة)
+            OR EXISTS (SELECT 1 FROM "OrderItem" oi, jsonb_array_elements(CASE WHEN jsonb_typeof(oi.modifiers) = 'array' THEN oi.modifiers ELSE '[]'::jsonb END) e
+                       JOIN "ModifierRecipeLine" mr ON mr."modifierId"::text = e->>'id' WHERE oi."orderId" = o.id))
+          AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
+        ORDER BY o."createdAt" LIMIT 200`;
+      for (const o of orders) await this.onOrderSynced(o.id);
+      // مرتجعات «للمخزون» لم تُعَد مكوناتها بعد
+      const refunds = await this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT o.id FROM "Order" o
+        WHERE o."companyId" = ${c.id}::uuid AND o."createdAt" >= ${since} AND o.status = 'REFUNDED' AND o.restock = true
+          AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
+        ORDER BY o."createdAt" LIMIT 100`;
+      for (const o of refunds) await this.onOrderSynced(o.id);
+    }
   }
 
   // ═════════════ التقارير ═════════════

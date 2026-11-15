@@ -39,6 +39,8 @@ export class SyncService {
     return list;
   }
 
+  private transferCheck = new Map<string, number>();
+
   private async cutoffOf(companyId: string) {
     const c = this.cutoffCache.get(companyId);
     if (c && Date.now() - c.at < 60_000) return c.v;
@@ -54,7 +56,12 @@ export class SyncService {
   async getMenu(device: DeviceContext) {
     await ensureTenders(this.prisma, device.companyId);
     // نقل ملكية حلّ تاريخه: الإيصال يُطبع باسم المالك الجديد ورقمه الضريبي
-    await applyDueTransfers(this.prisma, device.companyId);
+    // (مرة في الدقيقة لكل منشأة: 1000 جهاز يسحب المنيو كل 5 دقائق)
+    const lastApply = this.transferCheck.get(device.companyId) ?? 0;
+    if (Date.now() - lastApply > 60_000) {
+      this.transferCheck.set(device.companyId, Date.now());
+      await applyDueTransfers(this.prisma, device.companyId);
+    }
     const [branch, categories, products, modifierGroups, tables, users] =
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
@@ -194,16 +201,20 @@ export class SyncService {
       if (s.endsDay && s.closedAt) dayCloses.push({ date: businessDate, at: new Date(s.closedAt) });
     }
 
+    // أيام العمل التي تغيّرت في هذه الدفعة: تُحدَّث لقطة اليوم المقفل وتجميعاته مرة واحدة لكل يوم،
+    // لا لكل طلب (جهاز عاد بعد انقطاع بمئات الطلبات ليوم مقفل)
+    const touched: Touched = new Map();
     const orders: OrderSyncResult[] = [];
     for (const o of dto.orders) {
-      orders.push(await this.pushOrder(device, o, cutoff));
+      orders.push(await this.pushOrder(device, o, cutoff, touched));
     }
 
     // حركات النقد: بعد الورديات (تتبع وردية الجهاز نفسه ويومها)
     const cashMovements: { id: string; result: 'accepted' | 'duplicate' | 'rejected'; reason?: string }[] = [];
     for (const m of dto.cashMovements ?? []) {
-      cashMovements.push(await this.pushCashMovement(device, m));
+      cashMovements.push(await this.pushCashMovement(device, m, touched));
     }
+    for (const t of touched.values()) await this.days.afterOrderChange(device.companyId, device.branchId, t.date, t.added);
 
     // حالة مزامنة الجهاز: ما بقي عليه بعد هذه الدفعة (يظهر في لوحة التحكم وعند إقفال الفترة)
     if (dto.pendingTotal !== undefined) {
@@ -224,7 +235,7 @@ export class SyncService {
     return { serverTime: new Date().toISOString(), orders, cashMovements };
   }
 
-  private async pushCashMovement(device: DeviceContext, m: SyncCashMovementDto) {
+  private async pushCashMovement(device: DeviceContext, m: SyncCashMovementDto, touched: Touched) {
     if (await this.prisma.cashMovement.findUnique({ where: { id: m.id }, select: { id: true } })) {
       return { id: m.id, result: 'duplicate' as const };
     }
@@ -246,7 +257,7 @@ export class SyncService {
       throw e;
     }
     // يوم مقفل: تُحدَّث لقطته وتُحسب حركة متأخرة
-    await this.days.afterOrderChange(device.companyId, device.branchId, shift.businessDate, true);
+    touch(touched, shift.businessDate, 1);
     return { id: m.id, result: 'accepted' as const };
   }
 
@@ -286,6 +297,7 @@ export class SyncService {
     device: DeviceContext,
     o: SyncOrderDto,
     cutoff: number,
+    touched: Touched,
   ): Promise<OrderSyncResult> {
     const pays = toPayments(o, await this.tendersOf(device.companyId));
     if (typeof pays === 'string') return { id: o.id, result: 'rejected', reason: pays };
@@ -324,7 +336,7 @@ export class SyncService {
         ]);
         await this.zatca.onOrderSynced(o.id); // إشعار دائن عند الإلغاء
         await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
-        await this.days.afterOrderChange(device.companyId, device.branchId, existing.businessDate, false);
+        touch(touched, existing.businessDate, 0);
         return { id: o.id, result: 'accepted' };
       }
       // تسليم طلب الدرايف ثرو بعد دفعه: يُحدَّث وقت التسليم فقط
@@ -408,7 +420,7 @@ export class SyncService {
       });
       await this.zatca.onOrderSynced(o.id); // إصدار الفاتورة الإلكترونية
       await this.stock.onOrderSynced(o.id); // خصم مكونات الوصفات من المخزون
-      await this.days.afterOrderChange(device.companyId, device.branchId, businessDate, true);
+      touch(touched, businessDate, 1);
       return { id: o.id, result: 'accepted' };
     } catch (e) {
       // جهازان أو طلبان متزامنان بنفس المعرّف: الأول فاز، والثاني تكرار
@@ -424,6 +436,13 @@ export class SyncService {
 }
 
 type TenderRef = { id: string; code: string; kind: PaymentMethod };
+type Touched = Map<string, { date: Date; added: number }>;
+const touch = (t: Touched, date: Date, added: number) => {
+  const k = date.toISOString().slice(0, 10);
+  const e = t.get(k) ?? { date, added: 0 };
+  e.added += added;
+  t.set(k, e);
+};
 
 /**
  * دفعات الطلب بطرقها: الطريقة المرسلة يجب أن تكون من طرق المنشأة، وتصنيفها منها لا من الجهاز.

@@ -580,6 +580,9 @@ model Order {
   @@index([companyId, businessDate])
   @@index([companyId, invoiceNumber])
   @@index([deviceId, invoiceSeq])
+  @@index([branchId, businessDate])
+  @@index([companyId, createdAt])
+  @@index([shiftId])
 }
 
 /// يوم العمل لكل فرع: يُفتح مع أول وردية، ويُقفل تلقائيًا بعد نهايته وإغلاق كل وردياته ومزامنة أجهزته.
@@ -594,11 +597,13 @@ model BusinessDay {
   snapshot   Json?
   lateOrders Int       @default(0) // طلبات وصلت أو تغيّرت بعد الإقفال
   closeRequestedAt DateTime? // أُغلقت آخر وردية (أو طلب المدير الإقفال): يُقفل دون انتظار نهاية الوقت
+  rolledAt   DateTime? // كُتبت تجميعات مبيعاته (SalesDay*)؛ فارغ = التقارير تقرأ طلباته مباشرة
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
   @@unique([branchId, date])
   @@index([companyId, date])
+  @@index([status, date])
 }
 
 model OrderItem {
@@ -1371,4 +1376,89 @@ model FranchiseStatement {
 
   @@index([companyId, period])
   @@index([franchiseeId, periodStart])
+}
+
+// ───────────── تجميعات المبيعات اليومية (لسرعة التقارير مع 500 فرع) ─────────────
+// تُكتب لكل فرع ويوم عند إقفال يوم العمل، وتُعاد عند وصول طلب متأخر لليوم المقفل.
+// التقارير تقرأ الأيام المقفلة من هنا، واليوم المفتوح من الطلبات مباشرة. s = 1 بيع، -1 مرتجع.
+
+model SalesDayOrder {
+  branchId     String    @db.Uuid
+  businessDate DateTime  @db.Date
+  type         OrderType
+  userId       String    @db.Uuid
+  deviceId     String    @db.Uuid
+  providerKey  String    @db.Uuid // مزود التوصيل، أو صفري
+  s            Int       // 1 بيع، -1 مرتجع، 0 ملغى
+  companyId    String    @db.Uuid
+  deliveryProviderId String? @db.Uuid
+  cnt          Int
+  subtotal     BigInt
+  discount     BigInt
+  vatAmount    BigInt
+  total        BigInt
+
+  @@id([branchId, businessDate, type, userId, deviceId, providerKey, s])
+  @@index([companyId, businessDate])
+}
+
+model SalesDayHour {
+  branchId     String    @db.Uuid
+  businessDate DateTime  @db.Date
+  hr           Int
+  type         OrderType
+  s            Int
+  companyId    String    @db.Uuid
+  cnt          Int
+  subtotal     BigInt
+  discount     BigInt
+  vatAmount    BigInt
+  total        BigInt
+
+  @@id([branchId, businessDate, hr, type, s])
+  @@index([companyId, businessDate])
+}
+
+model SalesDayLine {
+  branchId     String    @db.Uuid
+  businessDate DateTime  @db.Date
+  productId    String    @db.Uuid
+  type         OrderType
+  s            Int
+  companyId    String    @db.Uuid
+  quantity     BigInt
+  gross        BigInt
+  net          Float     // حصة السطر من الصافي/الخصم/الضريبة (كسرية بعد التوزيع)
+  disc         Float
+  vat          Float
+
+  @@id([branchId, businessDate, productId, type, s])
+  @@index([companyId, businessDate])
+}
+
+model SalesDayPayment {
+  branchId     String        @db.Uuid
+  businessDate DateTime      @db.Date
+  method       PaymentMethod
+  tenderKey    String        @db.Uuid // tenderId، أو صفري لدفعات ما قبل الأكواد
+  hr           Int
+  s            Int
+  companyId    String        @db.Uuid
+  tenderId     String?       @db.Uuid
+  cnt          Int
+  amount       BigInt
+
+  @@id([branchId, businessDate, method, tenderKey, hr, s])
+  @@index([companyId, businessDate])
+}
+
+// تكلفة المكونات المستهلكة ومبيعات الأصناف ذات الوصفة لكل فرع ويوم
+model SalesDayCost {
+  branchId     String   @db.Uuid
+  businessDate DateTime @db.Date
+  companyId    String   @db.Uuid
+  cogs         Decimal  @db.Decimal(24, 6)
+
+  @@id([branchId, businessDate])
+  @@index([companyId, businessDate])
 }

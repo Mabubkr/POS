@@ -16,7 +16,7 @@ export class InventoryModule implements OnModuleInit, OnModuleDestroy {
 
   /** كل دقيقة: خصم مكونات الطلبات المدفوعة التي لم يُخصم مخزونها (تعثّر سابق) */
   onModuleInit() {
-    this.timer = setInterval(() => this.stock.backfillConsumption().catch(() => undefined), 60_000);
+    this.timer = setInterval(() => this.stock.backfillConsumption().catch(() => undefined), 5 * 60_000);
   }
 
   onModuleDestroy() {

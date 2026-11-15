@@ -24,6 +24,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('ZATCA');
   private timer?: NodeJS.Timeout;
   private running = false;
+  private lastBackfill = 0;
   private readonly providers: Record<string, ZatcaProvider> = {
     SIMULATION: new SimulationProvider(),
     DIRECT: new DirectProvider(),
@@ -170,7 +171,11 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
-      await this.backfill();
+      // البحث عن طلبات بلا مستندات كل 5 دقائق (الإصدار يتم أصلًا عند المزامنة؛ هذا لما تعثّر)
+      if (Date.now() - this.lastBackfill > 5 * 60_000) {
+        this.lastBackfill = Date.now();
+        await this.backfill();
+      }
       await this.submitPending();
     } finally {
       this.running = false;
@@ -179,20 +184,26 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
 
   /** طلبات مدفوعة/ملغاة بدون مستندات (مثلًا طلبات قبل تفعيل الخاصية، أو تعثّر سابق) */
   private async backfill() {
-    const missing = await this.prisma.order.findMany({
-      where: {
-        status: { in: ['PAID', 'VOIDED', 'REFUNDED'] },
-        OR: [
-          { status: { in: ['PAID', 'VOIDED'] }, zatcaDocuments: { none: { type: 'INVOICE' } } },
-          { status: { in: ['VOIDED', 'REFUNDED'] }, zatcaDocuments: { none: { type: 'CREDIT_NOTE' } } },
-        ],
-        branch: { company: { zatcaMode: { not: 'OFF' } } },
-      },
-      orderBy: { createdAt: 'asc' },
-      select: { id: true },
-      take: 100,
-    });
-    for (const o of missing) await this.onOrderSynced(o.id);
+    // آخر 3 أيام فقط (مهلة الإبلاغ 24 ساعة) ولكل منشأة مفعّلة: لا يمر على ملايين الطلبات القديمة (فهرس companyId, createdAt)
+    const since = new Date(Date.now() - 3 * 86400_000);
+    const companies = await this.prisma.company.findMany({ where: { zatcaMode: { not: 'OFF' } }, select: { id: true } });
+    for (const c of companies) {
+      const missing = await this.prisma.order.findMany({
+        where: {
+          companyId: c.id,
+          createdAt: { gte: since },
+          status: { in: ['PAID', 'VOIDED', 'REFUNDED'] },
+          OR: [
+            { status: { in: ['PAID', 'VOIDED'] }, zatcaDocuments: { none: { type: 'INVOICE' } } },
+            { status: { in: ['VOIDED', 'REFUNDED'] }, zatcaDocuments: { none: { type: 'CREDIT_NOTE' } } },
+          ],
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+        take: 100,
+      });
+      for (const o of missing) await this.onOrderSynced(o.id);
+    }
   }
 
   private async submitPending() {

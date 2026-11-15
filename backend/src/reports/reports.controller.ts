@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { intersect } from '../auth/scope';
 import { BadRequestException, Controller, Get, NotFoundException, Param, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -62,7 +63,25 @@ export class ReportCenterController {
       discountOnly: q.discountOnly === '1',
     };
     const started = Date.now();
-    const result = await def.run({ prisma: this.prisma, f, q, cutoff: co.dayCutoffMinutes });
+    // حد زمني للتقرير داخل قاعدة البيانات: تقرير ثقيل (أسطر بالساعة لشهر على كل الفروع) لا يبقى يستهلك الخادم
+    // بعد أن يغادر المستخدم الصفحة. الاستعلامات داخل معاملة قراءة بحد 90 ثانية.
+    let result;
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '90s'`);
+        // ذاكرة أكبر للتجميع والترتيب بدل الكتابة على القرص (للتقرير فقط)
+        await tx.$executeRawUnsafe(`SET LOCAL work_mem = '32MB'`);
+        return def.run({ prisma: tx as unknown as PrismaService, f, q, cutoff: co.dayCutoffMinutes });
+      }, { timeout: 100_000, maxWait: 10_000 });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && /57014|statement timeout|canceling statement/i.test(`${e.code} ${e.message}`)) {
+        throw new BadRequestException('التقرير ثقيل لهذه الفترة: اختر فترة أقصر أو فروعًا أقل، أو تجميعًا أعم (مثل اليوم بدل الساعة)');
+      }
+      if (e instanceof Error && /57014|statement timeout|canceling statement/i.test(e.message)) {
+        throw new BadRequestException('التقرير ثقيل لهذه الفترة: اختر فترة أقصر أو فروعًا أقل، أو تجميعًا أعم (مثل اليوم بدل الساعة)');
+      }
+      throw e;
+    }
     return { report: { id: def.id, title: def.title, group: def.group }, from, to, ms: Date.now() - started, ...result };
   }
 }

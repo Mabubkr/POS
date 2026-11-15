@@ -30,8 +30,9 @@ export class DaysController {
     const f = from ?? today, t = to ?? today;
     if (!re.test(f) || !re.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
     if ((dateOnly(t).getTime() - dateOnly(f).getTime()) / 86400_000 > 92) throw new BadRequestException('الفترة حتى 92 يومًا');
-    // نقفل ما انتهى قبل العرض حتى لا يظهر يوم مكتمل كمفتوح
-    await this.days.closeEligible();
+    // نقفل ما انتهى قبل العرض حتى لا يظهر يوم مكتمل كمفتوح — أيام هذه المنشأة فقط وبحد أقصى،
+    // والباقي تكمله المهمة الدورية (لا تنتظر الشاشة إقفال آلاف الأيام)
+    await this.days.closeEligible(new Date(), a.companyId, 1000);
     const ids = intersect(await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId }), a.branchIds);
     return { today, ...(await this.days.list(a.companyId, dateOnly(f), dateOnly(t), ids, a.since)) };
   }

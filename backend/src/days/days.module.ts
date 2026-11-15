@@ -3,6 +3,7 @@ import { BusinessDayService } from './business-day.service';
 import { DaysController } from './days.controller';
 import { PrismaService } from '../prisma/prisma.service';
 import { applyDueTransfers } from '../org/ownership';
+import { rollupPending } from '../reports/rollup';
 
 @Global()
 @Module({
@@ -19,6 +20,8 @@ export class DaysModule implements OnModuleInit, OnModuleDestroy {
     this.timer = setInterval(() => {
       this.days.closeEligible().catch(() => undefined);
       applyDueTransfers(this.prisma).catch(() => undefined);
+      // تجميع الأيام المقفلة التي لم تُجمَّع (بيانات قبل هذه الميزة، أو فشل سابق)
+      rollupPending(this.prisma).catch(() => undefined);
     }, 5 * 60_000);
     this.timer.unref();
   }
