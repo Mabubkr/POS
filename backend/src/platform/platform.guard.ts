@@ -16,10 +16,10 @@ export const ROLE_LABELS: Record<PlatformRole, string> = { OWNER: 'مالك', MA
 
 /** ما يستطيع كل دور فعله — يُرسل للوحة لإظهار/إخفاء الأزرار */
 export const ROLE_ABILITIES: Record<PlatformRole, string[]> = {
-  OWNER: ['companies.manage', 'companies.password', 'plans.manage', 'team.manage', 'backup', 'errors.resolve', 'support', 'demo'],
-  MANAGER: ['companies.manage', 'companies.password', 'plans.manage', 'errors.resolve', 'support', 'demo'],
+  OWNER: ['companies.manage', 'companies.password', 'plans.manage', 'team.manage', 'backup', 'errors.resolve', 'support', 'demo', 'contact'],
+  MANAGER: ['companies.manage', 'companies.password', 'plans.manage', 'errors.resolve', 'support', 'demo', 'contact'],
   SUPPORT: ['companies.password', 'errors.resolve', 'support'],
-  SALES: ['demo'],
+  SALES: ['demo', 'contact'],
 };
 
 const ROLES_KEY = 'platformRoles';

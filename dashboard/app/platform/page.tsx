@@ -8,6 +8,7 @@ import { PMe, canDo, papi, platformLogout, platformToken, pput, setPlatformToken
 import Overview from '../../components/platform/Overview';
 import Companies from '../../components/platform/Companies';
 import Demo from '../../components/platform/Demo';
+import Contact from '../../components/platform/Contact';
 import Support from '../../components/platform/Support';
 import Plans from '../../components/platform/Plans';
 import Team from '../../components/platform/Team';
@@ -18,6 +19,7 @@ const TABS: { key: string; label: string; icon: string; ability?: string; ownerO
   { key: 'overview', label: 'نظرة عامة', icon: 'pulse' },
   { key: 'companies', label: 'الشركات', icon: 'store' },
   { key: 'demo', label: 'طلبات الديمو', icon: 'spark', ability: 'demo' },
+  { key: 'contact', label: 'رسائل التواصل', icon: 'mail', ability: 'contact' },
   { key: 'support', label: 'الدعم الفني', icon: 'support', ability: 'support' },
   { key: 'errors', label: 'الأخطاء', icon: 'bug' },
   { key: 'plans', label: 'الباقات', icon: 'tag' },
@@ -28,7 +30,7 @@ function Console() {
   const router = useRouter();
   const params = useSearchParams();
   const [me, setMe] = useState<PMe | null>(null);
-  const [badges, setBadges] = useState<{ support: number; demo: number }>({ support: 0, demo: 0 });
+  const [badges, setBadges] = useState<{ support: number; demo: number; contact: number }>({ support: 0, demo: 0, contact: 0 });
   const [pw, setPw] = useState<{ current: string; next: string; error?: string; done?: boolean } | null>(null);
   const tab = params.get('tab') ?? 'overview';
   const go = (k: string) => router.replace(`/platform?tab=${k}`, { scroll: false });
@@ -42,11 +44,12 @@ function Console() {
   // الشارات: تذاكر تنتظر الرد، وطلبات ديمو جديدة
   const loadBadges = useCallback(async () => {
     if (!me) return;
-    const [s, d] = await Promise.all([
+    const [s, d, c] = await Promise.all([
       canDo(me, 'support') ? papi<{ needsUs: number }>('/support/badge').catch(() => ({ needsUs: 0 })) : { needsUs: 0 },
       canDo(me, 'demo') ? papi<{ requests: { status: string }[] }>('/demo').then((r) => ({ n: r.requests.filter((x) => x.status === 'NEW').length })).catch(() => ({ n: 0 })) : { n: 0 },
+      canDo(me, 'contact') ? papi<{ counts: Record<string, number> }>('/contact').then((r) => ({ n: r.counts.NEW ?? 0 })).catch(() => ({ n: 0 })) : { n: 0 },
     ]);
-    setBadges({ support: s.needsUs, demo: d.n });
+    setBadges({ support: s.needsUs, demo: d.n, contact: c.n });
   }, [me]);
   useEffect(() => {
     loadBadges();
@@ -83,7 +86,7 @@ function Console() {
       </header>
       <nav className="platform-tabs" aria-label="أقسام المنصة">
         {tabs.map((t) => {
-          const n = t.key === 'support' ? badges.support : t.key === 'demo' ? badges.demo : 0;
+          const n = t.key === 'support' ? badges.support : t.key === 'demo' ? badges.demo : t.key === 'contact' ? badges.contact : 0;
           return (
             <button key={t.key} className={current === t.key ? 'on' : ''} aria-current={current === t.key ? 'page' : undefined} onClick={() => go(t.key)}>
               <Icon name={t.icon} size={16} /> {t.label}
@@ -98,6 +101,7 @@ function Console() {
             {current === 'overview' && <Overview me={me} go={go} />}
             {current === 'companies' && <Companies me={me} />}
             {current === 'demo' && <Demo me={me} onChange={loadBadges} />}
+            {current === 'contact' && <Contact me={me} onChange={loadBadges} />}
             {current === 'support' && <Support me={me} onChange={loadBadges} />}
             {current === 'errors' && <Errors me={me} />}
             {current === 'plans' && <Plans me={me} />}

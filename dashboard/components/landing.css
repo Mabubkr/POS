@@ -168,3 +168,24 @@
   .lp-rows div { grid-template-columns: 70px 1fr; }
   .lp-pad { border-width: 6px; }
 }
+
+/* نموذج تواصل معنا */
+.lp-contact { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; align-items: start; }
+.lp-contact h2 { text-align: start; }
+.lp-contact > * { min-width: 0; }
+.lp-contact-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow-lg); }
+.lp-contact-card label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.lp-contact-card input, .lp-contact-card select, .lp-contact-card textarea { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 10px; padding: 10px 12px; width: 100%; box-sizing: border-box; }
+.lp-contact-card textarea { resize: vertical; min-height: 110px; }
+.lp-contact-card input:focus, .lp-contact-card select:focus, .lp-contact-card textarea:focus { outline: 2px solid var(--lp-brand); outline-offset: 1px; border-color: transparent; }
+.lp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lp-hint { margin: -6px 0 0; color: var(--faint); font-size: 12.5px; }
+.lp-hp { position: absolute; inset-inline-start: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.lp-err { background: var(--danger-soft); color: var(--danger); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.lp-contact-card .lp-btn { width: 100%; }
+.lp-contact-card .lp-btn:disabled { opacity: .6; cursor: default; transform: none; }
+.lp-done { text-align: center; align-items: center; padding: 40px 24px; }
+.lp-done .lp-ic { background: var(--ok-soft); color: var(--ok); font-weight: 700; margin: 0; }
+.lp-done p { margin: 0; color: var(--muted); line-height: 1.8; }
+@media (max-width: 980px) { .lp-contact { grid-template-columns: 1fr; gap: 28px; } }
+@media (max-width: 640px) { .lp-row { grid-template-columns: 1fr; } .lp-contact-card { padding: 18px; } }

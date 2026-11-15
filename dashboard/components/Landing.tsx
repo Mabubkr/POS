@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { post } from '../lib/api';
 import './landing.css';
 
 const FEATURES = [
@@ -66,11 +67,74 @@ function MockCashier() {
   );
 }
 
+
+const TOPICS: [string, string][] = [['QUESTION', 'سؤال أو استفسار'], ['QUOTE', 'طلب عرض سعر'], ['PARTNER', 'شراكة'], ['SUPPORT', 'دعم فني'], ['OTHER', 'أخرى']];
+
+function ContactForm() {
+  const opened = useRef(Date.now());
+  const [f, setF] = useState({ name: '', phone: '', email: '', company: '', topic: 'QUESTION', message: '', website: '' });
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await post('/public/contact', {
+        name: f.name, phone: f.phone || undefined, email: f.email || undefined, company: f.company || undefined,
+        topic: f.topic, message: f.message, website: f.website || undefined, openedAt: opened.current,
+        ref: new URLSearchParams(window.location.search).get('ref') ?? undefined,
+      });
+      setDone(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="lp-contact-card lp-done" role="status">
+        <span className="lp-ic" aria-hidden>✓</span>
+        <h3>وصلتنا رسالتك</h3>
+        <p>سنتواصل معك في أقرب وقت ممكن على بيانات التواصل التي كتبتها.</p>
+      </div>
+    );
+  }
+  return (
+    <form className="lp-contact-card" onSubmit={submit}>
+      <div className="lp-row">
+        <label>الاسم *<input required minLength={2} maxLength={100} value={f.name} onChange={set('name')} autoComplete="name" /></label>
+        <label>المنشأة<input maxLength={120} value={f.company} onChange={set('company')} autoComplete="organization" /></label>
+      </div>
+      <div className="lp-row">
+        <label>الجوال<input dir="ltr" inputMode="tel" placeholder="05xxxxxxxx" value={f.phone} onChange={set('phone')} autoComplete="tel" /></label>
+        <label>البريد الإلكتروني<input type="email" dir="ltr" value={f.email} onChange={set('email')} autoComplete="email" /></label>
+      </div>
+      <p className="lp-hint">اكتب جوالك أو بريدك على الأقل لنتمكن من الرد.</p>
+      <label>الموضوع
+        <select value={f.topic} onChange={set('topic')}>{TOPICS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      </label>
+      <label>رسالتك *<textarea required minLength={5} maxLength={2000} rows={5} value={f.message} onChange={set('message')} /></label>
+      {/* فخ للروبوتات: حقل مخفي لا يراه الإنسان */}
+      <div className="lp-hp" aria-hidden><label>الموقع<input tabIndex={-1} autoComplete="off" value={f.website} onChange={set('website')} /></label></div>
+      {error && <div className="lp-err" role="alert">{error}</div>}
+      <button className="lp-btn primary big" disabled={busy}>{busy ? 'جارٍ الإرسال…' : 'إرسال الرسالة'}</button>
+    </form>
+  );
+}
+
 export default function Landing() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState<number | null>(0);
   useEffect(() => {
     document.title = 'زمام — نظام نقاط البيع وإدارة الفروع';
+    // الرابط المباشر لقسم (مثل /#contact): الصفحة تُرسم بعد التحميل فنمرّر يدويًا
+    if (window.location.hash) setTimeout(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView(), 50);
     const on = () => setScrolled(window.scrollY > 8);
     on();
     window.addEventListener('scroll', on, { passive: true });
@@ -88,6 +152,7 @@ export default function Landing() {
             <a href="#franchise">الامتياز</a>
             <a href="#how">كيف يعمل</a>
             <a href="#faq">أسئلة شائعة</a>
+            <a href="#contact">تواصل معنا</a>
           </nav>
           <div className="lp-nav-cta">
             <Link href="/login" className="lp-btn ghost">تسجيل الدخول</Link>
@@ -205,6 +270,21 @@ export default function Landing() {
           </div>
         </section>
 
+        <section id="contact" className="lp-sec alt">
+          <div className="lp-wrap lp-contact">
+            <div>
+              <h2>تواصل معنا</h2>
+              <p className="lp-sub left">عندك سؤال، أو تريد عرض سعر لشبكة فروعك؟ اكتب لنا وسنرد عليك.</p>
+              <ul className="lp-list">
+                <li>نرد على الرسائل في أيام العمل.</li>
+                <li>لمعرفة النظام بنفسك قبل التواصل، <Link href="/demo"><b>جرّب النسخة التجريبية</b></Link>.</li>
+                <li>لديك حساب؟ <Link href="/login"><b>سجّل الدخول</b></Link> وافتح تذكرة من «الدعم الفني».</li>
+              </ul>
+            </div>
+            <ContactForm />
+          </div>
+        </section>
+
         <section className="lp-final">
           <div className="lp-wrap">
             <h2>جرّب النظام على مقهى تجريبي جاهز</h2>
@@ -221,7 +301,7 @@ export default function Landing() {
         <div className="lp-wrap lp-foot-in">
           <span className="lp-logo"><span aria-hidden>☕</span> زمام</span>
           <span>© {new Date().getFullYear()} جميع الحقوق محفوظة</span>
-          <span><Link href="/login">الدخول</Link> · <Link href="/demo">النسخة التجريبية</Link></span>
+          <span><Link href="/login">الدخول</Link> · <Link href="/demo">النسخة التجريبية</Link> · <a href="#contact">تواصل معنا</a></span>
         </div>
       </footer>
     </div>

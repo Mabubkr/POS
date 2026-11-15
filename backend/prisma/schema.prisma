@@ -1303,6 +1303,30 @@ model DemoRequest {
   @@index([createdAt])
 }
 
+// رسائل «تواصل معنا» من زوار الصفحة التعريفية (أسئلة، طلبات عروض أسعار، استفسارات)
+model ContactMessage {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String
+  phone       String?
+  email       String?
+  company     String?
+  // QUESTION | QUOTE | SUPPORT | PARTNER | OTHER
+  topic       String    @default("QUESTION")
+  message     String
+  // NEW | REPLIED | CLOSED
+  status      String    @default("NEW")
+  adminNotes  String?
+  ownerAdminId String?  @db.Uuid
+  repliedAt   DateTime?
+  source      String?
+  ip          String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+}
+
 enum CashMoveType {
   IN  // إدخال نقد للدرج (فكة، عهدة إضافية)
   OUT // إخراج نقد من الدرج (إيداع بنكي، مصروف نثري)

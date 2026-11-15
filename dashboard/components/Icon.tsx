@@ -39,6 +39,7 @@ const PATHS: Record<string, string> = {
   spark: 'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z',
   copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  mail: 'M3 6h18v12H3z M3 7l9 6 9-6',
   search: 'M11 18a7 7 0 1 0 0-14a7 7 0 0 0 0 14z M21 21l-5-5',
   down: 'M12 5v14 M6 13l6 6 6-6',
 };
