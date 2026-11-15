@@ -27,7 +27,11 @@ export interface AdminClaims {
   companyId: string;
   permissions: string[];
   /** platform = رمز مالك المنصة (لا يصلح للوحة الشركات والعكس) */
-  scope?: 'platform';
+  scope?: 'platform' | 'support';
+  /** دخول الدعم الفني: الإذن، وعضو فريق المنصة واسمه، ونوع الإذن */
+  sg?: string;
+  sa?: string;
+  sn?: string;
   /** إصدار الجلسة: يتغير عند «الخروج من كل الأجهزة» أو تغيير كلمة المرور */
   tv?: number;
   exp: number; // ثوانٍ منذ 1970

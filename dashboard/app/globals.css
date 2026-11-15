@@ -895,3 +895,14 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .statement h1 { font-size: 18px; margin: 0 0 6px; }
 .statement .tot td, .statement .tot th { font-weight: 700; background: var(--surface-2); }
 .statement td.num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ═════════════ دخول الدعم الفني ═════════════ */
+.notice { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.notice.ok { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 25%, transparent); }
+.card.soft { background: var(--bg); box-shadow: none; }
+/* جلسة الدعم: شريط ثابت لا يُخفى حتى لا يُنسى أنك داخل حساب منشأة أخرى */
+.support-bar { position: sticky; top: 0; z-index: 30; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 28px; background: #7a1f1f; color: #fff; font-size: 13.5px; }
+.support-bar .btn { background: #fff; color: #7a1f1f; border-color: #fff; }
+.support-bar.granted { position: static; background: var(--warn-soft); color: var(--warn-text); border-bottom: 1px solid color-mix(in srgb, var(--warn) 25%, transparent); }
+.support-bar.granted .btn { background: transparent; color: inherit; border-color: currentColor; }
+@media (max-width: 860px) { .support-bar { padding: 8px 16px; } }

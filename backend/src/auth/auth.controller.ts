@@ -146,7 +146,9 @@ export class AuthController {
   @Get('me')
   @UseGuards(AdminAuthGuard)
   async me(@CurrentAdmin() admin: AdminContext) {
-    return this.sessionOf(admin.userId);
+    const s = await this.sessionOf(admin.userId);
+    // جلسة الدعم الفني: تظهر للواجهة لعرض الشريط وتعطيل ما لا يُسمح به
+    return admin.support ? { ...s, support: admin.support } : s;
   }
 
   /** حسابي: الاسم واللغة */

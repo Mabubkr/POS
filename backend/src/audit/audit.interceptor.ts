@@ -17,7 +17,7 @@ export class AuditInterceptor implements NestInterceptor {
     const req = ctx.switchToHttp().getRequest();
     const method: string = req.method;
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next.handle();
-    const admin = req.admin as { userId: string; companyId: string } | undefined;
+    const admin = req.admin as { userId: string; companyId: string; support?: { adminName: string; grantId: string } } | undefined;
     if (!admin) return next.handle();
     const path = String(req.originalUrl ?? req.url ?? '').split('?')[0].replace(/^\/api\/v1/, '');
     if (!path.startsWith('/admin/') && !path.startsWith('/auth/')) return next.handle();
@@ -43,7 +43,7 @@ export class AuditInterceptor implements NestInterceptor {
     try { return await route!.load!(this.prisma as any, id, c); } catch { return null; }
   }
 
-  private async finish(route: AuditRoute | undefined, c: Ctx, before: Snap | null, admin: { userId: string; companyId: string }, method: string, path: string, req: any) {
+  private async finish(route: AuditRoute | undefined, c: Ctx, before: Snap | null, admin: { userId: string; companyId: string; support?: { adminName: string; grantId: string } }, method: string, path: string, req: any) {
     const id = route?.id?.(c) ?? null;
     let after: Snap | null = null;
     if (route?.load && id && route.method !== 'DELETE') {
@@ -56,13 +56,18 @@ export class AuditInterceptor implements NestInterceptor {
     await this.audit.record({
       companyId: admin.companyId,
       userId: admin.userId,
+      // تعديلات الدعم الفني تُنسب لعضو فريق المنصة باسمه
+      ...(admin.support ? { userName: `${admin.support.adminName} (الدعم الفني)` } : {}),
       action: route?.action ?? `${method} ${path}`,
       label: route?.label ?? `${method} ${path}`,
       entity: route?.entity ?? null,
       entityId: id,
       entityName: typeof name === 'string' ? name : null,
       changes,
-      meta: route?.meta ? route.meta(c) : route ? null : { body: c.body },
+      meta: (() => {
+        const m = route?.meta ? route.meta(c) : route ? null : { body: c.body };
+        return admin.support ? { ...(m && typeof m === 'object' ? m : {}), supportGrantId: admin.support.grantId } : m;
+      })(),
       ip: (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim() ?? req.ip ?? null,
     });
   }

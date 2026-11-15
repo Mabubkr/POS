@@ -16,9 +16,10 @@ export const ROLE_LABELS: Record<PlatformRole, string> = { OWNER: 'مالك', MA
 
 /** ما يستطيع كل دور فعله — يُرسل للوحة لإظهار/إخفاء الأزرار */
 export const ROLE_ABILITIES: Record<PlatformRole, string[]> = {
-  OWNER: ['companies.manage', 'companies.password', 'plans.manage', 'team.manage', 'backup', 'errors.resolve', 'support', 'demo', 'contact'],
-  MANAGER: ['companies.manage', 'companies.password', 'plans.manage', 'errors.resolve', 'support', 'demo', 'contact'],
-  SUPPORT: ['companies.password', 'errors.resolve', 'support'],
+  OWNER: ['companies.manage', 'companies.password', 'companies.access', 'plans.manage', 'team.manage', 'backup', 'errors.resolve', 'support', 'demo', 'contact'],
+  MANAGER: ['companies.manage', 'companies.password', 'companies.access', 'plans.manage', 'errors.resolve', 'support', 'demo', 'contact'],
+  // الدعم يدخل حساب المنشأة بإذنها فقط (دخول الدعم المؤقت)، ولا يغيّر كلمات مرورها
+  SUPPORT: ['companies.access', 'errors.resolve', 'support'],
   SALES: ['demo', 'contact'],
 };
 

@@ -216,6 +216,7 @@ model User {
   locale       String   @default("ar") // لغة الواجهة المفضلة
   code         String?  // كود الموظف/البائع EMP-0001 — ثابت
   tokenVersion Int      @default(0)    // زيادته تُخرج المستخدم من كل الأجهزة
+  isSystem     Boolean  @default(false) // مستخدم داخلي (الدعم الفني للمنصة): لا يظهر في القوائم ولا يسجّل دخولًا
   // نطاق البيانات في لوحة التحكم: ALL | REGION (منطقة وما تحتها) | FRANCHISEE (شركة امتياز) | BRANCHES (فروعه المحددة)
   dataScope         String  @default("ALL")
   scopeRegionId     String? @db.Uuid
@@ -1485,4 +1486,25 @@ model SalesDayCost {
 
   @@id([branchId, businessDate])
   @@index([companyId, businessDate])
+}
+
+// إذن دخول فريق الدعم الفني للمنصة إلى حساب المنشأة: تمنحه المنشأة لمدة محددة،
+// للقراءة فقط أو للقراءة والتعديل، ويمكنها إلغاؤه في أي لحظة. كل دخول وكل تعديل يُسجَّل في سجل التدقيق.
+model SupportAccess {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  mode          String    @default("READ") // READ | EDIT
+  reason        String?
+  ticketId      String?   @db.Uuid
+  grantedById   String    @db.Uuid
+  grantedByName String
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedByName String?
+  lastUsedAt    DateTime?
+  lastUsedBy    String?   // اسم عضو فريق المنصة
+  useCount      Int       @default(0)
+  createdAt     DateTime  @default(now())
+
+  @@index([companyId, createdAt])
 }

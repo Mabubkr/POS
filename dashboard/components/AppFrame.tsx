@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { api, canAny, getSession, getToken, hasFeature, imageSrc, logout, reportClientError, saveSession, Session } from '../lib/api';
 import Icon from './Icon';
 import Landing from './Landing';
+import { modeLabel } from './SupportAccess';
 
 /**
  * هيكل التنقل: 6 أقسام رئيسية. كل قسم يفتح في القائمة الجانبية ليُظهر شاشاته،
@@ -93,7 +94,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   const [authed, setAuthed] = useState<boolean | null>(null);
   useEffect(() => { setAuthed(!!getToken()); }, [path]);
   const landing = path === '/' && authed === false;
-  const bare = landing || path === '/login' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
+  const bare = landing || path === '/login' || path === '/support-session' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
   // الصفحات العامة (التعريفية، الدخول، التجربة، إدارة المنصة) لا تحمل شعار أي شركة: أيقونة المتصفح لشعار الشركة داخل حسابها فقط
   useEffect(() => {
     if (!bare) return;
@@ -108,6 +109,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   const [pending, setPending] = useState<string | null>(null);
   const [supportWaiting, setSupportWaiting] = useState(0);
   const [demo, setDemo] = useState<{ seedState?: string; trialEndsAt?: string | null } | null>(null);
+  const [granted, setGranted] = useState<{ id: string; mode: string; expiresAt: string; lastUsedAt: string | null; lastUsedBy: string | null } | null>(null);
 
   // الجلسة: مرة عند التحميل، ومرة عند العودة من صفحة الدخول
   useEffect(() => {
@@ -170,6 +172,15 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
     check();
     return () => clearTimeout(timer);
   }, [bare, session?.company.isDemo]);
+
+  // إذن دخول الدعم الساري: تنبيه دائم لمن يملك إدارة الموظفين حتى لا يُنسى إذن مفتوح
+  useEffect(() => {
+    if (bare || !session || session.support || !canAny(session, ['org.users'])) { setGranted(null); return; }
+    const load = () => api<{ active: typeof granted }>('/admin/support-access/status').then((r) => setGranted(r.active)).catch(() => undefined);
+    load();
+    const t = setInterval(load, 60_000);
+    return () => clearInterval(t);
+  }, [bare, session, path]);
 
   // انتهى التنقل
   useEffect(() => { setPending(null); setMenuOpen(false); }, [path]);
@@ -287,11 +298,35 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
         <main className={`content ${pending ? 'is-pending' : ''}`}>
+          {session?.support && <SupportBar s={session.support} company={session.company.name} />}
+          {granted && (
+            <div className="support-bar granted" role="note">
+              <span>
+                <strong>فريق الدعم الفني لديه إذن دخول</strong> ({modeLabel(granted.mode)}) حتى {new Date(granted.expiresAt).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' })}
+                {granted.lastUsedAt ? ` · آخر دخول: ${granted.lastUsedBy ?? ''}` : ' · لم يدخل بعد'}
+              </span>
+              <Link href="/support" className="btn small">إدارة الإذن</Link>
+            </div>
+          )}
           {demo && <DemoBar seedState={demo.seedState} trialEndsAt={demo.trialEndsAt} />}
           {children}
         </main>
       </div>
     </FrameContext.Provider>
+  );
+}
+
+/** جلسة الدعم الفني: شريط ثابت بالمنشأة ونوع الإذن ووقت الانتهاء، وزر إنهاء */
+function SupportBar({ s, company }: { s: NonNullable<Session['support']>; company: string }) {
+  const end = () => logout();
+  return (
+    <div className="support-bar" role="status">
+      <span>
+        <strong>وضع الدعم الفني</strong> · أنت داخل حساب «{company}» باسم {s.adminName} · {modeLabel(s.mode)}
+        {' '}· تنتهي الجلسة {new Date(s.expiresAt).toLocaleTimeString('ar-SA-u-nu-latn', { timeStyle: 'short' })} · كل ما تفعله يُسجَّل للمنشأة
+      </span>
+      <button className="btn small" onClick={end}>إنهاء جلسة الدعم</button>
+    </div>
   );
 }
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ErrorBox, ExportMenu, Modal } from '../Shell';
 import { sar } from '../../lib/api';
-import { PCompany, PMe, PPlan, ago, canDo, daysLeft, fmtDate, papi, ppost, pput, strongPassword } from '../../lib/platform';
+import { PCompany, PMe, PPlan, ago, canDo, daysLeft, fmtDate, papi, pdownload, ppost, pput, strongPassword } from '../../lib/platform';
 
 const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const toNum = (v: string) => (v.trim() ? Number(v) : null);
@@ -221,6 +221,8 @@ export default function Companies({ me }: { me: PMe }) {
           <p className="muted small" style={{ marginTop: 0 }}>
             {detail.plan ?? 'بدون باقة'} · أُنشئت {fmtDate(detail.createdAt)}{detail.isDemo ? ' · تجريبية' : ''}
           </p>
+          {canDo(me, 'companies.access') && <SupportEntry companyId={detail.id} />}
+          {manage && <DataBox company={detail} onDeleted={async () => { setDetail(null); await load(); }} />}
           <h3>الأجهزة وحالة المزامنة</h3>
           <table>
             <thead><tr><th>الفرع</th><th>الجهاز</th><th>آخر اتصال</th><th>آخر مزامنة</th><th>معلّق على الجهاز</th><th>الفوترة</th></tr></thead>
@@ -376,5 +378,136 @@ export default function Companies({ me }: { me: PMe }) {
         </Modal>
       )}
     </>
+  );
+}
+
+interface Grant { id: string; mode: string; reason: string | null; grantedByName: string; expiresAt: string; lastUsedAt: string | null; lastUsedBy: string | null }
+
+/**
+ * دخول الدعم الفني: متاح فقط بإذن ساري من المنشأة نفسها (تمنحه من صفحة «الدعم الفني» في لوحتها).
+ * يفتح لوحة المنشأة في تبويب جديد بجلسة مؤقتة، دون أي كلمة مرور.
+ */
+function SupportEntry({ companyId }: { companyId: string }) {
+  const [g, setG] = useState<Grant | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    papi<{ active: Grant | null }>(`/companies/${companyId}/support-access`).then((r) => setG(r.active)).catch((e) => setError(e.message));
+  }, [companyId]);
+
+  const enter = async () => {
+    // التبويب يُفتح قبل الطلب حتى لا يحجبه المتصفح
+    const w = window.open('about:blank', '_blank');
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await ppost<{ token: string }>(`/companies/${companyId}/support-session`, {});
+      if (w) w.location.href = `/support-session#t=${encodeURIComponent(r.token)}`;
+      else window.location.href = `/support-session#t=${encodeURIComponent(r.token)}`;
+    } catch (e) {
+      w?.close();
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (g === undefined && !error) return null;
+  const when = (d: string) => new Date(d).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' });
+  return (
+    <div className="card soft" style={{ marginBottom: 12 }}>
+      <ErrorBox error={error} />
+      {g ? (
+        <div className="notice ok">
+          <div>
+            <strong>المنشأة منحت فريق الدعم إذن دخول</strong> ({g.mode === 'EDIT' ? 'قراءة وتعديل' : 'قراءة فقط'}) حتى {when(g.expiresAt)} · منحه {g.grantedByName}
+            {g.reason && <div className="small">السبب: {g.reason}</div>}
+            {g.lastUsedAt && <div className="small">آخر دخول: {g.lastUsedBy} · {when(g.lastUsedAt)}</div>}
+          </div>
+          <button className="btn primary" disabled={busy} onClick={enter}>دخول إلى حساب المنشأة</button>
+        </div>
+      ) : (
+        <p className="small muted" style={{ margin: 0 }}>
+          لا يوجد إذن دخول من المنشأة. للاطلاع على مشكلة من داخل حسابها اطلب من مديرها: «الدعم الفني ← السماح لفريق الدعم بالدخول».
+          كل دخول يُسجَّل في سجل تدقيق المنشأة باسمك.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * بيانات المنشأة: تصدير كامل (ZIP: ملف CSV لكل جدول + الصور)، وحذف نهائي للشركات التجريبية فقط.
+ */
+function DataBox({ company, onDeleted }: { company: { id: string; name: string; isDemo: boolean }; onDeleted: () => Promise<void> }) {
+  const [last, setLast] = useState<{ at: string; by: string | null; meta: { rows?: number } | null } | null | undefined>(undefined);
+  const [confirmName, setConfirmName] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadInfo = useCallback(() => papi<{ last: typeof last }>(`/companies/${company.id}/export-info`).then((r) => setLast(r.last)).catch(() => setLast(null)), [company.id]);
+  useEffect(() => { loadInfo(); }, [loadInfo]);
+
+  const exportAll = async () => {
+    setBusy(true);
+    setError(null);
+    setNote('جارٍ تجهيز ملف التصدير… قد يستغرق دقائق للمنشآت الكبيرة، لا تغلق الصفحة.');
+    try {
+      const r = await pdownload(`/companies/${company.id}/export`);
+      setNote(`تم تنزيل ${r.name} (${(r.bytes / 1048576).toFixed(1)} م.ب). احفظه في مكان آمن وسلّمه للمنشأة عند الطلب.`);
+      await loadInfo();
+    } catch (e) {
+      setNote(null);
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const purge = async () => {
+    if (confirmName == null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await ppost(`/companies/${company.id}/purge-demo`, { confirmName });
+      setConfirmName(null);
+      await onDeleted();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card soft" style={{ marginBottom: 12 }}>
+      <ErrorBox error={error} />
+      <div className="notice">
+        <div>
+          <strong>بيانات المنشأة</strong>
+          <div className="small muted">
+            ملف ZIP فيه ملف Excel (CSV) لكل جدول والشعار وصور المنتجات، دون كلمات المرور ومفاتيح الربط. يُسجَّل التصدير في سجل تدقيق المنشأة.
+          </div>
+          <div className="small">{last === undefined ? '' : last ? `آخر تصدير: ${fmtDate(last.at)} · ${last.by ?? ''}${last.meta?.rows != null ? ` · ${last.meta.rows.toLocaleString('en-US')} سجل` : ''}` : 'لم تُصدَّر بياناتها من قبل.'}</div>
+          {note && <div className="small pos">{note}</div>}
+        </div>
+        <div className="row-actions">
+          <button className="btn" disabled={busy} onClick={exportAll}>تصدير كل البيانات</button>
+          {company.isDemo && <button className="btn danger" disabled={busy} onClick={() => setConfirmName('')}>حذف الشركة التجريبية</button>}
+        </div>
+      </div>
+      {confirmName != null && (
+        <div className="card soft mt">
+          <p style={{ marginTop: 0 }}>
+            <strong className="neg">حذف نهائي لا يمكن التراجع عنه.</strong> تُحذف كل بيانات «{company.name}»: الفروع والمنيو والطلبات والمخزون والمستخدمون والصور.
+            يبقى طلب الديمو في تبويب «الديمو» مع ملاحظة بالحذف.
+          </p>
+          <label>اكتب اسم المنشأة للتأكيد<input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder={company.name} /></label>
+          <div className="row-actions mt">
+            <button className="btn danger" disabled={busy || confirmName.trim() !== company.name.trim()} onClick={purge}>{busy ? 'جارٍ الحذف…' : 'حذف نهائي'}</button>
+            <button className="btn" onClick={() => setConfirmName(null)}>إلغاء</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

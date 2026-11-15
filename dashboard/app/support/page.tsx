@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { api, post } from '../../lib/api';
 import { CATEGORY, STATUS } from '../../lib/support';
+import { canAny } from '../../lib/api';
+import { useFrame } from '../../components/AppFrame';
+import SupportAccessCard from '../../components/SupportAccess';
 
 interface Ticket {
   id: string; number: number; subject: string; category: string; priority: string; status: string; createdByName: string;
@@ -16,6 +19,9 @@ interface Full extends Omit<Ticket, 'needsYou' | '_count'> {
 const fmt = (d: string) => new Date(d).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function SupportPage() {
+  const { session } = useFrame();
+  // منح إذن دخول الدعم لمن يملك إدارة الموظفين (ولا يظهر داخل جلسة الدعم نفسها)
+  const canGrant = !!session && !session.support && canAny(session, ['org.users']);
   const [list, setList] = useState<Ticket[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [sel, setSel] = useState<Full | null>(null);
@@ -62,6 +68,7 @@ export default function SupportPage() {
   return (
     <Shell title="الدعم الفني" noExport actions={<button className="btn primary" onClick={() => setForm({ subject: '', category: 'QUESTION', priority: 'NORMAL', body: '' })}>+ تذكرة جديدة</button>}>
       <ErrorBox error={form ? null : error} />
+      {canGrant && <SupportAccessCard ticketId={sel && sel.status !== 'CLOSED' ? sel.id : undefined} ticketNumber={sel && sel.status !== 'CLOSED' ? sel.number : undefined} />}
       <div className="support-split">
         <aside className="ticket-list">
           {list.map((t) => (

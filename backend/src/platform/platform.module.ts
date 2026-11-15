@@ -4,9 +4,10 @@ import { PlatformBootstrap, PlatformController } from './platform.controller';
 import { PlatformGuard } from './platform.guard';
 import { OpsController } from './ops.controller';
 import { PlansBootstrap, PlansController } from './plans.controller';
+import { CompanyDataController, DemoPurgeJob } from './company-data.controller';
 
 @Module({
-  controllers: [PlatformController, OpsController, PlansController],
-  providers: [PlatformGuard, PlatformBootstrap, PlansBootstrap, DeviceAuthGuard],
+  controllers: [PlatformController, OpsController, PlansController, CompanyDataController],
+  providers: [PlatformGuard, PlatformBootstrap, PlansBootstrap, DeviceAuthGuard, DemoPurgeJob],
 })
 export class PlatformModule {}

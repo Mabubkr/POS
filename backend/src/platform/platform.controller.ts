@@ -20,6 +20,7 @@ import {
   IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateIf,
 } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { forgetCompany } from '../auth/access';
 import { hashPassword, signJwt, verifyPassword } from '../auth/crypto';
 import {
@@ -121,7 +122,7 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
 
 @Controller('platform')
 export class PlatformController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
   // ───────────── الدخول والحساب ─────────────
 
@@ -242,7 +243,7 @@ export class PlatformController {
         },
       }),
       this.prisma.user.findMany({
-        where: { companyId: id }, orderBy: [{ isActive: 'desc' }, { lastLoginAt: 'desc' }],
+        where: { companyId: id, isSystem: false }, orderBy: [{ isActive: 'desc' }, { lastLoginAt: 'desc' }],
         select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true, passwordHash: true, pinHash: true, role: { select: { name: true } } },
       }),
       this.prisma.$queryRaw<{ day: string; orders: number; sales: number }[]>`
@@ -312,15 +313,20 @@ export class PlatformController {
 
   /** دعم فني: كلمة مرور جديدة لمدير الشركة (أول مستخدم بصلاحية كاملة) */
   @UseGuards(PlatformGuard)
-  @PlatformRoles('OWNER', 'MANAGER', 'SUPPORT')
+  @PlatformRoles('OWNER', 'MANAGER')
   @Post('companies/:id/reset-owner-password')
   @HttpCode(200)
-  async resetOwner(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) {
+  async resetOwner(@CurrentPlatform() p: PlatformCtx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) {
     const owner = await this.prisma.user.findFirst({
       where: { companyId: id, role: { permissions: { has: '*' } }, email: { not: null } }, orderBy: { createdAt: 'asc' },
     });
     if (!owner) throw new NotFoundException('لا يوجد مدير بالبريد لهذه المنشأة');
     await this.prisma.user.update({ where: { id: owner.id }, data: { passwordHash: hashPassword(dto.password), isActive: true, tokenVersion: { increment: 1 } } });
+    // يظهر للمنشأة في سجل التدقيق
+    await this.audit.record({
+      companyId: id, userId: null, userName: `${p.name} (فريق المنصة)`, action: 'platform.reset_password',
+      label: 'فريق المنصة عيّن كلمة مرور جديدة لمدير المنشأة', entity: 'user', entityId: owner.id, entityName: owner.name,
+    });
     return { email: owner.email, name: owner.name };
   }
 

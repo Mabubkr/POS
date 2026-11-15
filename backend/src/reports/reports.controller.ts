@@ -28,7 +28,7 @@ export class ReportCenterController {
   @Get('options')
   async options(@CurrentAdmin() a: AdminContext) {
     const [users, devices, categories, tenders] = await Promise.all([
-      this.prisma.user.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      this.prisma.user.findMany({ where: { companyId: a.companyId, isSystem: false }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.device.findMany({ where: { branch: { companyId: a.companyId }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, select: { id: true, name: true, branch: { select: { name: true } } }, orderBy: { name: 'asc' } }),
       this.prisma.category.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.tender.findMany({ where: { companyId: a.companyId }, select: { id: true, code: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),

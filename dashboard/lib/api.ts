@@ -20,6 +20,8 @@ export interface Session {
     /** بداية يوم العمل بالدقائق بعد منتصف الليل */
     dayCutoffMinutes?: number;
   };
+  /** جلسة دخول الدعم الفني (فريق المنصة) بإذن المنشأة */
+  support?: { grantId: string; adminId: string; adminName: string; mode: 'READ' | 'EDIT'; expiresAt: string };
 }
 
 /** يوم العمل الحالي (YYYY-MM-DD) بتوقيت الرياض بعد إزاحة بداية اليوم (4:00 ص افتراضيًا) */
@@ -74,13 +76,15 @@ export function saveSession(token: string, session: Session) {
 }
 
 export function logout() {
+  // جلسة الدعم الفني تنتهي إلى صفحتها (انتهاء الإذن أو إلغاؤه)، لا إلى صفحة دخول الشركة
+  const support = !!getSession()?.support;
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
   } catch {
     /* ignore */
   }
-  window.location.href = '/login';
+  window.location.href = support ? '/support-session?ended=1' : '/login';
 }
 
 export class ApiError extends Error {

@@ -416,7 +416,7 @@ export class OrgAdminController {
   @Get('users')
   async users(@CurrentAdmin() a: AdminContext) {
     const list = await this.prisma.user.findMany({
-      where: { companyId: a.companyId },
+      where: { companyId: a.companyId, isSystem: false },
       orderBy: { name: 'asc' },
       include: { role: true, branches: true },
     });
@@ -456,7 +456,7 @@ export class OrgAdminController {
   @RequirePermission('org.users')
   @Put('users/:id')
   async updateUser(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UserDto) {
-    const existing = await this.prisma.user.findFirst({ where: { id, companyId: a.companyId } });
+    const existing = await this.prisma.user.findFirst({ where: { id, companyId: a.companyId, isSystem: false } });
     if (!existing) throw new NotFoundException();
     await this.checkUserRefs(a, dto);
     await this.checkPinUnique(a, dto.pin, id);

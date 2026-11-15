@@ -13,6 +13,7 @@ import { AdminClaims, verifyJwt } from './crypto';
 import { can } from './permissions';
 import { companyState, featureForPath, forgetCompany, userActive } from './access';
 import { BRANCH_OF, centralOnly, DataScope, scopeOf } from './scope';
+import { hasSecretField, platformAdminActive, supportGrant } from './support-access';
 
 export interface AdminContext {
   userId: string;
@@ -25,6 +26,8 @@ export interface AdminContext {
   scope?: DataScope;
   /** فروع مشتراة: تاريخ بدء الملكية الحالية (لا تُعرض مبيعاتها قبله) */
   since?: Record<string, string> | null;
+  /** جلسة دخول الدعم الفني (فريق المنصة) بإذن المنشأة */
+  support?: { grantId: string; adminId: string; adminName: string; mode: 'READ' | 'EDIT'; expiresAt: string };
 }
 
 const PERM_KEY = 'requiredPermission';
@@ -53,8 +56,25 @@ export class AdminAuthGuard implements CanActivate {
     const auth: string | undefined = req.headers['authorization'];
     const claims: AdminClaims | null = auth?.startsWith('Bearer ') ? verifyJwt(auth.slice(7)) : null;
     if (!claims || claims.scope === 'platform') throw new UnauthorizedException('Login required');
-    // مستخدم أُوقف أو سجّل الخروج من كل الأجهزة → الرمز القديم لم يعد صالحًا
-    if (!(await userActive(this.prisma, claims.sub, claims.tv))) throw new UnauthorizedException('Login required');
+    let support: AdminContext['support'];
+    if (claims.scope === 'support') {
+      // دخول الدعم الفني: الإذن يُتحقق منه في كل طلب، فالإلغاء أو انتهاء المدة يُنهي الجلسة فورًا
+      const g = claims.sg ? await supportGrant(this.prisma, claims.sg) : null;
+      if (!g || g.companyId !== claims.companyId || g.revoked || g.expiresAt <= Date.now() || !(await platformAdminActive(this.prisma, claims.sa))) {
+        throw new UnauthorizedException('انتهى إذن دخول الدعم الفني أو أُلغي');
+      }
+      const path = String(req.originalUrl ?? req.url ?? '').split('?')[0].replace(/^\/api\/v1/, '');
+      const write = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+      if (path.startsWith('/admin/support-access') || (write && path.startsWith('/auth/'))) {
+        throw new ForbiddenException('هذا الإجراء غير متاح لفريق الدعم');
+      }
+      if (write && g.mode !== 'EDIT') throw new ForbiddenException('دخول الدعم الفني للقراءة فقط — يلزم إذن تعديل من مدير المنشأة');
+      if (write && hasSecretField(req.body)) throw new ForbiddenException('لا يستطيع فريق الدعم تعيين كلمات المرور أو رموز PIN');
+      support = { grantId: claims.sg!, adminId: claims.sa!, adminName: claims.sn ?? '', mode: g.mode, expiresAt: new Date(Math.min(g.expiresAt, claims.exp * 1000)).toISOString() };
+    } else if (!(await userActive(this.prisma, claims.sub, claims.tv))) {
+      // مستخدم أُوقف أو سجّل الخروج من كل الأجهزة → الرمز القديم لم يعد صالحًا
+      throw new UnauthorizedException('Login required');
+    }
     const company = await companyState(this.prisma, claims.companyId);
     if (company.suspended) throw new ForbiddenException(company.reason ?? 'حساب المنشأة موقوف');
     // خاصية خارج باقة المنشأة
@@ -110,6 +130,7 @@ export class AdminAuthGuard implements CanActivate {
       franchiseeId: scope.franchiseeId,
       scope: scope.scope,
       since: scope.since ?? null,
+      support,
     } satisfies AdminContext;
     return true;
   }
