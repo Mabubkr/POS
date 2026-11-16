@@ -12,7 +12,7 @@ export const FEATURES = [
   { key: 'zatca', label: 'الفوترة الإلكترونية (الربط مع الهيئة)' },
   { key: 'import', label: 'استيراد البيانات من Excel' },
   { key: 'qrmenu', label: 'المنيو الإلكتروني (QR)' },
-  { key: 'insights', label: 'التحليلات الذكية (الحالات غير المعتادة، هندسة المنيو، الملخص اليومي)' },
+  { key: 'insights', label: 'التحليلات الذكية (الملخص اليومي، المزامنة، الحالات غير المعتادة، الامتياز، الهامش، المنيو، الفروع، القنوات)' },
 ] as const;
 export const ALL_FEATURES: string[] = FEATURES.map((f) => f.key);
 

@@ -21,7 +21,7 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
     group: 'المبيعات والمنيو',
     items: [
       ['reports.view', 'التقارير'],
-      ['insights.view', 'التحليلات الذكية (الحالات غير المعتادة وهندسة المنيو والملخص اليومي)'],
+      ['insights.view', 'التحليلات الذكية'],
       ['franchise.fees', 'مستحقات الامتياز (الإتاوة والدعاية)'],
       ['periods.close', 'إقفال الأشهر ومتابعة مزامنة الفروع'],
       ['menu.products', 'المنتجات (الأسعار والصور)'],

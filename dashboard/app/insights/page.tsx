@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import Digest from '../../components/Digest';
+import { BenchmarkView, ChannelsView, FranchiseView, MarginView, SyncView } from '../../components/InsightsMore';
 import { api, sar } from '../../lib/api';
 
 interface Finding {
@@ -26,20 +27,24 @@ const CLASS: Record<string, [string, string, string]> = {
   UNKNOWN: ['بلا تكلفة', 'b-wait', 'لا وصفة بتكلفة'],
 };
 const pct = (r: number | null) => (r == null ? '—' : `${(r * 100).toFixed(r < 0.1 ? 1 : 0)}%`);
-type Tab = 'digest' | 'anomalies' | 'menu';
+type Tab = 'digest' | 'sync' | 'anomalies' | 'franchise' | 'margin' | 'menu' | 'benchmark' | 'channels';
+const TABS: [Tab, string][] = [
+  ['digest', 'الملخص اليومي'], ['sync', 'إنذار المزامنة'], ['anomalies', 'الحالات غير المعتادة'], ['franchise', 'فروع الامتياز'],
+  ['margin', 'تآكل الهامش'], ['menu', 'هندسة المنيو'], ['benchmark', 'مقارنة الفروع'], ['channels', 'ربحية القنوات'],
+];
 
 export default function InsightsPage() {
   const [tab, setTab] = useState<Tab>('digest');
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'menu' || t === 'anomalies') setTab(t);
+    if (TABS.some(([k]) => k === t)) setTab(t as Tab);
   }, []);
   const go = (t: Tab) => { setTab(t); history.replaceState(null, '', t === 'digest' ? '/insights' : `/insights?tab=${t}`); };
 
   return (
     <Shell title="التحليلات الذكية">
       <div className="tabs" role="tablist">
-        {([['digest', 'الملخص اليومي'], ['anomalies', 'الحالات غير المعتادة'], ['menu', 'هندسة المنيو']] as [Tab, string][]).map(([k, l]) => (
+        {TABS.map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => go(k)}>{l}</button>
         ))}
       </div>
@@ -53,6 +58,11 @@ export default function InsightsPage() {
       )}
       {tab === 'anomalies' && <AnomaliesView />}
       {tab === 'menu' && <MenuView />}
+      {tab === 'sync' && <SyncView />}
+      {tab === 'franchise' && <FranchiseView />}
+      {tab === 'margin' && <MarginView />}
+      {tab === 'benchmark' && <BenchmarkView />}
+      {tab === 'channels' && <ChannelsView />}
     </Shell>
   );
 }

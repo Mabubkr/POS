@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { businessDateOf, ymd } from '../org/business-day';
 import { aggregateSql, F } from '../reports/engine';
+import { InsightsWatchService } from './watch.service';
 
 /**
  * التحليلات الذكية: إحصاء على بيانات المنشأة نفسها داخل الخادم، دون أي خدمة خارجية.
@@ -66,7 +67,7 @@ interface Row {
 
 @Injectable()
 export class InsightsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly watch: InsightsWatchService) {}
 
   /** آخر يوم عمل مكتمل وفترة N يومًا تنتهي به، وفترة أساس 28 يومًا قبلها */
   private async period(companyId: string, days: number) {
@@ -302,13 +303,16 @@ export class InsightsService {
       if (y.inv > 0 && ct != null && Math.abs(ct) >= 0.05) lines.push({ tone: ct > 0 ? 'good' : 'bad', text: `متوسط الفاتورة ${sar(tY)}، ${ct > 0 ? 'أعلى' : 'أقل'} بـ ${pct(Math.abs(ct))} من المعتاد.` });
     }
 
+    // المزامنة تُحسب قبل الفروع: الفروع التي لها تنبيه مزامنة لا تتكرر في سطر «بلا مبيعات»
+    const sy = await this.watch.sync(s).catch(() => null);
+    const syncBranches = new Set((sy?.alerts ?? []).map((x) => x.branch));
     // الفروع: من باع على غير عادته، ومن لم يبع إطلاقًا وهو يبيع عادةً
     const per = branches.map((b) => {
       const yy = sum((r) => r.bid === b.id && ymd(r.d) === dkey).net;
       const base = sum((r) => r.bid === b.id && weeks.includes(ymd(r.d))).net / 4;
       return { name: b.name, y: yy, base, c: ch(yy, base) };
     }).filter((b) => b.base >= 50000);
-    const silent = per.filter((b) => b.y <= 0);
+    const silent = per.filter((b) => b.y <= 0 && !syncBranches.has(b.name));
     if (silent.length) lines.push({ tone: 'bad', text: `${silent.length === 1 ? 'فرع' : `${silent.length} فروع`} بلا مبيعات أمس رغم أنها تبيع عادةً: ${silent.slice(0, 5).map((b) => b.name).join('، ')}${silent.length > 5 ? '…' : ''}. تحقق من الإغلاق أو اتصال الأجهزة.`, link: '/periods' });
     const moving = per.filter((b) => b.y > 0 && b.c != null && Math.abs(b.c) >= 0.25);
     const down = moving.filter((b) => b.c! < 0).sort((a, b) => a.c! - b.c!).slice(0, 3);
@@ -316,6 +320,16 @@ export class InsightsService {
     if (down.length) lines.push({ tone: 'bad', text: `تراجع واضح: ${down.map((b) => `${b.name} (−${pct(Math.abs(b.c!))})`).join('، ')}.` });
     if (up.length) lines.push({ tone: 'good', text: `أداء أعلى من المعتاد: ${up.map((b) => `${b.name} (+${pct(b.c!)})`).join('، ')}.` });
 
+    // المزامنة: بيانات ناقصة تجعل باقي الأرقام مضللة
+    if (sy?.alerts.length) {
+      const hi = sy.alerts.filter((x) => x.severity === 'high');
+      lines.push({
+        tone: hi.length ? 'bad' : 'info',
+        text: `${sy.alerts.length} تنبيه مزامنة${hi.length ? ` (${hi.length} مهم)` : ''} في ${[...new Set(sy.alerts.map((x) => x.branch))].length} فرع: `
+          + [...new Set(sy.alerts.map((x) => x.branch))].slice(0, 4).join('، ') + '.',
+        link: '/insights?tab=sync',
+      });
+    }
     const an = await this.anomalies(s, 7);
     const high = an.findings.filter((f) => f.severity === 'high');
     if (an.findings.length) {
@@ -334,6 +348,33 @@ export class InsightsService {
     if (dogs.length) lines.push({ tone: 'info', text: `${dogs.length} ${dogs.length === 1 ? 'صنف' : 'أصناف'} قليلة الطلب وقليلة الربح خلال 30 يومًا، تستحق المراجعة.`, link: '/insights?tab=menu' });
     if (me.summary.UNKNOWN > 0 && me.summary.UNKNOWN >= me.items.length / 2) lines.push({ tone: 'info', text: `${me.summary.UNKNOWN} صنفًا بلا وصفة بتكلفة، فلا يمكن تقييم ربحها. أكمل الوصفات لتحليل أدق.`, link: '/inventory/recipes' });
 
+    const fr = await this.watch.franchise(s, 28).catch(() => null);
+    if (fr?.findings.length) {
+      const risk = fr.findings.reduce((t, x) => t + x.atRisk, 0);
+      lines.push({
+        tone: 'bad',
+        text: `${fr.findings.length} ${fr.findings.length === 1 ? 'فرع امتياز يحتاج' : 'فروع امتياز تحتاج'} مراجعة خلال 28 يومًا: ${fr.findings.slice(0, 3).map((x) => x.branch).join('، ')}${risk ? `. أثر محتمل على الرسوم ${Math.round(risk / 100).toLocaleString('en-US')} ر.س` : ''}.`,
+        link: '/insights?tab=franchise',
+      });
+    }
+    const mg = await this.watch.margin(s).catch(() => null);
+    if (mg?.products.length) {
+      const t = mg.products[0];
+      lines.push({
+        tone: 'bad',
+        text: `ارتفعت تكلفة ${mg.products.length} ${mg.products.length === 1 ? 'صنف' : 'أصناف'} بسبب أسعار الموردين؛ أكبرها «${t.product}» (+${Math.round(t.costChange * 100)}%، أثر شهري ${Math.round(t.monthlyImpact / 100).toLocaleString('en-US')} ر.س).`,
+        link: '/insights?tab=margin',
+      });
+    }
+    const bm = await this.watch.benchmark(s, 28).catch(() => null);
+    if (bm && bm.totalOpportunity >= 100000) {
+      const top = bm.branches.filter((b) => b.opportunity > 0).slice(0, 3);
+      lines.push({
+        tone: 'info',
+        text: `لو وصل متوسط الفاتورة في الفروع الأضعف إلى مستوى مثيلاتها لزادت المبيعات نحو ${Math.round(bm.totalOpportunity / 100).toLocaleString('en-US')} ر.س في 28 يومًا (أكبرها: ${top.map((b) => b.name).join('، ')}).`,
+        link: '/insights?tab=benchmark',
+      });
+    }
     return { day: dkey, generatedAt: new Date().toISOString(), lines };
   }
 }
