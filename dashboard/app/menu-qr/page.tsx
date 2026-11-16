@@ -6,6 +6,10 @@ import Shell, { ErrorBox } from '../../components/Shell';
 import Icon from '../../components/Icon';
 import { api, imageSrc, put } from '../../lib/api';
 import { qrPng, qrSvg } from '../../lib/qr';
+import { BannersTab, CategoriesTab, Design, PhonePreview, ProductsTab, ThemeTab } from '../../components/MenuDesign';
+
+type Tab = 'branches' | 'theme' | 'banners' | 'categories' | 'products';
+const TABS: [Tab, string][] = [['theme', 'الهوية'], ['banners', 'البانرات'], ['categories', 'الأقسام'], ['products', 'الأصناف والحساسية'], ['branches', 'الفروع ورموز QR']];
 
 interface Data {
   company: { name: string; logoUrl: string | null; menuNote: string | null };
@@ -57,23 +61,24 @@ function printCard(company: Data['company'], branch: string, code: string) {
 
 export default function MenuQrPage() {
   const [data, setData] = useState<Data | null>(null);
-  const [note, setNote] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [tab, setTab] = useState<Tab>('theme');
+  const [design, setDesign] = useState<Design | null>(null);
+  const [version, setVersion] = useState(0);
 
-  const load = useCallback(() => api<Data>('/admin/menu-qr').then((d) => { setData(d); setNote(d.company.menuNote ?? ''); }).catch((e) => setError(e.message)), []);
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(() => api<Data>('/admin/menu-qr').then(setData).catch((e) => setError(e.message)), []);
+  const loadDesign = useCallback(async () => {
+    try { setDesign(await api<Design>('/admin/menu-qr/design')); setVersion((v) => v + 1); } catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { load(); loadDesign(); }, [load, loadDesign]);
+  const previewCode = data?.branches.find((b) => b.menuEnabled && b.menuCode)?.menuCode ?? null;
 
   async function toggle(id: string, enabled: boolean) {
     setBusy(id);
     setError(null);
     try { await put(`/admin/menu-qr/branches/${id}`, { enabled }); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
-  }
-  async function saveNote() {
-    setBusy('note');
-    try { await put('/admin/menu-qr/settings', { menuNote: note }); setSaved(true); setTimeout(() => setSaved(false), 2500); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
   async function download(name: string, code: string) {
     const blob = await qrPng(linkOf(code), 1200);
@@ -90,6 +95,25 @@ export default function MenuQrPage() {
   return (
     <Shell title="المنيو الإلكتروني (QR)" noExport>
       <ErrorBox error={error} />
+      <div className="tabs" role="tablist">
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
+      {tab !== 'branches' && (
+        <div className="md-layout">
+          <div className="md-main">
+            {!design && <div className="empty">جارٍ التحميل…</div>}
+            {design && tab === 'theme' && <ThemeTab d={design} reload={loadDesign} />}
+            {design && tab === 'banners' && <BannersTab d={design} reload={loadDesign} />}
+            {design && tab === 'categories' && <CategoriesTab d={design} reload={loadDesign} />}
+            {design && tab === 'products' && <ProductsTab d={design} reload={loadDesign} />}
+          </div>
+          <aside className="md-side">
+            <PhonePreview code={previewCode} version={version} />
+            {tab === 'products' && <button className="btn small mt" onClick={() => setVersion((v) => v + 1)}>تحديث المعاينة</button>}
+          </aside>
+        </div>
+      )}
+      {tab === 'branches' && <>
       <p className="muted" style={{ marginTop: 0, maxWidth: 820 }}>
         لكل فرع رابط ثابت ورمز QR يمسحه العميل بجواله فيرى المنيو بنفس المنتجات والأسعار التي يبيع بها الكاشير في هذا الفرع،
         مع الصور والوصف والسعرات والإضافات. أي تعديل في المنتجات أو الأسعار يظهر في المنيو خلال دقيقة، دون طباعة رمز جديد.
@@ -133,13 +157,7 @@ export default function MenuQrPage() {
         ))}
       </div>
 
-      <section className="card mt" style={{ maxWidth: 640 }}>
-        <h2>ملاحظة أسفل المنيو</h2>
-        <div className="fields">
-          <textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: الأسعار شاملة ضريبة القيمة المضافة 15% · للحساسية من مكون اسأل الموظف" />
-          <div><button className="btn primary" disabled={busy === 'note' || note === (data?.company.menuNote ?? '')} onClick={saveNote}>{saved ? 'تم الحفظ' : 'حفظ'}</button></div>
-        </div>
-      </section>
+      </>}
     </Shell>
   );
 }

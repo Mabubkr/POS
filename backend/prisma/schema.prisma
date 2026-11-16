@@ -40,6 +40,11 @@ model Company {
   maxUsers   Int?     // مستخدمو لوحة التحكم النشطون
   isDemo     Boolean  @default(false) // شركة تجريبية من رابط الديمو
   menuNote   String?  // ملاحظة أسفل المنيو الإلكتروني (مثل: الأسعار شاملة الضريبة)
+  // هوية المنيو الإلكتروني: صورة الغلاف واللون الرئيسي والنمط الداكن
+  menuCoverUrl String?
+  menuColor    String?
+  menuDark     Boolean  @default(false)
+  menuBanners  MenuBanner[]
   // بداية يوم العمل بالدقائق بعد منتصف الليل (240 = 4:00 ص): مبيعات ما بعد منتصف الليل تتبع اليوم السابق
   dayCutoffMinutes Int @default(240)
   // أنواع الطلب المفعّلة في الكاشير بالترتيب، والأول هو الافتراضي (مثل: درايف ثرو أولًا)
@@ -298,6 +303,8 @@ model Category {
   nameEn    String?
   sortOrder Int      @default(0)
   color     String?  // لون زر التصنيف في الكاشير، مثل #F59E0B
+  menuImageUrl String? // صورة القسم في المنيو الإلكتروني
+  menuHidden   Boolean  @default(false) // يُخفى من المنيو الإلكتروني فقط (يبقى في الكاشير)
   code      String?  // كود الفئة CAT-0001 — ثابت
   isActive  Boolean  @default(true)
   updatedAt DateTime @updatedAt
@@ -323,6 +330,9 @@ model Product {
   taxRateBp   Int      @default(1500) // نسبة الضريبة بنقاط الأساس: 1500 = 15%
   kitchenStation String? // قسم المطبخ لتوجيه الطباعة/KDS (مثل: مشويات، مشروبات)
   calories    Int?     // السعرات الحرارية للحصة (المنيو الإلكتروني)
+  allergens   String[] @default([]) // مسببات الحساسية: MILK, NUTS, GLUTEN, EGG, SOY, FISH, SESAME, …
+  menuTags    String[] @default([]) // شارات المنيو: NEW, POPULAR, VEGAN, SPICY, …
+  menuHidden  Boolean  @default(false) // يُخفى من المنيو الإلكتروني فقط
   // نوع الصنف المُباع: FG مُحضّر بوصفة بيع، RD جاهز يُخصم نفسه من المخزون (stockItemId)
   kind        String   @default("FG")
   shortName   String?  // الاسم المختصر للإيصال وزر الكاشير
@@ -1526,4 +1536,28 @@ model CompanyFeature {
   company       Company   @relation(fields: [companyId], references: [id])
 
   @@unique([companyId, feature])
+}
+
+// بانرات المنيو الإلكتروني: عروض ومنتجات جديدة تظهر أعلى المنيو، لكل الفروع أو لفروع محددة، بين تاريخين اختياريين
+model MenuBanner {
+  id        String    @id @default(uuid()) @db.Uuid
+  companyId String    @db.Uuid
+  title     String?
+  titleEn   String?
+  subtitle  String?
+  subtitleEn String?
+  imageUrl  String
+  linkType  String    @default("NONE") // NONE | CATEGORY | PRODUCT
+  linkId    String?   @db.Uuid
+  branchIds String[]  @default([]) // فارغة = كل الفروع
+  startsAt  DateTime?
+  endsAt    DateTime?
+  sortOrder Int       @default(0)
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  company   Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, sortOrder])
 }

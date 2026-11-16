@@ -89,9 +89,9 @@ export class MenuQrController {
     if (state.suspended || !state.features.includes('qrmenu')) throw unavailable();
 
     const [categories, products, groups] = await Promise.all([
-      this.prisma.category.findMany({ where: { companyId: branch.companyId, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.category.findMany({ where: { companyId: branch.companyId, isActive: true, menuHidden: false }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.product.findMany({
-        where: { companyId: branch.companyId, isActive: true },
+        where: { companyId: branch.companyId, isActive: true, menuHidden: false },
         include: {
           branchPrices: { where: { branchId: branch.id } },
           channelPrices: { where: { providerId: null, orderType: { in: ['DINE_IN', 'TAKEAWAY'] } } },
@@ -113,7 +113,7 @@ export class MenuQrController {
         const takeaway = p.channelPrices.find((c) => c.orderType === 'TAKEAWAY')?.price ?? base;
         return {
           id: p.id, categoryId: p.categoryId, name: p.name, nameEn: p.nameEn, description: p.description,
-          imageUrl: p.imageUrl, calories: p.calories, price: dineIn,
+          imageUrl: p.imageUrl, calories: p.calories, price: dineIn, allergens: p.allergens, tags: p.menuTags,
           // يظهر فقط إن اختلف سعر السفري عن المحلي
           takeawayPrice: takeaway !== dineIn ? takeaway : null,
           options: p.modifierGroups
@@ -137,12 +137,24 @@ export class MenuQrController {
       })
       .filter((p): p is NonNullable<typeof p> => !!p);
 
+    // البانرات السارية لهذا الفرع (كل الفروع إن لم تُحدَّد فروع)
+    const now = new Date();
+    const banners = (await this.prisma.menuBanner.findMany({
+      where: {
+        companyId: branch.companyId, isActive: true,
+        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }],
+      },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    })).filter((b) => !b.branchIds.length || b.branchIds.includes(branch.id))
+      .map((b) => ({ id: b.id, title: b.title, titleEn: b.titleEn, subtitle: b.subtitle, subtitleEn: b.subtitleEn, imageUrl: b.imageUrl, linkType: b.linkType, linkId: b.linkId }));
     const body = {
+      theme: { coverUrl: branch.company.menuCoverUrl, color: branch.company.menuColor, dark: branch.company.menuDark },
+      banners,
       company: { name: branch.company.name, nameEn: branch.company.nameEn, logoUrl: branch.company.logoUrl },
       branch: { name: branch.name, nameEn: branch.nameEn, city: branch.city },
       note: branch.company.menuNote,
       categories: categories
-        .map((c) => ({ id: c.id, name: c.name, nameEn: c.nameEn, color: c.color, products: items.filter((p) => p.categoryId === c.id) }))
+        .map((c) => ({ id: c.id, name: c.name, nameEn: c.nameEn, color: c.color, imageUrl: c.menuImageUrl, products: items.filter((p) => p.categoryId === c.id) }))
         .filter((c) => c.products.length > 0),
       updatedAt: new Date().toISOString(),
     };
