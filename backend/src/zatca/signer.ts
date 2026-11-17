@@ -25,7 +25,7 @@ const C14N11 = 'http://www.w3.org/2006/12/xml-c14n11';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** تنسيق ZATCA للتجزئات المساعدة: Base64 لنص Hex */
-const hexB64 = (data: string) => Buffer.from(createHash('sha256').update(data, 'utf8').digest('hex')).toString('base64');
+export const hexB64 = (data: string) => Buffer.from(createHash('sha256').update(data, 'utf8').digest('hex')).toString('base64');
 
 /** tokenFromApi = binarySecurityToken كما تُرجعه ZATCA */
 export const certificateFromToken = (tokenFromApi: string) => Buffer.from(tokenFromApi, 'base64').toString('utf8');
@@ -56,7 +56,7 @@ export function certificateInfo(certificateBase64: string) {
  * عنصر SignedProperties. [forHash]=true يعطي الشكل القانوني الحصري (Exclusive C14N)
  * الذي تُحسب عليه التجزئة: كل عنصر ds يحمل تعريف النطاق بنفسه.
  */
-function signedProperties(time: string, certHash: string, issuer: string, serial: string, forHash: boolean) {
+export function signedProperties(time: string, certHash: string, issuer: string, serial: string, forHash: boolean) {
   const xa = forHash ? ` xmlns:xades="${NS_XADES}"` : '';
   const ds = forHash ? ` xmlns:ds="${NS_DS}"` : '';
   return (

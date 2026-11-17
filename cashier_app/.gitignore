@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# ناتج اختبار مطابقة التوقيع
+test/fixtures/dart_signatures.json
