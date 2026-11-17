@@ -230,7 +230,8 @@ export async function exportExcel(tables: ExportedTable[], title: string, meta: 
   download(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${fileSafe(title)}_${stamp()}.xlsx`);
 }
 
-const esc = (s: string | number) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/** تهريب النص قبل كتابته في HTML (نوافذ الطباعة) */
+export const esc = (s: string | number) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const fmtNum = (v: number, money: boolean) =>
   v.toLocaleString('en-US', money ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 4 });
 

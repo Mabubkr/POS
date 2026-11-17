@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { api, post, put, sar } from '../../lib/api';
+import { esc } from '../../lib/exportTables';
 
 interface BranchFee {
   branchId: string; code: string | null; name: string; invoices: number; sales: number; refunds: number; net: number;
@@ -141,7 +142,7 @@ function StatementModal({ row, company, feeVatBp, month, onClose, onChanged }: {
   const print = () => {
     const w = window.open('', '_blank', 'width=900,height=1000');
     if (!w || !ref.current) return;
-    w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${row.issued?.number ?? 'كشف مستحقات'} — ${row.franchisee.name}</title>
+    w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${esc(row.issued?.number ?? 'كشف مستحقات')} — ${esc(row.franchisee.name)}</title>
       <style>
         body{font-family:Tahoma,Arial,sans-serif;margin:32px;color:#111;font-size:13px}
         h1{font-size:20px;margin:0 0 4px} h2{font-size:14px;margin:18px 0 6px}

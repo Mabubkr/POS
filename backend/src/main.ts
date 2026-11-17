@@ -7,6 +7,7 @@ import { PrismaService } from './prisma/prisma.service';
 import { syncDiskToDb, uploadsMiddleware } from './storage/files';
 import { dashboardMiddleware } from './storage/dashboard';
 import { ServerErrorFilter } from './platform/errors';
+import { corsOrigins, securityHeaders } from './security-headers';
 
 async function bootstrap() {
   // على الخادم الفعلي: لا تشغيل بمفاتيح التطوير الافتراضية
@@ -17,7 +18,9 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   // خلف وكيل Render: نثق بأول وكيل فقط، فيكون req.ip عنوان الزائر الحقيقي (لا يُزوَّر بترويسة)
   app.set('trust proxy', 1);
-  app.enableCors();
+  const production = process.env.NODE_ENV === 'production';
+  app.use(securityHeaders(production));
+  app.enableCors({ origin: corsOrigins(production) });
   // ملفات الاستيراد الكبيرة (آلاف الصفوف)
   app.useBodyParser('json', { limit: '10mb' });
   app.useGlobalPipes(
