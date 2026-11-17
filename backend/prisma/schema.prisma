@@ -281,6 +281,9 @@ model Device {
   zatcaSecret       String?  // مشفّر
   zatcaOnboardedAt  DateTime?
   zatcaLog          Json?    // نتيجة آخر محاولة ربط (للعرض في لوحة التحكم)
+  zatcaKeyOnDevice  Boolean  @default(false) // المفتاح الخاص على جهاز الكاشير (لا عند الخادم)
+  zatcaDeviceKey    String?  // المفتاح العام للجهاز (SPKI Base64) — للتحقق من تواقيعه
+  zatcaPendingKey   String?  // مفتاح طلب الربط الجاري (يصبح zatcaDeviceKey عند نجاحه)
   invoiceCounter    Int      @default(0)
   lastInvoiceHash   String?
   lastSeenAt  DateTime?

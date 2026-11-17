@@ -1,5 +1,5 @@
-import { KeyObject, createPublicKey, generateKeyPairSync, sign } from 'crypto';
-import { bitString, ctx, int, name, octet, oid, printable, seq, set, utf8 } from './der';
+import { KeyObject, createPublicKey, generateKeyPairSync, sign, verify } from 'crypto';
+import { bitString, ctx, elements, int, name, octet, oid, printable, seq, set, utf8, valueOf } from './der';
 
 /**
  * طلب شهادة (CSR) بمواصفات ZATCA لجهاز واحد (EGS Unit):
@@ -55,7 +55,26 @@ export function generateCsr(input: CsrInput) {
 /** يبني الطلب بمفتاح موجود (الكاشير يبني الطلب نفسه بمفتاحه — csr.dart — ويُطابَق به في الاختبار) */
 export function buildCsr(input: CsrInput, privateKey: KeyObject) {
   const spki = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
+  const info = csrInfo(input, spki);
+  const signature = sign('sha256', info, privateKey); // DER ECDSA
+  const csrDer = seq(info, seq(oid(OID.ecdsaSha256)), bitString(signature));
 
+  const csrPem =
+    '-----BEGIN CERTIFICATE REQUEST-----\n' +
+    csrDer.toString('base64').match(/.{1,64}/g)!.join('\n') +
+    '\n-----END CERTIFICATE REQUEST-----\n';
+
+  return {
+    csrPem,
+    /** الصيغة التي تطلبها واجهة ZATCA: Base64 لنص PEM كاملًا */
+    csrForApi: Buffer.from(csrPem).toString('base64'),
+    /** CertificationRequestInfo (الجزء الموقَّع) */
+    infoDer: info,
+  };
+}
+
+/** CertificationRequestInfo: الجزء الموقَّع من الطلب — بيانات الجهاز + مفتاحه العام */
+export function csrInfo(input: CsrInput, spki: Buffer) {
   const subject = name([
     [OID.country, printable('SA')],
     [OID.orgUnit, utf8(input.organizationUnit)],
@@ -79,26 +98,44 @@ export function buildCsr(input: CsrInput, privateKey: KeyObject) {
     seq(oid(OID.subjectAltName), octet(altName)),
   );
 
-  const info = seq(
+  return seq(
     int(0),
     subject,
     spki,
     ctx(0, seq(oid(OID.extensionRequest), set(extensions))),
   );
+}
 
-  const signature = sign('sha256', info, privateKey); // DER ECDSA
-  const csrDer = seq(info, seq(oid(OID.ecdsaSha256)), bitString(signature));
-
-  const csrPem =
-    '-----BEGIN CERTIFICATE REQUEST-----\n' +
-    csrDer.toString('base64').match(/.{1,64}/g)!.join('\n') +
-    '\n-----END CERTIFICATE REQUEST-----\n';
-
-  return {
-    csrPem,
-    /** الصيغة التي تطلبها واجهة ZATCA: Base64 لنص PEM كاملًا */
-    csrForApi: Buffer.from(csrPem).toString('base64'),
-    /** CertificationRequestInfo (الجزء الموقَّع) */
-    infoDer: info,
-  };
+/**
+ * يقرأ طلب شهادة بناه جهاز الكاشير ويتحقق منه: الصيغة، ومفتاح secp256k1، وصحة التوقيع الذاتي.
+ * يرمي Error برسالة عربية إن لم يصح.
+ */
+export function parseCsr(csrForApi: string) {
+  const pem = Buffer.from(csrForApi, 'base64').toString('utf8');
+  if (!/^-----BEGIN CERTIFICATE REQUEST-----\n[A-Za-z0-9+/=\n]+\n-----END CERTIFICATE REQUEST-----\n?$/.test(pem)) {
+    throw new Error('صيغة طلب الشهادة غير صحيحة');
+  }
+  const der = Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64');
+  let infoDer: Buffer, spki: Buffer, signature: Buffer;
+  try {
+    const [info, , sigBits] = elements(der);
+    const [, , key] = elements(info);
+    if (!info || !key || !sigBits || sigBits[0] !== 0x03) throw new Error();
+    infoDer = info;
+    spki = key;
+    signature = valueOf(sigBits).subarray(1); // نتجاوز بايت unused bits
+  } catch {
+    throw new Error('طلب الشهادة تالف');
+  }
+  let publicKey: KeyObject;
+  try {
+    publicKey = createPublicKey({ key: spki, format: 'der', type: 'spki' });
+  } catch {
+    throw new Error('المفتاح العام في الطلب غير صالح');
+  }
+  if (publicKey.asymmetricKeyType !== 'ec' || publicKey.asymmetricKeyDetails?.namedCurve !== 'secp256k1') {
+    throw new Error('مفتاح الطلب يجب أن يكون secp256k1');
+  }
+  if (!verify('sha256', infoDer, publicKey, signature)) throw new Error('توقيع طلب الشهادة غير صحيح');
+  return { infoDer, spki, publicKey };
 }

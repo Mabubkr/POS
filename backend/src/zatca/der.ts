@@ -71,6 +71,24 @@ function children(buf: Buffer, parent: Node): Node[] {
   return out;
 }
 
+/** عناصر SEQUENCE الأعلى كاملة (وسم + طول + قيمة) — يرمي خطأ إن كان الترميز تالفًا */
+export function elements(buf: Buffer): Buffer[] {
+  if (buf.length < 2) throw new Error('DER قصير');
+  const root = read(buf, 0);
+  if (root.start + root.headerLen + root.length > buf.length) throw new Error('DER مقطوع');
+  return children(buf, root).map((n) => {
+    const end = n.start + n.headerLen + n.length;
+    if (end > buf.length || n.length < 0) throw new Error('DER مقطوع');
+    return buf.subarray(n.start, end);
+  });
+}
+
+/** قيمة العنصر بدون الوسم والطول */
+export function valueOf(el: Buffer): Buffer {
+  const n = read(el, 0);
+  return el.subarray(n.headerLen, n.headerLen + n.length);
+}
+
 /** Certificate ::= SEQUENCE { tbs, signatureAlgorithm, signatureValue BIT STRING } */
 export function certificateSignature(certDer: Buffer): Buffer {
   const root = read(certDer, 0);

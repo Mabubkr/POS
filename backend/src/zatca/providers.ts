@@ -47,6 +47,10 @@ export class SimulationProvider implements ZatcaProvider {
 export class DirectProvider implements ZatcaProvider {
   async submit({ doc, ubl: original, device }: SubmitContext): Promise<SubmitResult> {
     let ubl = original;
+    if (device.zatcaStatus === 'ACTIVE' && device.zatcaKeyOnDevice) {
+      // الجهاز يوقّع فواتيره بمفتاحه — استلام المستندات الموقّعة من الجهاز في الخطوة التالية (ح1-4)
+      throw new NotReadyError(`الجهاز "${device.name}" مربوط بمفتاح على الجهاز — إرسال فواتيره الموقّعة يُفعَّل مع تحديث الكاشير القادم`);
+    }
     if (device.zatcaStatus !== 'ACTIVE' || !device.zatcaToken || !device.zatcaSecret || !device.zatcaPrivateKey) {
       throw new NotReadyError(`الجهاز "${device.name}" غير مربوط بمنصة فاتورة بعد — اربطه من صفحة الفوترة الإلكترونية`);
     }

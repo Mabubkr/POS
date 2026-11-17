@@ -86,12 +86,11 @@ class ApiClient {
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
 
-  /// ربط الجهاز بالهيئة برمز OTP؛ المستخدم يُتحقَّق من رمزه وصلاحيته في الخادم
-  Future<Map<String, dynamic>> zatcaOnboard({required String userId, required String pin, required String otp}) async {
-    // الربط يمر بعدة خطوات لدى الهيئة: مهلة أطول من باقي الطلبات
+  /// ربط بمفتاح على الجهاز (ح1-3): ثلاث مراحل — انظر lib/zatca/onboarding.dart
+  Future<Map<String, dynamic>> zatcaOnboardStep(String step, Map<String, dynamic> body) async {
     final r = await http
-        .post(_u('/sync/zatca/onboard'), headers: _headers, body: jsonEncode({'userId': userId, 'pin': pin, 'otp': otp}))
-        .timeout(const Duration(seconds: 120));
+        .post(_u('/sync/zatca/onboard/$step'), headers: _headers, body: jsonEncode(body))
+        .timeout(const Duration(seconds: 90));
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
     return jsonDecode(utf8.decode(r.bodyBytes));
   }

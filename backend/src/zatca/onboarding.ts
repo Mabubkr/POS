@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { ZatcaEnv, generateCsr } from './csr';
+import { CsrInput, ZatcaEnv, generateCsr } from './csr';
 import { Credentials, FatooraApi, FatooraError, describe } from './fatoora-api';
 import { open, seal } from './secret-box';
 import { certificateFromToken, certificateInfo, signDocument } from './signer';
@@ -16,7 +16,8 @@ export interface Step { step: string; ok: boolean; detail?: string }
  * 1) مفتاح + CSR  2) شهادة الامتثال برمز OTP  3) فحوصات المطابقة (فاتورة، دائن، مدين)
  * 4) شهادة الإنتاج. بعدها تُوقَّع فواتير الجهاز وتُرسل تلقائيًا.
  */
-export async function onboardDevice(prisma: PrismaService, companyId: string, deviceId: string, otp: string) {
+/** بيانات الربط المشتركة: الجهاز، والبائع (المنشأة أو شركة الامتياز)، وحقول طلب الشهادة، وبائع المستندات النموذجية */
+export async function onboardingContext(prisma: PrismaService, companyId: string, deviceId: string) {
   const device = await prisma.device.findFirst({
     where: { id: deviceId, branch: { companyId } },
     include: { branch: { include: { company: true, franchisee: true } } },
@@ -35,26 +36,37 @@ export async function onboardDevice(prisma: PrismaService, companyId: string, de
       : 'أدخل الرقم الضريبي الصحيح للمنشأة أولًا');
   }
   const vatNumber = seller.vatNumber;
+  const env = company.zatcaEnv as ZatcaEnv;
+  const csrInput: CsrInput = {
+    env,
+    vatNumber,
+    organizationName: seller.name,
+    organizationUnit: branch.name,
+    commonName: `POS-${device.id.slice(0, 8)}`,
+    serialNumber: `1-POS|2-1.0|3-${device.id}`,
+    invoiceTypes: '0100', // فواتير مبسّطة فقط (B2C)
+    location: [branch.city, branch.district, branch.street].filter(Boolean).join(' ') || branch.name,
+    industry: 'Restaurants',
+  };
+  const sampleSeller: UblSeller = {
+    name: seller.name, vatNumber, crNumber: seller.crNumber,
+    street: branch.street || 'Street', buildingNumber: branch.buildingNumber || '1234',
+    district: branch.district || 'District', city: branch.city || 'Riyadh', postalCode: branch.postalCode || '12345',
+  };
+  return { device, env, vatNumber, csrInput, sampleSeller };
+}
+
+export async function onboardDevice(prisma: PrismaService, companyId: string, deviceId: string, otp: string) {
+  const { device, env, csrInput, sampleSeller } = await onboardingContext(prisma, companyId, deviceId);
   if (!/^\d{6}$/.test(otp)) throw new BadRequestException('رمز OTP من 6 أرقام');
 
-  const env = company.zatcaEnv as ZatcaEnv;
   const api = new FatooraApi(env);
   const log: Step[] = [];
   const save = (data: Prisma.DeviceUpdateInput) => prisma.device.update({ where: { id: device.id }, data });
 
   try {
     // 1) المفتاح وطلب الشهادة
-    const csr = generateCsr({
-      env,
-      vatNumber,
-      organizationName: seller.name,
-      organizationUnit: branch.name,
-      commonName: `POS-${device.id.slice(0, 8)}`,
-      serialNumber: `1-POS|2-1.0|3-${device.id}`,
-      invoiceTypes: '0100', // فواتير مبسّطة فقط (B2C)
-      location: [branch.city, branch.district, branch.street].filter(Boolean).join(' ') || branch.name,
-      industry: 'Restaurants',
-    });
+    const csr = generateCsr(csrInput);
     log.push({ step: 'إنشاء المفتاح وطلب الشهادة (CSR)', ok: true });
 
     // 2) شهادة الامتثال
@@ -71,11 +83,6 @@ export async function onboardDevice(prisma: PrismaService, companyId: string, de
     log.push({ step: 'شهادة الامتثال (Compliance CSID)', ok: true, detail: `requestID ${compliance.requestID}` });
 
     // 3) فحوصات المطابقة: ثلاثة مستندات نموذجية بسلسلة مستقلة عن فواتير الجهاز
-    const sampleSeller: UblSeller = {
-      name: seller.name, vatNumber, crNumber: seller.crNumber,
-      street: branch.street || 'Street', buildingNumber: branch.buildingNumber || '1234',
-      district: branch.district || 'District', city: branch.city || 'Riyadh', postalCode: branch.postalCode || '12345',
-    };
     const creds = { privateKeyPem: csr.privateKeyPem, certificateBase64: certificateFromToken(compliance.binarySecurityToken) };
     let pih = INITIAL_PIH;
     let firstNumber = '';
@@ -115,6 +122,10 @@ export async function onboardDevice(prisma: PrismaService, companyId: string, de
       zatcaSecret: seal(production.secret),
       zatcaCsidExpires: info.validTo,
       zatcaOnboardedAt: new Date(),
+      // المفتاح عند الخادم (الربط من لوحة التحكم)
+      zatcaKeyOnDevice: false,
+      zatcaDeviceKey: null,
+      zatcaPendingKey: null,
     });
     log.push({ step: 'شهادة الإنتاج (Production CSID)', ok: true, detail: `صالحة حتى ${info.validTo.toISOString().slice(0, 10)}` });
     await save({ zatcaLog: log as unknown as Prisma.InputJsonValue });

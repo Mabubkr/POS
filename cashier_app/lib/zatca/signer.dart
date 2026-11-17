@@ -27,13 +27,35 @@ class DeviceCertificate {
   final String serial; // عشري
   final Uint8List publicKeyDer; // SPKI
   final Uint8List certSignature;
+  /// انتهاء الشهادة (إن عُرف)
+  final DateTime? validTo;
   const DeviceCertificate({
     required this.certificateBase64,
     required this.issuer,
     required this.serial,
     required this.publicKeyDer,
     required this.certSignature,
+    this.validTo,
   });
+
+  /// بالصيغة التي يعيدها الخادم (certificatePayload في device-onboarding.ts)
+  factory DeviceCertificate.fromJson(Map<String, dynamic> j) => DeviceCertificate(
+        certificateBase64: j['certificateBase64'] as String,
+        issuer: j['issuer'] as String,
+        serial: j['serial'] as String,
+        publicKeyDer: base64Decode(j['publicKeyDer'] as String),
+        certSignature: base64Decode(j['certSignature'] as String),
+        validTo: j['validTo'] == null ? null : DateTime.tryParse(j['validTo'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'certificateBase64': certificateBase64,
+        'issuer': issuer,
+        'serial': serial,
+        'publicKeyDer': base64Encode(publicKeyDer),
+        'certSignature': base64Encode(certSignature),
+        if (validTo != null) 'validTo': validTo!.toUtc().toIso8601String(),
+      };
 }
 
 class SignedDocument {
