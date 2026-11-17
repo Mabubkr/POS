@@ -59,7 +59,7 @@ export async function scopeOf(prisma: PrismaService, userId: string): Promise<Sc
 
 /** صلاحيات تخص الإدارة المركزية: المستخدم المحصور في فروع لا يعدّل بها (التعديل يؤثر على كل الفروع) */
 const CENTRAL_WRITE = new Set([
-  'menu.products', 'menu.categories', 'menu.modifiers', 'menu.channels', 'recipes.manage',
+  'menu.products', 'menu.categories', 'menu.modifiers', 'menu.channels', 'recipes.manage', 'promotions.manage',
   'inventory.items', 'inventory.suppliers', 'inventory.payments', 'org.users', 'org.settings', 'zatca.manage', 'import.data', 'franchise.fees',
 ]);
 /** ...ولا يطّلع عليها (بيانات على مستوى المنشأة كلها) */

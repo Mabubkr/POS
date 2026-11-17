@@ -21,7 +21,7 @@ class GrantDto {
   @IsOptional() @IsUUID() ticketId?: string;
 }
 
-const ipOf = (req: Request) => (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim() ?? req.ip ?? null;
+const ipOf = (req: Request) => req.ip ?? null; // trust proxy في main.ts
 const view = (g: { id: string; mode: string; reason: string | null; ticketId: string | null; grantedByName: string; expiresAt: Date; revokedAt: Date | null; revokedByName: string | null; lastUsedAt: Date | null; lastUsedBy: string | null; useCount: number; createdAt: Date }) => ({
   id: g.id, mode: g.mode, reason: g.reason, ticketId: g.ticketId, grantedByName: g.grantedByName, expiresAt: g.expiresAt,
   revokedAt: g.revokedAt, revokedByName: g.revokedByName, lastUsedAt: g.lastUsedAt, lastUsedBy: g.lastUsedBy, useCount: g.useCount, createdAt: g.createdAt,

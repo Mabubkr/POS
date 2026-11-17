@@ -15,6 +15,8 @@ async function bootstrap() {
   }
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.setGlobalPrefix('api/v1');
+  // خلف وكيل Render: نثق بأول وكيل فقط، فيكون req.ip عنوان الزائر الحقيقي (لا يُزوَّر بترويسة)
+  app.set('trust proxy', 1);
   app.enableCors();
   // ملفات الاستيراد الكبيرة (آلاف الصفوف)
   app.useBodyParser('json', { limit: '10mb' });

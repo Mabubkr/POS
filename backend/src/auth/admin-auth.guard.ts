@@ -11,7 +11,7 @@ import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminClaims, verifyJwt } from './crypto';
 import { can } from './permissions';
-import { companyState, featureForPath, forgetCompany, userActive } from './access';
+import { companyState, featureForPath, forgetCompany, userAccess } from './access';
 import { BRANCH_OF, centralOnly, DataScope, scopeOf } from './scope';
 import { hasSecretField, platformAdminActive, supportGrant } from './support-access';
 
@@ -57,6 +57,8 @@ export class AdminAuthGuard implements CanActivate {
     const claims: AdminClaims | null = auth?.startsWith('Bearer ') ? verifyJwt(auth.slice(7)) : null;
     if (!claims || claims.scope === 'platform') throw new UnauthorizedException('Login required');
     let support: AdminContext['support'];
+    // الصلاحيات الفعلية: من الدور الحالي للمستخدم، لا المحفوظة في الرمز وقت الدخول
+    let permissions = claims.permissions;
     if (claims.scope === 'support') {
       // دخول الدعم الفني: الإذن يُتحقق منه في كل طلب، فالإلغاء أو انتهاء المدة يُنهي الجلسة فورًا
       const g = claims.sg ? await supportGrant(this.prisma, claims.sg) : null;
@@ -71,9 +73,11 @@ export class AdminAuthGuard implements CanActivate {
       if (write && g.mode !== 'EDIT') throw new ForbiddenException('دخول الدعم الفني للقراءة فقط — يلزم إذن تعديل من مدير المنشأة');
       if (write && hasSecretField(req.body)) throw new ForbiddenException('لا يستطيع فريق الدعم تعيين كلمات المرور أو رموز PIN');
       support = { grantId: claims.sg!, adminId: claims.sa!, adminName: claims.sn ?? '', mode: g.mode, expiresAt: new Date(Math.min(g.expiresAt, claims.exp * 1000)).toISOString() };
-    } else if (!(await userActive(this.prisma, claims.sub, claims.tv))) {
+    } else {
+      const live = await userAccess(this.prisma, claims.sub, claims.tv);
       // مستخدم أُوقف أو سجّل الخروج من كل الأجهزة → الرمز القديم لم يعد صالحًا
-      throw new UnauthorizedException('Login required');
+      if (!live) throw new UnauthorizedException('Login required');
+      permissions = live;
     }
     const company = await companyState(this.prisma, claims.companyId);
     if (company.suspended) throw new ForbiddenException(company.reason ?? 'حساب المنشأة موقوف');
@@ -86,7 +90,7 @@ export class AdminAuthGuard implements CanActivate {
     const required = this.reflector.getAllAndOverride<string[] | undefined>(PERM_KEY, [ctx.getHandler(), ctx.getClass()]);
     for (const key of [PERM_KEY, ALSO_KEY]) {
       const anyOf = this.reflector.getAllAndOverride<string[] | undefined>(key, [ctx.getHandler(), ctx.getClass()]);
-      if (anyOf && !can(claims.permissions, anyOf)) {
+      if (anyOf && !can(permissions, anyOf)) {
         throw new ForbiddenException(`لا تملك الصلاحية المطلوبة (${anyOf.join(' / ')})`);
       }
     }
@@ -125,7 +129,7 @@ export class AdminAuthGuard implements CanActivate {
     req.admin = {
       userId: claims.sub,
       companyId: claims.companyId,
-      permissions: claims.permissions,
+      permissions,
       branchIds: scope.branchIds,
       franchiseeId: scope.franchiseeId,
       scope: scope.scope,

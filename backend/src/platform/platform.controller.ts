@@ -13,13 +13,16 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Req,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import {
   IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateIf,
 } from 'class-validator';
+import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertLoginAllowed, loginFailed, loginSucceeded } from '../auth/login-limit';
 import { AuditService } from '../audit/audit.service';
 import { forgetCompany } from '../auth/access';
 import { hashPassword, signJwt, verifyPassword } from '../auth/crypto';
@@ -128,9 +131,15 @@ export class PlatformController {
 
   @Post('auth/login')
   @HttpCode(200)
-  async login(@Body() dto: LoginDto) {
+  async login(@Body() dto: LoginDto, @Req() req: Request) {
+    const ip = req.ip ?? null;
+    assertLoginAllowed('platform', dto.email, ip);
     const a = await this.prisma.platformAdmin.findUnique({ where: { email: dto.email.toLowerCase() } });
-    if (!a?.isActive || !verifyPassword(dto.password, a.passwordHash)) throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
+    if (!a?.isActive || !verifyPassword(dto.password, a.passwordHash)) {
+      loginFailed('platform', dto.email, ip);
+      throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
+    }
+    loginSucceeded('platform', dto.email);
     await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
     return { token: signJwt({ sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion }, 8), admin: this.meOf(a) };
   }

@@ -68,7 +68,7 @@ export class AuditInterceptor implements NestInterceptor {
         const m = route?.meta ? route.meta(c) : route ? null : { body: c.body };
         return admin.support ? { ...(m && typeof m === 'object' ? m : {}), supportGrantId: admin.support.grantId } : m;
       })(),
-      ip: (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim() ?? req.ip ?? null,
+      ip: req.ip ?? null, // trust proxy في main.ts: عنوان الزائر الحقيقي
     });
   }
 }

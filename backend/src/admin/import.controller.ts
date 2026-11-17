@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AlsoRequire, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { hashPassword, hashPin } from '../auth/crypto';
 import { PERMISSIONS, normalizePermissions } from '../auth/permissions';
+import { assertEmailFree, assertGrantable } from './org.controller';
 
 /**
  * استيراد دفعة واحدة من ملف Excel (تحوّله لوحة التحكم إلى صفوف JSON بمفاتيح ثابتة).
@@ -302,6 +303,11 @@ export class ImportController {
       });
       const perms = normalizePermissions(permissions);
       const existing = await this.prisma.role.findFirst({ where: { companyId: a.companyId, name } });
+      // منع تصعيد الصلاحيات (كما في شاشة الأدوار)
+      await asRow(async () => {
+        if (existing) assertGrantable(a, existing.permissions, `الدور "${name}" فيه صلاحيات لا تملكها، فلا يمكنك تعديله`);
+        assertGrantable(a, perms);
+      });
       if (existing) {
         await this.prisma.role.update({ where: { id: existing.id }, data: { permissions: perms } });
         return 'updated';
@@ -341,7 +347,15 @@ export class ImportController {
       if (password && !email) throw new RowError('كلمة المرور تحتاج بريدًا إلكترونيًا');
 
       const existing = await this.prisma.user.findFirst({
-        where: { companyId: a.companyId, ...(email ? { email } : { name }) },
+        where: { companyId: a.companyId, isSystem: false, ...(email ? { email } : { name }) },
+        include: { role: { select: { permissions: true } } },
+      });
+      // منع تصعيد الصلاحيات وحماية الحسابات الأعلى (المالك مثلًا) وتفرّد البريد بين المنشآت
+      await asRow(async () => {
+        assertGrantable(a, role.permissions, `لا يمكنك إسناد الدور "${roleName}" لأن فيه صلاحيات لا تملكها`);
+        if (existing && existing.id === a.userId && existing.roleId !== role.id) throw new Error('لا يمكنك تغيير دورك بنفسك');
+        if (existing && existing.id !== a.userId) assertGrantable(a, existing.role?.permissions ?? [], `الموظف ${existing.name} لديه صلاحيات لا تملكها، فلا يمكنك تعديل حسابه`);
+        await assertEmailFree(this.prisma, email, existing?.id);
       });
       if (pin) {
         const clash = await this.prisma.user.findFirst({
@@ -381,4 +395,13 @@ function itemType(t: string): 'RAW' | 'PACKAGING' | 'PREPARED' | 'RESALE' | null
   if (['مُحضّر', 'محضر', 'نصف مصنع', 'prepared', 'sf'].includes(v)) return 'PREPARED';
   if (['جاهز', 'جاهز للبيع', 'resale', 'rd'].includes(v)) return 'RESALE';
   return null;
+}
+
+/** يحوّل خطأ التحقق إلى خطأ صف يظهر للمستخدم برسالته */
+async function asRow(fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e) {
+    throw new RowError((e as Error).message);
+  }
 }

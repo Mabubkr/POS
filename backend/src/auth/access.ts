@@ -41,7 +41,7 @@ export interface CompanyState {
 
 // في الذاكرة لمدة 30 ثانية (لا استعلام في كل طلب)
 const companyCache = new Map<string, { v: CompanyState; at: number }>();
-const userCache = new Map<string, { active: boolean; tv: number; at: number }>();
+const userCache = new Map<string, { active: boolean; tv: number; perms: string[]; at: number }>();
 const TTL = 30_000;
 
 export async function companyState(prisma: PrismaService, companyId: string): Promise<CompanyState> {
@@ -69,14 +69,25 @@ export async function companyState(prisma: PrismaService, companyId: string): Pr
   return v;
 }
 
-export async function userActive(prisma: PrismaService, userId: string, tv: number | undefined) {
+/**
+ * صلاحيات المستخدم الحالية من دوره (لا من رمز الدخول)، أو null إن أُوقف أو انتهت جلسته.
+ * تعديل الدور أو نقل المستخدم لدور آخر يسري خلال 30 ثانية على الأكثر، وفورًا عند forgetUser.
+ */
+export async function userAccess(prisma: PrismaService, userId: string, tv: number | undefined): Promise<string[] | null> {
   let hit = userCache.get(userId);
   if (!hit || Date.now() - hit.at > TTL) {
-    const u = await prisma.user.findUnique({ where: { id: userId }, select: { isActive: true, tokenVersion: true } });
-    hit = { active: !!u?.isActive, tv: u?.tokenVersion ?? -1, at: Date.now() };
+    const u = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, tokenVersion: true, role: { select: { permissions: true } } },
+    });
+    hit = { active: !!u?.isActive, tv: u?.tokenVersion ?? -1, perms: u?.role?.permissions ?? [], at: Date.now() };
     userCache.set(userId, hit);
   }
-  return hit.active && (tv ?? 0) === hit.tv;
+  return hit.active && (tv ?? 0) === hit.tv ? hit.perms : null;
+}
+
+export async function userActive(prisma: PrismaService, userId: string, tv: number | undefined) {
+  return (await userAccess(prisma, userId, tv)) !== null;
 }
 
 export const forgetCompany = (companyId?: string) => (companyId ? companyCache.delete(companyId) : companyCache.clear());

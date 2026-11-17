@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import type { Request } from 'express';
+import { assertLoginAllowed, loginFailed, loginSucceeded } from './login-limit';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin } from './admin-auth.guard';
@@ -103,16 +104,20 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request) {
+    // العنوان الحقيقي للزائر (الخادم يثق بوكيل Render فقط: trust proxy في main.ts)
+    const ip = req.ip ?? null;
+    assertLoginAllowed('admin', dto.email, ip);
     const user = await this.prisma.user.findFirst({
       where: { email: dto.email.toLowerCase(), isActive: true },
       include: { role: true, company: true },
     });
-    const ip = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim() ?? req.ip ?? null;
     if (!user || !verifyPassword(dto.password, user.passwordHash)) {
+      loginFailed('admin', dto.email, ip);
       // محاولة فاشلة لمستخدم معروف تُسجَّل في منشأته (تنبيه لمحاولات التخمين)
       if (user) await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login_failed', label: 'محاولة دخول فاشلة (كلمة مرور خاطئة)', entity: 'user', entityId: user.id, entityName: user.name, ip });
       throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
     }
+    loginSucceeded('admin', dto.email);
     const state = await companyState(this.prisma, user.companyId);
     if (state.suspended) throw new ForbiddenException(state.reason ?? 'حساب المنشأة موقوف');
     const permissions = normalizePermissions(user.role.permissions);

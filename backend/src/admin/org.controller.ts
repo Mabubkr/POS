@@ -42,7 +42,7 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { hashPassword, hashPin } from '../auth/crypto';
-import { PERMISSION_GROUPS, normalizePermissions } from '../auth/permissions';
+import { PERMISSION_GROUPS, PERMISSIONS, normalizePermissions } from '../auth/permissions';
 import { hashToken } from '../auth/device-auth.guard';
 import { forgetUser } from '../auth/access';
 
@@ -399,15 +399,22 @@ export class OrgAdminController {
   @RequirePermission('org.users')
   @Post('roles')
   createRole(@CurrentAdmin() a: AdminContext, @Body() dto: RoleDto) {
+    assertGrantable(a, dto.permissions);
     return this.prisma.role.create({ data: { name: dto.name, permissions: normalizePermissions(dto.permissions), companyId: a.companyId } });
   }
 
   @RequirePermission('org.users')
   @Put('roles/:id')
   async updateRole(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RoleDto) {
-    const r = await this.prisma.role.findFirst({ where: { id, companyId: a.companyId } });
+    const r = await this.prisma.role.findFirst({ where: { id, companyId: a.companyId }, include: { users: { select: { id: true } } } });
     if (!r) throw new NotFoundException();
-    return this.prisma.role.update({ where: { id }, data: { name: dto.name, permissions: normalizePermissions(dto.permissions) } });
+    // لا يُعدَّل دور أعلى من صلاحيات المعدِّل (دور المالك مثلًا)، ولا يُمنح ما لا يملكه
+    assertGrantable(a, r.permissions, 'هذا الدور فيه صلاحيات لا تملكها، فلا يمكنك تعديله');
+    assertGrantable(a, dto.permissions);
+    const updated = await this.prisma.role.update({ where: { id }, data: { name: dto.name, permissions: normalizePermissions(dto.permissions) } });
+    // الصلاحيات الجديدة تسري فورًا على جلسات أصحاب هذا الدور
+    r.users.forEach((u) => forgetUser(u.id));
+    return updated;
   }
 
   // ───────────── الموظفون ─────────────
@@ -432,6 +439,7 @@ export class OrgAdminController {
   @Post('users')
   async createUser(@CurrentAdmin() a: AdminContext, @Body() dto: UserDto) {
     await this.checkUserRefs(a, dto);
+    await assertEmailFree(this.prisma, dto.email);
     await this.checkPinUnique(a, dto.pin);
     if (dto.password && (dto.isActive ?? true)) await this.checkUserLimit(a);
     const code = await this.userCode(a, dto.code);
@@ -456,9 +464,17 @@ export class OrgAdminController {
   @RequirePermission('org.users')
   @Put('users/:id')
   async updateUser(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UserDto) {
-    const existing = await this.prisma.user.findFirst({ where: { id, companyId: a.companyId, isSystem: false } });
+    const existing = await this.prisma.user.findFirst({ where: { id, companyId: a.companyId, isSystem: false }, include: { role: { select: { permissions: true } } } });
     if (!existing) throw new NotFoundException();
+    if (id === a.userId) {
+      // لا يغيّر المستخدم دوره بنفسه (حتى لا يرفع صلاحياته)
+      if (dto.roleId !== existing.roleId) throw new ForbiddenException('لا يمكنك تغيير دورك بنفسك');
+    } else {
+      // لا يُعدَّل موظف صلاحياته أعلى من صلاحيات المعدِّل (المالك مثلًا): كلمة مروره ورمزه ودوره
+      assertGrantable(a, existing.role?.permissions ?? [], 'هذا الموظف لديه صلاحيات لا تملكها، فلا يمكنك تعديل حسابه');
+    }
     await this.checkUserRefs(a, dto);
+    await assertEmailFree(this.prisma, dto.email, id);
     await this.checkPinUnique(a, dto.pin, id);
     if (id === a.userId && dto.isActive === false) throw new BadRequestException('لا يمكنك إيقاف حسابك');
     keepCode(existing.code, dto.code);
@@ -527,6 +543,8 @@ export class OrgAdminController {
   private async checkUserRefs(a: AdminContext, dto: UserDto) {
     const role = await this.prisma.role.findFirst({ where: { id: dto.roleId, companyId: a.companyId } });
     if (!role) throw new BadRequestException('الدور غير موجود');
+    // لا يُسنَد لموظف دور فيه صلاحيات لا يملكها من يُسنده
+    assertGrantable(a, role.permissions, 'لا يمكنك إسناد دور فيه صلاحيات لا تملكها');
     const n = await this.prisma.branch.count({ where: { id: { in: dto.branchIds }, companyId: a.companyId } });
     if (n !== new Set(dto.branchIds).size) throw new BadRequestException('فرع غير صحيح');
     const s = dto.dataScope ?? 'ALL';
@@ -549,4 +567,30 @@ export class OrgAdminController {
     });
     if (clash) throw new BadRequestException('رمز PIN مستخدم لموظف آخر');
   }
+}
+
+/**
+ * منع تصعيد الصلاحيات: لا يمنح المستخدم (في دور أو بإسناد دور) إلا صلاحيات يملكها هو.
+ * كل الصلاحيات (*) للمالك فقط.
+ */
+export function assertGrantable(a: AdminContext, perms: string[], message?: string) {
+  if (a.permissions.includes('*')) return;
+  const want = normalizePermissions(perms);
+  if (want.includes('*')) throw new ForbiddenException(message ?? 'منح كل الصلاحيات للمالك فقط');
+  const have = new Set(normalizePermissions(a.permissions));
+  const extra = want.filter((p) => !have.has(p));
+  if (extra.length) {
+    throw new ForbiddenException(message ?? `لا يمكنك منح صلاحيات لا تملكها: ${extra.map((p) => PERMISSIONS[p] ?? p).join('، ')}`);
+  }
+}
+
+/**
+ * البريد يُستخدم للدخول على مستوى المنصة كلها، فيجب ألا يتكرر بين المنشآت
+ * (وإلا أخذ الدخول أول حساب يطابق، وأمكن لمنشأة أن تُغلق الدخول على مالك منشأة أخرى).
+ */
+export async function assertEmailFree(prisma: PrismaService, email?: string | null, exceptUserId?: string) {
+  const e = email?.trim().toLowerCase();
+  if (!e) return;
+  const other = await prisma.user.findFirst({ where: { email: e, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) }, select: { id: true } });
+  if (other) throw new BadRequestException('هذا البريد مستخدم لحساب آخر — استخدم بريدًا مختلفًا');
 }
