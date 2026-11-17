@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { UblDocument, buildCanonicalXml, hashXml, INITIAL_PIH } from '../src/zatca/ubl';
 import { hexB64, signedProperties } from '../src/zatca/signer';
+import { CsrInput, buildCsr } from '../src/zatca/csr';
 
 const seller = {
   name: 'شركة كيان للقهوة & شركاه <تجريبي>', vatNumber: '300000000000003', crNumber: '10-1234567',
@@ -42,7 +43,15 @@ const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'secp2
 const jwk = privateKey.export({ format: 'jwk' }) as { d: string; x: string; y: string };
 const b64u = (s: string) => Buffer.from(s, 'base64url').toString('hex');
 
+// طلب الشهادة: الكاشير يبني CertificationRequestInfo نفسه بايتًا ببايت بنفس المفتاح
+const csrInput: CsrInput = {
+  env: 'SIMULATION', vatNumber: '300000000000003', organizationName: 'شركة كيان للقهوة', organizationUnit: 'فرع العليا 12',
+  commonName: 'POS-1a2b3c4d', serialNumber: '1-POS|2-1.0|3-1a2b3c4d-0000-4000-8000-000000000001', invoiceTypes: '0100',
+  location: 'الرياض العليا طريق الملك فهد', industry: 'Restaurants',
+};
+
 const out = {
+  csr: { input: csrInput, infoB64: buildCsr(csrInput, privateKey).infoDer.toString('base64') },
   privateKeyHex: b64u(jwk.d),
   publicKeyHex: '04' + b64u(jwk.x) + b64u(jwk.y),
   publicKeySpkiB64: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),

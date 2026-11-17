@@ -47,11 +47,17 @@ class SignedDocument {
 final _curve = ECDomainParameters('secp256k1');
 
 /// توقيع ECDSA-SHA256 (secp256k1) بصيغة DER ثم Base64 — حتمي (RFC 6979) فلا يحتاج مصدر عشوائية
-String ecdsaSign(BigInt privateKey, List<int> message) {
+String ecdsaSign(BigInt privateKey, List<int> message) => base64Encode(ecdsaSignDer(privateKey, message));
+
+/// نفس التوقيع بصيغة DER خام (لطلب الشهادة)
+Uint8List ecdsaSignDer(BigInt privateKey, List<int> message) {
   final signer = ECDSASigner(SHA256Digest(), HMac(SHA256Digest(), 64))
     ..init(true, PrivateKeyParameter<ECPrivateKey>(ECPrivateKey(privateKey, _curve)));
   final sig = signer.generateSignature(Uint8List.fromList(message)) as ECSignature;
-  return base64Encode(derSeq([derBigInt(sig.r), derBigInt(sig.s)]));
+  // صيغة low-S (BIP-62): بعض المدققين يرفضون s > n/2
+  final n = _curve.n;
+  final s = sig.s > (n >> 1) ? n - sig.s : sig.s;
+  return derSeq([derBigInt(sig.r), derBigInt(s)]);
 }
 
 String signedProperties(String time, String certHash, String issuer, String serial, bool forHash) {

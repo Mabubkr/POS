@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign } from 'crypto';
+import { KeyObject, createPublicKey, generateKeyPairSync, sign } from 'crypto';
 import { bitString, ctx, int, name, octet, oid, printable, seq, set, utf8 } from './der';
 
 /**
@@ -45,8 +45,16 @@ const OID = {
 };
 
 export function generateCsr(input: CsrInput) {
-  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
-  const spki = publicKey.export({ type: 'spki', format: 'der' });
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
+  return {
+    ...buildCsr(input, privateKey),
+    privateKeyPem: privateKey.export({ type: 'sec1', format: 'pem' }).toString(),
+  };
+}
+
+/** يبني الطلب بمفتاح موجود (الكاشير يبني الطلب نفسه بمفتاحه — csr.dart — ويُطابَق به في الاختبار) */
+export function buildCsr(input: CsrInput, privateKey: KeyObject) {
+  const spki = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
 
   const subject = name([
     [OID.country, printable('SA')],
@@ -87,9 +95,10 @@ export function generateCsr(input: CsrInput) {
     '\n-----END CERTIFICATE REQUEST-----\n';
 
   return {
-    privateKeyPem: privateKey.export({ type: 'sec1', format: 'pem' }).toString(),
     csrPem,
     /** الصيغة التي تطلبها واجهة ZATCA: Base64 لنص PEM كاملًا */
     csrForApi: Buffer.from(csrPem).toString('base64'),
+    /** CertificationRequestInfo (الجزء الموقَّع) */
+    infoDer: info,
   };
 }

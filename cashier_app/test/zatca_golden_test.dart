@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pointycastle/export.dart';
+import 'package:pos_cashier/zatca/csr.dart';
+import 'package:pos_cashier/zatca/key_store.dart';
 import 'package:pos_cashier/zatca/signer.dart';
 import 'package:pos_cashier/zatca/ubl.dart';
 
@@ -58,6 +60,30 @@ UblDocument _doc(Map<String, dynamic> j) {
     billingReference: j['billingReference'],
     creditReason: j['creditReason'],
   );
+}
+
+int _headerLen(List<int> b, [int p = 0]) => (b[p + 1] & 0x80) == 0 ? 2 : 2 + (b[p + 1] & 0x7f);
+int _bodyLen(List<int> b, [int p = 0]) {
+  final l = b[p + 1];
+  if (l & 0x80 == 0) return l;
+  var n = 0;
+  for (var i = 0; i < (l & 0x7f); i++) {
+    n = (n << 8) | b[p + 2 + i];
+  }
+  return n;
+}
+
+/// عناصر SEQUENCE الأعلى (كل عنصر بوسمه وطوله)
+List<List<int>> _children(List<int> der) {
+  final out = <List<int>>[];
+  var p = _headerLen(der);
+  final end = p + _bodyLen(der);
+  while (p < end) {
+    final size = _headerLen(der, p) + _bodyLen(der, p);
+    out.add(der.sublist(p, p + size));
+    p += size;
+  }
+  return out;
 }
 
 List<(int, List<int>)> _decodeTlv(String b64) {
@@ -130,8 +156,89 @@ void main() {
     expect(s.xml.contains(s.qr), isTrue);
   });
 
+  // ───── مفتاح الجهاز وطلب الشهادة ─────
+  final csrInput = CsrInput.fromJson((fx['csr'] as Map<String, dynamic>)['input']);
+  late CsrResult fixedCsr;
+  late BigInt deviceKey;
+  late CsrResult deviceCsr;
+
+  group('طلب الشهادة (CSR)', () {
+    test('المفتاح العام المشتق مطابق لمفتاح الخادم', () {
+      expect(publicKeySpki(priv), base64Decode(fx['publicKeySpkiB64']));
+      expect(keyFromHex(keyToHex(priv)), priv);
+    });
+
+    test('الجزء الموقَّع مطابق لبناء الخادم بايتًا ببايت', () {
+      fixedCsr = buildCsr(csrInput, priv);
+      expect(base64Encode(fixedCsr.infoDer), (fx['csr'] as Map<String, dynamic>)['infoB64']);
+      expect(fixedCsr.csrPem.startsWith('-----BEGIN CERTIFICATE REQUEST-----\n'), isTrue);
+      expect(utf8.decode(base64Decode(fixedCsr.csrForApi)), fixedCsr.csrPem);
+    });
+
+    test('مفتاح جديد على الجهاز: فريد، ويوقّع طلبًا صالحًا', () {
+      deviceKey = generateDeviceKey();
+      expect(generateDeviceKey() == deviceKey, isFalse);
+      expect(publicPointOf(deviceKey).length, 65);
+      deviceCsr = buildCsr(csrInput, deviceKey);
+      final pubHex = publicPointOf(deviceKey).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final der = base64Decode(deviceCsr.csrPem.replaceAll(RegExp(r'-----[^-]+-----|\s'), ''));
+      final parts = _children(der);
+      expect(parts.length, 3); // info, الخوارزمية، التوقيع
+      final info = parts[0];
+      expect(info, deviceCsr.infoDer);
+      final bit = parts[2];
+      expect(bit[0], 0x03);
+      final sig = bit.sublist(_headerLen(bit) + 1); // نتجاوز بايت unused bits
+      expect(_verify(pubHex, info, base64Encode(sig)), isTrue);
+    });
+
+    test('بيئة غير معروفة تُرفض', () {
+      final bad = CsrInput.fromJson({...(fx['csr'] as Map<String, dynamic>)['input'], 'env': 'X'});
+      expect(() => buildCsr(bad, priv), throwsArgumentError);
+    });
+  });
+
+  group('خزنة المفتاح', () {
+    test('معلّق ← فعّال، ومحاولة ربط فاشلة لا تمس المفتاح الفعّال', () async {
+      final store = MemorySecretStore();
+      final vault = DeviceKeyVault(store, 'dev-1');
+      expect(await vault.active(), isNull);
+
+      final k1 = await vault.newPending();
+      expect(await vault.pending(), k1);
+      expect(await vault.matches(publicKeySpki(k1), pendingKey: true), isTrue);
+      expect(await vault.promote(), k1);
+      expect(await vault.active(), k1);
+      expect(await vault.pending(), isNull);
+      expect(await vault.matches(publicKeySpki(k1)), isTrue);
+
+      // محاولة ثانية فشلت: المعلّق يُلغى والفعّال باقٍ
+      final k2 = await vault.newPending();
+      expect(k2 == k1, isFalse);
+      await vault.discardPending();
+      expect(await vault.active(), k1);
+      expect(await vault.matches(publicKeySpki(k2)), isFalse);
+
+      // جهاز آخر على نفس المخزن لا يرى المفتاح
+      expect(await DeviceKeyVault(store, 'dev-2').active(), isNull);
+      // المخزن يحمل نصًا سداسيًا فقط (لا PEM ولا شيء آخر)
+      expect(store.data['zatca.key.dev-1'], keyToHex(k1));
+    });
+
+    test('قيمة تالفة في المخزن تُعامل كأن لا مفتاح', () async {
+      final store = MemorySecretStore()..data['zatca.key.d'] = 'not-hex';
+      expect(await DeviceKeyVault(store, 'd').active(), isNull);
+      expect(() => DeviceKeyVault(store, 'd').promote(), throwsStateError);
+    });
+  });
+
   tearDownAll(() {
-    // تواقيع الكاشير ليتحقق منها الخادم (backend/scripts/zatca-verify.ts)
-    File('test/fixtures/dart_signatures.json').writeAsStringSync(jsonEncode(dartSigs));
+    // ما أنتجه الكاشير ليتحقق منه الخادم (backend/scripts/zatca-verify.ts)
+    File('test/fixtures/dart_signatures.json').writeAsStringSync(jsonEncode({
+      'signatures': dartSigs,
+      'csrForApi': fixedCsr.csrForApi,
+      'devicePublicKeySpkiB64': base64Encode(publicKeySpki(deviceKey)),
+      'deviceCsrForApi': deviceCsr.csrForApi,
+    }));
   });
 }
