@@ -20,10 +20,12 @@ async function main() {
     commonName: 'POS-e2e', serialNumber: `1-POS|2-1.0|3-${randomUUID()}`, invoiceTypes: '0100',
     location: 'Riyadh Olaya', industry: 'Restaurants',
   };
-  const seller: UblSeller = {
-    name: 'Zimam Test', vatNumber: vat, crNumber: '1010010000', street: 'King Fahd Road', buildingNumber: '1234',
-    district: 'Olaya', city: 'Riyadh', postalCode: '12345',
-  };
+  // AR=1: بيانات بالعربية وبلا سجل تجاري، كما تأتي من منشأة حقيقية
+  const ar = process.env.AR === '1';
+  const seller: UblSeller = ar
+    ? { name: 'شركة قوة كيان التجارية', vatNumber: vat, crNumber: null, street: 'Street', buildingNumber: '1234', district: 'District', city: 'Riyadh', postalCode: '12345' }
+    : { name: 'Zimam Test', vatNumber: vat, crNumber: '1010010000', street: 'King Fahd Road', buildingNumber: '1234', district: 'Olaya', city: 'Riyadh', postalCode: '12345' };
+  if (ar) Object.assign(input, { organizationName: seller.name, organizationUnit: 'فرع العليا', location: 'الرياض العليا' });
   const step = (ok: boolean, label: string, detail = '') => console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
 
   // «الجهاز» يوقّع التجزئة فقط؛ الخادم يجمّع الملف (assembleSigned) — نفس ما يحدث في الإنتاج
@@ -38,13 +40,18 @@ async function main() {
   };
   const doc = (type: UblDocument['type'], icv: number, pih: string): UblDocument => ({
     type, number: `E2E-${icv}`, uuid: randomUUID(), issuedAt: new Date(), icv, previousHash: pih, seller,
-    lines: [{ name: 'Latte', quantity: 1, net: 1391, vat: 209, taxRateBp: 1500 }, { name: 'Cookie', quantity: 2, net: 957, vat: 143, taxRateBp: 1500 }],
-    discountNet: 0, subtotal: 2348, vatAmount: 352, total: 2700, paymentMeansCode: '48',
+    lines: ar
+      ? [{ name: 'Compliance item', quantity: 1, net: 1000, vat: 150, taxRateBp: 1500 }]
+      : [{ name: 'Latte', quantity: 1, net: 1391, vat: 209, taxRateBp: 1500 }, { name: 'Cookie', quantity: 2, net: 957, vat: 143, taxRateBp: 1500 }],
+    discountNet: 0, subtotal: ar ? 1000 : 2348, vatAmount: ar ? 150 : 352, total: ar ? 1150 : 2700, paymentMeansCode: ar ? '10' : '48',
     ...(type === 'INVOICE' ? {} : { billingReference: 'E2E-1', creditReason: 'Customer returned the item' }),
   });
 
   const csr = buildCsr(input, key);
-  const { body: cc } = await api.complianceCsid(csr.csrForApi, otp);
+  const { body: cc } = await api.complianceCsid(csr.csrForApi, otp).catch((e) => {
+    console.log('FAIL compliance', e.status, JSON.stringify(e.body));
+    throw e;
+  });
   const ccert = certificateFromToken(cc.binarySecurityToken);
   step(true, 'شهادة الامتثال', `requestID ${cc.requestID}`);
   const creds = { binarySecurityToken: cc.binarySecurityToken, secret: cc.secret };
@@ -77,6 +84,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error('FAIL', (e as Error).message);
+  console.error('FAIL', (e as Error).message, JSON.stringify((e as { body?: unknown }).body ?? null).slice(0, 1500));
   process.exit(1);
 });

@@ -66,7 +66,11 @@ export async function submitDeviceCsr(prisma: PrismaService, companyId: string, 
   }
 
   const wasActive = device.zatcaStatus === 'ACTIVE';
-  const log: Step[] = [{ step: 'طلب الشهادة (CSR) من الجهاز — المفتاح الخاص على الجهاز', ok: true }];
+  const log: Step[] = [{
+    step: 'طلب الشهادة (CSR) من الجهاز — المفتاح الخاص على الجهاز',
+    ok: true,
+    detail: `${env} | ${csrInput.organizationName} | ${csrInput.organizationUnit} | ${csrInput.commonName} | ${csrInput.location}`,
+  }];
   const save = (data: Prisma.DeviceUpdateInput) => prisma.device.update({ where: { id: device.id }, data });
   try {
     const { body } = await new FatooraApi(env).complianceCsid(csr, otp);

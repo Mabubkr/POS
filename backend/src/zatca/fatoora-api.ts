@@ -41,14 +41,23 @@ export class FatooraError extends Error {
   }
 }
 
-/** رسالة مقروءة من رد ZATCA */
+/** رسالة مقروءة من رد ZATCA — لا تُرجع نصًا فارغًا أبدًا (الأخطاء قد تأتي نصوصًا أو كائنات) */
 export function describe(body: unknown): string {
-  const b = body as { validationResults?: ValidationResults; message?: string; errors?: { message?: string }[] } | null;
+  const one = (e: unknown): string => {
+    if (typeof e === 'string') return e;
+    const o = e as { code?: string; message?: string; category?: string } | null;
+    return [o?.code, o?.message].filter(Boolean).join(' ') || JSON.stringify(e);
+  };
+  const b = body as { validationResults?: ValidationResults; message?: string; errors?: unknown[]; error?: unknown } | null;
   const errs = b?.validationResults?.errorMessages ?? [];
-  if (errs.length) return errs.map((e) => `${e.code ?? ''} ${e.message ?? ''}`.trim()).join(' | ');
-  if (b?.errors?.length) return b.errors.map((e) => e.message).join(' | ');
-  if (b?.message) return b.message;
-  return typeof body === 'string' ? body.slice(0, 500) : JSON.stringify(body).slice(0, 500);
+  let out = '';
+  if (errs.length) out = errs.map(one).join(' | ');
+  else if (Array.isArray(b?.errors) && b.errors.length) out = b.errors.map(one).join(' | ');
+  else if (b?.message) out = b.message;
+  else if (b?.error) out = one(b.error);
+  else if (typeof body === 'string') out = body.slice(0, 500);
+  else if (body != null) out = JSON.stringify(body).slice(0, 500);
+  return out.trim() || 'رد فارغ من منصة فاتورة';
 }
 
 export class FatooraApi {
