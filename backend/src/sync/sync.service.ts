@@ -553,13 +553,14 @@ function toPayments(o: SyncOrderDto, tenders: TenderRef[]) {
 }
 
 /** يُنظّف لقطة العروض القادمة من الجهاز قبل حفظها */
-function cleanPromotions(list?: { id: string; name: string; amount: number }[]): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  if (!Array.isArray(list) || !list.length) return Prisma.JsonNull;
+function cleanPromotions(list?: { id: string; name: string; amount: number }[]): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  // بلا عروض: قيمة فارغة في القاعدة (لا JSON null) حتى لا تتعطل استعلامات المصفوفة
+  if (!Array.isArray(list) || !list.length) return Prisma.DbNull;
   const out = list
     .filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && Number.isInteger(x.amount) && x.amount > 0)
     .slice(0, 10)
     .map((x) => ({ id: x.id.slice(0, 40), name: x.name.slice(0, 60), amount: x.amount }));
-  return out.length ? out : Prisma.JsonNull;
+  return out.length ? out : Prisma.DbNull;
 }
 
 /** فحص سلامة الأرقام القادمة من الجهاز قبل حفظها */

@@ -1,0 +1,33 @@
+import { ValidationPipe } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { PrismaService } from './prisma/prisma.service';
+import { syncDiskToDb, uploadsMiddleware } from './storage/files';
+import { dashboardMiddleware } from './storage/dashboard';
+import { ServerErrorFilter } from './platform/errors';
+import { corsOrigins, securityHeaders } from './security-headers';
+
+/**
+ * إعداد التطبيق (مشترك بين التشغيل والاختبارات، حتى تُختبر الإعدادات نفسها التي تعمل على الخادم).
+ */
+export async function configureApp(app: NestExpressApplication, opts: { serveDashboard?: boolean } = {}) {
+  app.setGlobalPrefix('api/v1');
+  // خلف وكيل Render: نثق بأول وكيل فقط، فيكون req.ip عنوان الزائر الحقيقي (لا يُزوَّر بترويسة)
+  app.set('trust proxy', 1);
+  const production = process.env.NODE_ENV === 'production';
+  app.use(securityHeaders(production));
+  app.enableCors({ origin: corsOrigins(production) });
+  // ملفات الاستيراد الكبيرة (آلاف الصفوف)
+  app.useBodyParser('json', { limit: '10mb' });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  const prisma = app.get(PrismaService);
+  // الأخطاء غير المتوقعة تُسجَّل لتظهر في لوحة المنصة
+  app.useGlobalFilters(new ServerErrorFilter(prisma, app.get(HttpAdapterHost).httpAdapter));
+  // الشعار وصور المنتجات: /uploads/... من القرص أو من قاعدة البيانات
+  app.use('/uploads', uploadsMiddleware(prisma));
+  await syncDiskToDb(prisma).catch(() => undefined);
+  if (opts.serveDashboard !== false) {
+    const dashboard = dashboardMiddleware();
+    if (dashboard) app.use(dashboard);
+  }
+}

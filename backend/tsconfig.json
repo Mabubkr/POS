@@ -16,5 +16,9 @@
     "strict": true,
     "strictPropertyInitialization": false
   },
-  "include": ["src/**/*", "prisma/**/*.ts"]
+  "include": [
+    "src/**/*",
+    "prisma/**/*.ts",
+    "test/**/*.ts"
+  ]
 }

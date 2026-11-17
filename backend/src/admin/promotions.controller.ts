@@ -76,11 +76,11 @@ export class PromotionsController {
              COUNT(DISTINCT o."id") AS orders,
              COUNT(*) AS uses,
              COALESCE(SUM((x->>'amount')::bigint), 0) AS amount
-      FROM "Order" o, jsonb_array_elements(o."promotions") x
+      FROM "Order" o, jsonb_array_elements(CASE WHEN jsonb_typeof(o."promotions") = 'array' THEN o."promotions" ELSE '[]'::jsonb END) x
       WHERE o."companyId" = ${a.companyId}::uuid
         AND o."status" = 'PAID'
         AND o."createdAt" >= ${since}
-        AND o."promotions" IS NOT NULL
+        AND jsonb_typeof(o."promotions") = 'array'
       GROUP BY 1`);
     return {
       days,
