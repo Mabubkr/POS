@@ -3,7 +3,8 @@ import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AlsoRequire, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
-import { hashPassword, hashPin } from '../auth/crypto';
+import { hashPassword } from '../auth/crypto';
+import { assertPinFree, assertPinStrength, pinData, refreshPinKeys } from '../auth/pin';
 import { PERMISSIONS, normalizePermissions } from '../auth/permissions';
 import { assertEmailFree, assertGrantable } from './org.controller';
 
@@ -358,14 +359,14 @@ export class ImportController {
         await assertEmailFree(this.prisma, email, existing?.id);
       });
       if (pin) {
-        const clash = await this.prisma.user.findFirst({
-          where: { companyId: a.companyId, pinHash: hashPin(pin), ...(existing ? { id: { not: existing.id } } : {}) },
+        await asRow(async () => {
+          assertPinStrength(pin, role.permissions);
+          await assertPinFree(this.prisma, a.companyId, pin, branchIds, existing?.id);
         });
-        if (clash) throw new RowError(`رمز PIN مستخدم للموظف ${clash.name}`);
       }
       const data = {
         name, roleId: role.id, email: email ?? null, isActive: bool(r.isActive),
-        ...(pin ? { pinHash: hashPin(pin) } : {}),
+        ...(pin ? pinData(pin) : {}),
         ...(password ? { passwordHash: hashPassword(password) } : {}),
       };
       if (existing) {
@@ -376,12 +377,14 @@ export class ImportController {
             data: { ...data, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
           }),
         ]);
+        await refreshPinKeys(this.prisma, existing.id);
         return 'updated';
       }
       if (!pin && !password) throw new RowError('أدخل PIN للكاشير أو كلمة مرور للوحة التحكم');
-      await this.prisma.user.create({
+      const created = await this.prisma.user.create({
         data: { ...data, companyId: a.companyId, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
       });
+      await refreshPinKeys(this.prisma, created.id);
       return 'created';
     });
   }

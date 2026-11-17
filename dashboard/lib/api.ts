@@ -273,6 +273,7 @@ export interface User {
   isActive: boolean;
   hasPassword: boolean;
   hasPin: boolean;
+  legacyPin?: boolean;
   branchIds: string[];
   /** نطاق البيانات في لوحة التحكم */
   dataScope?: 'ALL' | 'REGION' | 'FRANCHISEE' | 'BRANCHES';

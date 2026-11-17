@@ -41,7 +41,8 @@ import {
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
-import { hashPassword, hashPin } from '../auth/crypto';
+import { hashPassword } from '../auth/crypto';
+import { assertPinFree, assertPinStrength, pinData, refreshPinKeys } from '../auth/pin';
 import { PERMISSION_GROUPS, PERMISSIONS, normalizePermissions } from '../auth/permissions';
 import { hashToken } from '../auth/device-auth.guard';
 import { forgetUser } from '../auth/access';
@@ -433,10 +434,12 @@ export class OrgAdminController {
       orderBy: { name: 'asc' },
       include: { role: true, branches: true },
     });
-    return list.map(({ passwordHash, pinHash, branches, ...u }) => ({
+    return list.map(({ passwordHash, pinHash, pinSealed, branches, ...u }) => ({
       ...u,
       hasPassword: !!passwordHash,
-      hasPin: !!pinHash,
+      hasPin: !!pinHash || !!pinSealed,
+      /** رمز بالصيغة القديمة (SHA-256 بلا ملح): يُستحسن إعادة تعيينه */
+      legacyPin: !!pinHash && !pinSealed,
       branchIds: branches.map((b) => b.branchId),
     }));
   }
@@ -446,7 +449,7 @@ export class OrgAdminController {
   async createUser(@CurrentAdmin() a: AdminContext, @Body() dto: UserDto) {
     await this.checkUserRefs(a, dto);
     await assertEmailFree(this.prisma, dto.email);
-    await this.checkPinUnique(a, dto.pin);
+    await this.checkPin(a, dto);
     if (dto.password && (dto.isActive ?? true)) await this.checkUserLimit(a);
     const code = await this.userCode(a, dto.code);
     const user = await this.prisma.user.create({
@@ -457,12 +460,13 @@ export class OrgAdminController {
         name: dto.name,
         email: dto.email?.toLowerCase() || null,
         passwordHash: dto.password ? hashPassword(dto.password) : null,
-        pinHash: dto.pin ? hashPin(dto.pin) : null,
+        ...(dto.pin ? pinData(dto.pin) : {}),
         isActive: dto.isActive ?? true,
         ...scopeData(dto),
         branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
       },
     });
+    await refreshPinKeys(this.prisma, user.id);
     return { id: user.id };
   }
 
@@ -481,7 +485,7 @@ export class OrgAdminController {
     }
     await this.checkUserRefs(a, dto);
     await assertEmailFree(this.prisma, dto.email, id);
-    await this.checkPinUnique(a, dto.pin, id);
+    await this.checkPin(a, dto, id);
     if (id === a.userId && dto.isActive === false) throw new BadRequestException('لا يمكنك إيقاف حسابك');
     keepCode(existing.code, dto.code);
     const code = existing.code ? undefined : await this.userCode(a, dto.code, id);
@@ -501,13 +505,15 @@ export class OrgAdminController {
           isActive: dto.isActive ?? true,
           ...(code ? { code } : {}),
           ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
-          ...(dto.pin ? { pinHash: hashPin(dto.pin) } : {}),
+          ...(dto.pin ? pinData(dto.pin) : {}),
           ...(revoke && id !== a.userId ? { tokenVersion: { increment: 1 } } : {}),
           ...scopeData(dto),
           branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
         },
       }),
     ]);
+    // مفاتيح الرمز لفروعه (تغيّر الرمز أو الفروع)
+    await refreshPinKeys(this.prisma, id);
     forgetUser(id);
     forgetScope(id);
     return { id };
@@ -565,13 +571,12 @@ export class OrgAdminController {
     if (s !== 'ALL' && role.permissions.includes('*')) throw new BadRequestException('دور «مدير النظام» يرى كل الفروع؛ اختر دورًا آخر لحصر النطاق');
   }
 
-  /** رمز PIN يجب أن يكون فريدًا داخل المنشأة، لأن الكاشير يتعرّف على الموظف من رمزه فقط */
-  private async checkPinUnique(a: AdminContext, pin?: string, exceptId?: string) {
-    if (!pin) return;
-    const clash = await this.prisma.user.findFirst({
-      where: { companyId: a.companyId, pinHash: hashPin(pin), ...(exceptId ? { id: { not: exceptId } } : {}) },
-    });
-    if (clash) throw new BadRequestException('رمز PIN مستخدم لموظف آخر');
+  /** الرمز الجديد: قوته بحسب صلاحيات الدور، وتفرده داخل كل فرع من فروع الموظف (الكاشير يتعرّف عليه من رمزه) */
+  private async checkPin(a: AdminContext, dto: UserDto, exceptId?: string) {
+    if (!dto.pin) return;
+    const role = await this.prisma.role.findFirst({ where: { id: dto.roleId, companyId: a.companyId }, select: { permissions: true } });
+    assertPinStrength(dto.pin, role?.permissions ?? []);
+    await assertPinFree(this.prisma, a.companyId, dto.pin, dto.branchIds, exceptId);
   }
 }
 

@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsString, IsUUID, Matches, MaxLength, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentDevice, DeviceAuthGuard, DeviceContext } from '../auth/device-auth.guard';
-import { hashPin } from '../auth/crypto';
+import { verifyPinAt } from '../auth/pin';
 import { can } from '../auth/permissions';
 import { companyState } from '../auth/access';
 import { AuditService } from '../audit/audit.service';
@@ -91,9 +91,9 @@ export class ZatcaDeviceController {
 
     const user = await this.prisma.user.findFirst({
       where: { id: dto.userId, companyId: d.companyId, isActive: true, branches: { some: { branchId: d.branchId } } },
-      select: { id: true, name: true, pinHash: true, role: { select: { permissions: true } } },
+      select: { id: true, name: true, role: { select: { permissions: true } } },
     });
-    const okPin = !!user?.pinHash && user.pinHash === hashPin(dto.pin);
+    const okPin = !!user && (await verifyPinAt(this.prisma, user.id, d.branchId, dto.pin));
     if (!user || !okPin) {
       const n = (st && st.until > Date.now() ? st.n : 0) + 1;
       this.fails.set(d.deviceId, { n, until: Date.now() + 10 * 60_000 });

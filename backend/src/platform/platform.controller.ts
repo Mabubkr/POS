@@ -262,7 +262,7 @@ export class PlatformController {
       }),
       this.prisma.user.findMany({
         where: { companyId: id, isSystem: false }, orderBy: [{ isActive: 'desc' }, { lastLoginAt: 'desc' }],
-        select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true, passwordHash: true, pinHash: true, role: { select: { name: true } } },
+        select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true, passwordHash: true, pinHash: true, pinSealed: true, role: { select: { name: true } } },
       }),
       this.prisma.$queryRaw<{ day: string; orders: number; sales: number }[]>`
         SELECT to_char(("createdAt" AT TIME ZONE 'Asia/Riyadh')::date, 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders, COALESCE(SUM(total), 0)::int AS sales
@@ -274,7 +274,7 @@ export class PlatformController {
     return {
       id: c.id, name: c.name, status: c.status, isDemo: c.isDemo, plan: c.planRef?.name ?? c.plan, createdAt: c.createdAt,
       branches: branches.map((b) => ({ ...b, devices: b.devices.map(({ apiTokenHash, ...d }) => ({ ...d, linked: !!apiTokenHash })) })),
-      users: users.map(({ passwordHash, pinHash, role, ...u }) => ({ ...u, role: role.name, dashboard: !!passwordHash, cashier: !!pinHash })),
+      users: users.map(({ passwordHash, pinHash, pinSealed, role, ...u }) => ({ ...u, role: role.name, dashboard: !!passwordHash, cashier: !!pinHash || !!pinSealed })),
       daily, errors, tickets,
     };
   }

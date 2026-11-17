@@ -10,6 +10,7 @@ import { BusinessDayService } from '../days/business-day.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { certificateFromToken, certificateVat } from '../zatca/signer';
+import { PIN_ITERATIONS } from '../auth/pin';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
 import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
@@ -96,6 +97,7 @@ export class SyncService {
             id: true,
             name: true,
             pinHash: true,
+            branches: { where: { branchId: device.branchId }, select: { pinKey: true } },
             role: { select: { name: true, permissions: true } },
           },
         }),
@@ -154,7 +156,12 @@ export class SyncService {
           : !products.some((x) => x.parentId === p.id) || all.some((x) => x.parentId === p.id)),
       modifierGroups,
       tables,
-      users,
+      // رمز الكاشير: مفتاح الفرع (PBKDF2) — والصيغة القديمة لمن لم يُعَد تعيين رمزه بعد
+      users: users.map(({ pinHash, branches, ...u }) => {
+        const pinKey = branches[0]?.pinKey ?? null;
+        return { ...u, pinKey, pinHash: pinKey ? null : pinHash };
+      }),
+      pin: { salt: branch.pinSalt, iterations: PIN_ITERATIONS },
       promotions: promotions
         .filter((p) => p.branchIds.length === 0 || p.branchIds.includes(device.branchId))
         .map((p) => ({

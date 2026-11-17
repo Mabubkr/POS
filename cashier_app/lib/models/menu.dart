@@ -111,12 +111,16 @@ class DiningTable {
 class StaffUser {
   final String id;
   final String name;
+  /// الصيغة القديمة (SHA-256) — لمن لم يُعَد تعيين رمزه
   final String? pinHash;
+  /// مفتاح رمزه في هذا الفرع (PBKDF2 بملح الفرع) — core/pin.dart
+  final String? pinKey;
   final List<String> permissions;
   StaffUser.fromJson(Map<String, dynamic> j)
       : id = j['id'],
         name = j['name'],
         pinHash = j['pinHash'],
+        pinKey = j['pinKey'],
         permissions = List<String>.from(j['role']?['permissions'] ?? const []);
 
   bool can(String permission) =>
@@ -259,6 +263,8 @@ class Menu {
   final List<DiningTable> tables;
   final List<DeliveryProvider> deliveryProviders;
   final List<StaffUser> users;
+  /// إعداد مفاتيح رموز الفرع (الملح وعدد التكرارات)
+  final ({String salt, int iterations})? pin;
   /// طرق الدفع المفعّلة بترتيبها
   final List<Tender> tenders;
   /// العروض السارية والقادمة لهذا الفرع (تُطبَّق محليًا)
@@ -300,6 +306,7 @@ class Menu {
         tables = (j['tables'] as List).map((e) => DiningTable.fromJson(e)).toList(),
         deliveryProviders = (j['deliveryProviders'] as List? ?? const []).map((e) => DeliveryProvider.fromJson(e)).toList(),
         users = (j['users'] as List).map((e) => StaffUser.fromJson(e)).toList(),
+        pin = j['pin'] == null ? null : (salt: j['pin']['salt'] as String, iterations: (j['pin']['iterations'] as num).toInt()),
         promotions = [
           for (final p in (j['promotions'] as List? ?? const []))
             Promotion.fromJson(Map<String, dynamic>.from(p as Map))

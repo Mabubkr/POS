@@ -19,6 +19,7 @@ interface UserForm {
   scopeRegionId: string;
   scopeFranchiseeId: string;
   hasPin?: boolean;
+  legacyPin?: boolean;
   hasPassword?: boolean;
 }
 interface RoleForm { id?: string; name: string; permissions: string[] }
@@ -138,7 +139,7 @@ export default function UsersPage() {
                 <td>{u.role.name}</td>
                 <td className="small">{u.branchIds.map(branchName).join('، ')}</td>
                 <td className="small">{scopeLabel(u)}</td>
-                <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}</td>
+                <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
                 <td>
                   <button className="btn small" onClick={() => setUserForm({
@@ -191,7 +192,7 @@ export default function UsersPage() {
                 {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </label>
-            <label>رمز PIN للكاشير (4–6 أرقام){userForm.hasPin && <span className="muted small"> — اتركه فارغًا لإبقاء الحالي</span>}
+            <label>رمز PIN للكاشير (4–6 أرقام، و6 لمن يملك الإلغاء أو المرتجع أو الخصم أو النقد){userForm.hasPin && <span className="muted small"> — اتركه فارغًا لإبقاء الحالي</span>}
               <input inputMode="numeric" dir="ltr" maxLength={6} value={userForm.pin}
                 onChange={(e) => setUserForm({ ...userForm, pin: e.target.value.replace(/\D/g, '') })} />
             </label>

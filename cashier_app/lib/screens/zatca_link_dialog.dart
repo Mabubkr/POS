@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,6 +7,7 @@ import '../core/i18n.dart';
 import '../core/permissions.dart';
 import '../data/api_client.dart';
 import '../models/menu.dart';
+import '../core/pin.dart';
 import '../sync/sync_service.dart';
 import '../zatca/key_store.dart';
 import '../zatca/device_signer.dart';
@@ -99,13 +99,7 @@ class _ZatcaLinkDialogState extends State<ZatcaLinkDialog> {
   }
 
   /// المستخدم الذي يطابق الرمز السري وله صلاحية الربط (على الجهاز نفسه)
-  StaffUser? _authorizedUser() {
-    final hash = sha256.convert(utf8.encode(_pin.text)).toString();
-    for (final u in widget.sync.menu?.users ?? const <StaffUser>[]) {
-      if (u.pinHash == hash) return u;
-    }
-    return null;
-  }
+  Future<StaffUser?> _authorizedUser() => staffByPin(widget.sync.menu, _pin.text);
 
   Future<void> _submit() async {
     final otp = _otp.text.trim();
@@ -113,7 +107,7 @@ class _ZatcaLinkDialogState extends State<ZatcaLinkDialog> {
       setState(() => _error = tr('رمز OTP من 6 أرقام'));
       return;
     }
-    final u = _authorizedUser();
+    final u = await _authorizedUser();
     if (u == null) {
       setState(() => _error = tr('رمز غير صحيح'));
       _pin.clear();

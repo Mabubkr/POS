@@ -1,7 +1,5 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -11,6 +9,7 @@ import '../sync/sync_service.dart';
 import 'lang_button.dart';
 import 'sales_screen.dart';
 import '../core/i18n.dart';
+import '../core/pin.dart';
 
 /// دخول الموظف برمز PIN — يعمل بدون إنترنت من نسخة المستخدمين المحفوظة محليًا.
 class PinScreen extends StatefulWidget {
@@ -50,11 +49,8 @@ class _PinScreenState extends State<PinScreen> {
 
   Future<void> _submit() async {
     final users = widget.sync.menu?.users ?? const <StaffUser>[];
-    final hash = sha256.convert(utf8.encode(_pin)).toString();
-    StaffUser? user;
-    for (final u in users) {
-      if (u.pinHash == hash) user = u;
-    }
+    final user = await staffByPin(widget.sync.menu, _pin);
+    if (!mounted) return;
     if (user == null) {
       setState(() {
         _pin = '';

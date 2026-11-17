@@ -1,11 +1,9 @@
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import '../core/i18n.dart';
+import 'pin.dart';
 
 /// أسماء الصلاحيات — نفس النصوص المخزّنة في Role.permissions على الخادم
 class Perm {
@@ -33,7 +31,7 @@ Future<StaffUser?> authorize(
     context: context,
     barrierDismissible: false,
     builder: (_) => _ApprovalDialog(
-      users: sync.menu?.users ?? const [],
+      menu: sync.menu,
       permission: permission,
       action: action,
     ),
@@ -41,8 +39,8 @@ Future<StaffUser?> authorize(
 }
 
 class _ApprovalDialog extends StatefulWidget {
-  const _ApprovalDialog({required this.users, required this.permission, required this.action});
-  final List<StaffUser> users;
+  const _ApprovalDialog({required this.menu, required this.permission, required this.action});
+  final Menu? menu;
   final String permission;
   final String action;
 
@@ -54,16 +52,18 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
   final _pin = TextEditingController();
   String? _error;
 
-  void _submit() {
-    final hash = sha256.convert(utf8.encode(_pin.text)).toString();
-    StaffUser? match;
-    for (final u in widget.users) {
-      if (u.pinHash == hash) match = u;
-    }
+  bool _checking = false;
+
+  Future<void> _submit() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    final match = await staffByPin(widget.menu, _pin.text);
+    if (!mounted) return;
+    setState(() => _checking = false);
     if (match == null) {
       setState(() => _error = tr('رمز غير صحيح'));
     } else if (!match.can(widget.permission)) {
-      setState(() => _error = tr('{0} لا يملك صلاحية هذه العملية', [match!.name]));
+      setState(() => _error = tr('{0} لا يملك صلاحية هذه العملية', [match.name]));
     } else {
       Navigator.pop(context, match);
       return;

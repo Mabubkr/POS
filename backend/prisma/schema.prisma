@@ -150,6 +150,8 @@ model BranchOwnership {
 model Branch {
   id        String   @id @default(uuid()) @db.Uuid
   companyId String   @db.Uuid
+  /// ملح مفاتيح رموز الكاشير في هذا الفرع
+  pinSalt   String   @default(dbgenerated("md5(random()::text || clock_timestamp()::text)"))
   name      String
   nameEn    String?
   address   String?
@@ -219,7 +221,8 @@ model User {
   name         String
   email        String?
   passwordHash String?  // لدخول لوحة التحكم
-  pinHash      String?  // رمز PIN لدخول الكاشير السريع
+  pinHash      String?  // رمز الكاشير بالصيغة القديمة (SHA-256) — يُمحى عند تعيين رمز جديد
+  pinSealed    String?  // رمز الكاشير مشفّرًا (AES-GCM) ليُشتق منه مفتاح كل فرع (auth/pin.ts)
   isActive     Boolean  @default(true)
   lastLoginAt  DateTime?
   locale       String   @default("ar") // لغة الواجهة المفضلة
@@ -247,11 +250,14 @@ model User {
 model UserBranch {
   userId   String @db.Uuid
   branchId String @db.Uuid
+  /// مفتاح رمز الكاشير في هذا الفرع: PBKDF2(الرمز، ملح الفرع) — انظر auth/pin.ts
+  pinKey   String?
 
   user     User   @relation(fields: [userId], references: [id])
   branch   Branch @relation(fields: [branchId], references: [id])
 
   @@id([userId, branchId])
+  @@index([branchId, pinKey])
 }
 
 // ───────────────────────── الأجهزة (كاشير / KDS) ─────────────────────────
