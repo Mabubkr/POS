@@ -182,13 +182,3 @@ export function assembleSigned(d: UblDocument, invoiceHash: string, signatureVal
     qr,
   };
 }
-
-/** الرقم الضريبي المسجّل في الشهادة (UID في SubjectAltName) */
-export function certificateVat(certificateBase64: string): string | null {
-  try {
-    const san = new X509Certificate(Buffer.from(certificateBase64, 'base64')).subjectAltName ?? '';
-    return /UID=(\d{15})/.exec(san)?.[1] ?? null;
-  } catch {
-    return null;
-  }
-}

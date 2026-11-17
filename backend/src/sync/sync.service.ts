@@ -196,7 +196,12 @@ export class SyncService {
     const c = sellerOf(branch);
     // بوابة المطورين تصدر شهادة إنتاج تجريبية ثابتة برقم ضريبي تجريبي، وترفض أي فاتورة برقم غيره
     // (certificate-permissions) — في التجربة فقط نوقّع برقم الشهادة
-    const sandboxVat = dev.zatcaEnv === 'SANDBOX' && dev.zatcaToken ? certificateVat(certificateFromToken(dev.zatcaToken)) : null;
+    let sandboxVat: string | null = null;
+    try {
+      if (dev.zatcaEnv === 'SANDBOX' && dev.zatcaToken) sandboxVat = certificateVat(certificateFromToken(dev.zatcaToken));
+    } catch {
+      sandboxVat = null;
+    }
     return {
       deviceKey: dev.zatcaDeviceKey,
       seller: {
