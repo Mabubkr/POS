@@ -9,6 +9,7 @@ import { businessDateOf } from '../org/business-day';
 import { BusinessDayService } from '../days/business-day.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
+import { certificateFromToken, certificateVat } from '../zatca/signer';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
 import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
@@ -187,13 +188,19 @@ export class SyncService {
   private async zatcaForDevice(deviceId: string, branch: Parameters<typeof sellerOf>[0] & {
     street: string | null; buildingNumber: string | null; district: string | null; city: string | null; postalCode: string | null;
   }) {
-    const dev = await this.prisma.device.findUnique({ where: { id: deviceId }, select: { zatcaKeyOnDevice: true, zatcaDeviceKey: true, zatcaStatus: true } });
+    const dev = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { zatcaKeyOnDevice: true, zatcaDeviceKey: true, zatcaStatus: true, zatcaEnv: true, zatcaToken: true },
+    });
     if (!dev?.zatcaKeyOnDevice || !dev.zatcaDeviceKey || dev.zatcaStatus !== 'ACTIVE') return null;
     const c = sellerOf(branch);
+    // بوابة المطورين تصدر شهادة إنتاج تجريبية ثابتة برقم ضريبي تجريبي، وترفض أي فاتورة برقم غيره
+    // (certificate-permissions) — في التجربة فقط نوقّع برقم الشهادة
+    const sandboxVat = dev.zatcaEnv === 'SANDBOX' && dev.zatcaToken ? certificateVat(certificateFromToken(dev.zatcaToken)) : null;
     return {
       deviceKey: dev.zatcaDeviceKey,
       seller: {
-        name: c.name, vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? null,
+        name: c.name, vatNumber: sandboxVat ?? c.vatNumber ?? '', crNumber: c.crNumber ?? null,
         street: branch.street, buildingNumber: branch.buildingNumber, district: branch.district, city: branch.city, postalCode: branch.postalCode,
       },
       backlog: await this.zatca.backlogFor(deviceId),
