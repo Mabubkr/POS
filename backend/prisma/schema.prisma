@@ -1603,3 +1603,28 @@ model Promotion {
 
   @@index([companyId, isActive])
 }
+
+// ما رفضه الخادم من الجهاز (طلب أو حركة نقد): يُحفظ بنصّه كاملًا حتى لا تضيع المبيعة،
+// ويظهر للإدارة لتعيد معالجته بعد إصلاح السبب أو تتجاهله بملاحظة.
+model SyncRejection {
+  id         String    @id @default(uuid()) @db.Uuid
+  companyId  String    @db.Uuid
+  branchId   String    @db.Uuid
+  deviceId   String    @db.Uuid
+  kind       String    // ORDER | CASH
+  refId      String    @db.Uuid // معرّف الطلب أو الحركة على الجهاز
+  orderNumber Int?
+  total      Int?
+  reason     String
+  payload    Json
+  attempts   Int       @default(1)
+  createdAt  DateTime  @default(now())
+  lastAt     DateTime  @default(now())
+  resolvedAt DateTime?
+  resolution String?   // ACCEPTED (قُبل بعد إعادة المعالجة أو من الجهاز) | DISMISSED (تُجوهل)
+  resolvedBy String?
+  note       String?
+
+  @@unique([kind, refId])
+  @@index([companyId, resolvedAt])
+}

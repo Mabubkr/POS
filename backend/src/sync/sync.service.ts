@@ -231,6 +231,7 @@ export class SyncService {
       cashMovements.push(await this.pushCashMovement(device, m, touched));
     }
     for (const t of touched.values()) await this.days.afterOrderChange(device.companyId, device.branchId, t.date, t.added);
+    await this.noteRejections(device, dto, orders, cashMovements).catch(() => undefined);
 
     // حالة مزامنة الجهاز: ما بقي عليه بعد هذه الدفعة (يظهر في لوحة التحكم وعند إقفال الفترة)
     if (dto.pendingTotal !== undefined) {
@@ -298,6 +299,75 @@ export class SyncService {
     const refunded = await this.prisma.order.aggregate({ where: { refundOfId: original.id, status: 'REFUNDED', id: { not: o.id } }, _sum: { total: true } });
     if ((refunded._sum.total ?? 0) + o.total > original.total) return 'refund amount exceeds the original total';
     return null;
+  }
+
+  /**
+   * يحفظ ما رُفض (بنصّه الكامل) حتى لا تضيع المبيعة ويظهر للإدارة، ويُغلق المرفوض سابقًا إن قُبل الآن.
+   */
+  private async noteRejections(
+    device: DeviceContext,
+    dto: SyncPushDto,
+    orders: OrderSyncResult[],
+    cash: { id: string; result: string; reason?: string }[],
+  ) {
+    const items: { kind: 'ORDER' | 'CASH'; id: string; result: string; reason?: string; payload: unknown; orderNumber?: number; total?: number }[] = [
+      ...orders.map((r) => {
+        const o = dto.orders.find((x) => x.id === r.id)!;
+        return { kind: 'ORDER' as const, id: r.id, result: r.result, reason: 'reason' in r ? r.reason : undefined, payload: o, orderNumber: o?.orderNumber, total: o?.total };
+      }),
+      ...cash.map((r) => {
+        const m = (dto.cashMovements ?? []).find((x) => x.id === r.id)!;
+        return { kind: 'CASH' as const, id: r.id, result: r.result, reason: r.reason, payload: m, total: m?.amount };
+      }),
+    ];
+    const rejected = items.filter((x) => x.result === 'rejected' && x.payload);
+    for (const x of rejected) {
+      await this.prisma.syncRejection.upsert({
+        where: { kind_refId: { kind: x.kind, refId: x.id } },
+        create: {
+          companyId: device.companyId, branchId: device.branchId, deviceId: device.deviceId, kind: x.kind, refId: x.id,
+          orderNumber: x.orderNumber ?? null, total: x.total ?? null, reason: x.reason ?? 'rejected',
+          payload: x.payload as Prisma.InputJsonValue,
+        },
+        update: { reason: x.reason ?? 'rejected', payload: x.payload as Prisma.InputJsonValue, attempts: { increment: 1 }, lastAt: new Date() },
+      });
+    }
+    const ok = items.filter((x) => x.result !== 'rejected').map((x) => x.id);
+    if (ok.length) {
+      await this.prisma.syncRejection.updateMany({
+        where: { refId: { in: ok }, resolvedAt: null },
+        data: { resolvedAt: new Date(), resolution: 'ACCEPTED', resolvedBy: 'الجهاز' },
+      });
+    }
+  }
+
+  /**
+   * إعادة معالجة طلب مرفوض بنصّه المحفوظ (بعد إصلاح السبب: إعادة صنف محذوف، تفعيل طريقة دفع…).
+   * يُعالَج كأنه وصل من جهازه الأصلي.
+   */
+  async retryRejection(companyId: string, id: string, by: string) {
+    const r = await this.prisma.syncRejection.findFirst({ where: { id, companyId } });
+    if (!r) return null;
+    if (r.resolvedAt) return { ok: r.resolution === 'ACCEPTED', reason: null, rejection: r };
+    const device = await this.prisma.device.findUnique({ where: { id: r.deviceId }, select: { id: true, branchId: true, branch: { select: { companyId: true } } } });
+    if (!device || device.branch.companyId !== companyId) return { ok: false, reason: 'الجهاز لم يعد موجودًا', rejection: r };
+    const ctx: DeviceContext = { deviceId: device.id, branchId: r.branchId, companyId };
+    const dto: SyncPushDto = r.kind === 'ORDER'
+      ? ({ shifts: [], orders: [r.payload], cashMovements: [] } as unknown as SyncPushDto)
+      : ({ shifts: [], orders: [], cashMovements: [r.payload] } as unknown as SyncPushDto);
+    const cutoff = await this.cutoffOf(companyId, r.branchId);
+    const touched: Touched = new Map();
+    const res = r.kind === 'ORDER'
+      ? await this.pushOrder(ctx, dto.orders[0], cutoff, touched)
+      : await this.pushCashMovement(ctx, dto.cashMovements![0], touched);
+    for (const t of touched.values()) await this.days.afterOrderChange(companyId, r.branchId, t.date, t.added);
+    if (res.result === 'rejected') {
+      const reason = 'reason' in res && res.reason ? res.reason : 'rejected';
+      const updated = await this.prisma.syncRejection.update({ where: { id }, data: { reason, attempts: { increment: 1 }, lastAt: new Date() } });
+      return { ok: false, reason, rejection: updated };
+    }
+    const updated = await this.prisma.syncRejection.update({ where: { id }, data: { resolvedAt: new Date(), resolution: 'ACCEPTED', resolvedBy: by } });
+    return { ok: true, reason: null, rejection: updated };
   }
 
   /** هل يقع هذا الوقت داخل فترة مقفلة لهذا الفرع؟ */

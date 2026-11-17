@@ -33,6 +33,7 @@ class SyncService extends ChangeNotifier {
 
   Timer? _pushTimer;
   Timer? _menuTimer;
+  Timer? _pruneTimer;
   bool _busy = false;
 
   Future<void> start() async {
@@ -44,6 +45,18 @@ class SyncService extends ChangeNotifier {
     await pushNow();
     _pushTimer = Timer.periodic(const Duration(seconds: 15), (_) => pushNow());
     _menuTimer = Timer.periodic(const Duration(minutes: 5), (_) => pullMenu());
+    // تنظيف القديم المُرسل: عند التشغيل ثم كل 12 ساعة
+    _prune();
+    _pruneTimer = Timer.periodic(const Duration(hours: 12), (_) => _prune());
+  }
+
+  Future<void> _prune() async {
+    try {
+      final n = await db.prune();
+      if (n > 0) debugPrint('pruned $n old synced orders');
+    } catch (e) {
+      debugPrint('prune failed: $e');
+    }
   }
 
   /// رقم الفاتورة التالي: تسلسل الجهاز داخل صيغة المنشأة (يعمل بلا إنترنت)
@@ -143,6 +156,7 @@ class SyncService extends ChangeNotifier {
   @override
   void dispose() {
     _pushTimer?.cancel();
+    _pruneTimer?.cancel();
     _menuTimer?.cancel();
     super.dispose();
   }

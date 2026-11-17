@@ -208,6 +208,8 @@ export const AUDIT_ROUTES: AuditRoute[] = [
 
   // الإقفالات
   { method: 'POST', path: '/admin/business-days/:id/close', action: 'day.close', label: 'إقفال يوم عمل يدويًا', entity: 'businessDay', id: pid },
+  { method: 'POST', path: '/admin/sync-rejections/:id/retry', action: 'sync.retry', label: 'إعادة معالجة طلب رفضه الخادم', entity: 'syncRejection', id: pid },
+  { method: 'POST', path: '/admin/sync-rejections/:id/dismiss', action: 'sync.dismiss', label: 'تجاهل طلب رفضه الخادم', entity: 'syncRejection', id: pid },
   { method: 'POST', path: '/admin/periods/close', action: 'period.close', label: 'إقفال فترة محاسبية', entity: 'period', id: rid, meta: (c) => ({ from: c.body?.from, to: c.body?.to, branchId: c.body?.branchId }) },
   { method: 'DELETE', path: '/admin/periods/:id', action: 'period.reopen', label: 'إعادة فتح فترة مقفلة', entity: 'period', id: pid },
 

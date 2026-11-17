@@ -162,6 +162,19 @@ class LocalDb {
     });
   }
 
+  // ───── التنظيف ─────
+
+  /// يحذف ما أُرسل للخادم منذ أكثر من [days] يومًا (الطلبات، حركات النقد، الورديات المغلقة)
+  /// حتى لا تكبر قاعدة الجهاز وتبطؤ (فرع مزدحم يسجّل مئات الآلاف من الطلبات سنويًا).
+  /// غير المُرسل لا يُحذف أبدًا، والمرفوض محفوظ في الخادم ويبقى هنا أيضًا.
+  Future<int> prune({int days = 90}) async {
+    final cut = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final n = await db.delete('orders', where: 'synced = 1 AND created_at < ?', whereArgs: [cut]);
+    await db.delete('cash_movements', where: 'synced IN (1, 2) AND created_at < ?', whereArgs: [cut]);
+    await db.delete('shifts', where: 'synced = 1 AND closed_at IS NOT NULL AND closed_at < ?', whereArgs: [cut]);
+    return n;
+  }
+
   // ───── الطلبات ─────
 
   Future<void> saveOrder(Map<String, dynamic> order) => db.insert(

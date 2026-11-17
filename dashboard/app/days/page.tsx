@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import ScopeFilters, { Scope, emptyScope, scopeQuery } from '../../components/ScopeFilters';
+import SyncRejections from '../../components/SyncRejections';
 import { api, Branch, businessToday, getSession, post, sar } from '../../lib/api';
 
 interface Day {
@@ -79,6 +80,7 @@ export default function DaysPage() {
         {loading && <span className="muted small">جارٍ التحميل…</span>}
       </div>
       <ErrorBox error={error} />
+      <SyncRejections />
 
       <p className="muted small" style={{ marginTop: 0 }}>
         يبدأ يوم العمل {startLabel} وينتهي في الموعد نفسه من اليوم التالي، ووردية الليل كلها تتبع يوم فتحها.
