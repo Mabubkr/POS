@@ -984,3 +984,30 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .of-kinds .chip { cursor: pointer; }
 .of-card tr.dim td { opacity: .55; }
 .of-title { margin: 6px 0 10px; font-size: 15px; }
+
+/* ───── موارد الخادم (لوحة المنصة) ───── */
+.rs-verdict { margin-bottom: 14px; border-inline-start: 4px solid var(--ok); }
+.rs-verdict.rs-act { border-inline-start-color: var(--danger); }
+.rs-verdict.rs-watch { border-inline-start-color: var(--warn); }
+.rs-verdict h3 { margin: 0 0 10px; }
+.rs-advice { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.rs-advice li { display: flex; gap: 10px; align-items: flex-start; }
+.rs-advice li .badge { flex: none; margin-top: 2px; }
+.rs-advice p { margin: 4px 0 0; }
+.rs-todo { color: var(--accent); font-weight: 600; }
+.rs-kpis { margin-bottom: 14px; }
+.rs-meter { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; margin: 6px 0 4px; }
+.rs-meter span { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.rs-meter.rs-warn span { background: var(--warn); }
+.rs-meter.rs-err span { background: var(--danger); }
+.rs-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.rs-chart { margin: 0; }
+.rs-chart figcaption { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.rs-chart svg { width: 100%; height: auto; display: block; direction: ltr; cursor: crosshair; }
+.rs-grid { stroke: var(--border); stroke-width: 1; }
+.rs-tick { fill: var(--faint); font-size: 11px; }
+.rs-limit { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .7; }
+.rs-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.rs-peak { fill: none; stroke: var(--accent); stroke-width: 1; opacity: .35; }
+.rs-cross { stroke: var(--muted); stroke-width: 1; opacity: .5; }
+.rs-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }

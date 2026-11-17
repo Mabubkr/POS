@@ -1673,3 +1673,29 @@ model OrderFlag {
   @@unique([orderId, kind])
   @@index([companyId, createdAt])
 }
+
+// ───────────────────────── موارد الخادم (لوحة المنصة) ─────────────────────────
+/// ملخّص كل 5 دقائق لكل نسخة من الخادم: المعالج والذاكرة والطلبات وقاعدة البيانات والطوابير — يُحذف بعد 35 يومًا
+model ServerMetric {
+  id           String   @id @default(uuid()) @db.Uuid
+  instance     String
+  at           DateTime
+  cpuAvg       Float    // % من المعالج المتاح للخطة
+  cpuMax       Float
+  memMaxMb     Int
+  memLimitMb   Int
+  heapMb       Int
+  loopP99Ms    Float
+  reqCount     Int
+  reqP95Ms     Float?
+  err5xx       Int
+  dbMs         Float?
+  dbConns      Int?
+  dbMaxConns   Int?
+  dbSizeMb     Float?
+  zatcaPending Int
+  postBacklog  Int
+  restarts     Int      @default(0)
+
+  @@index([at])
+}

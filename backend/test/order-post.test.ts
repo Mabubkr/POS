@@ -94,4 +94,14 @@ describe('طابور ما بعد مزامنة الطلب', () => {
     assert.equal(results.filter(Boolean).length, 1);
     assert.equal((await docs(o.id)).length, 1);
   });
+
+  it('ع5: الإرسال للهيئة بالتوازي من نسختين معًا لا يرسل مستندًا مرتين', async () => {
+    for (let i = 0; i < 12; i++) await push(paidOrder(f, s.id));
+    const pending = await c.prisma.zatcaDocument.findMany({ where: { companyId: f.companyId, status: 'PENDING' }, select: { id: true } });
+    assert.ok(pending.length >= 12);
+    await Promise.all([zatca.submitPending(), zatca.submitPending(), zatca.submitPending()]);
+    const after = await c.prisma.zatcaDocument.findMany({ where: { id: { in: pending.map((p) => p.id) } } });
+    assert.ok(after.every((d) => d.status !== 'PENDING'), 'كلها أُرسلت');
+    assert.ok(after.every((d) => d.attempts === 1), `محاولات: ${after.map((d) => d.attempts).join(',')}`);
+  });
 });

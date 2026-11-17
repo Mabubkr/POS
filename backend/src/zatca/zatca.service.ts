@@ -15,6 +15,7 @@ import { DeviceDocInput, isB64Hash, ublFromDevice } from './device-documents';
 import { assembleSigned, CertParts, certificateFromToken, certificateInfo } from './signer';
 
 const PAYMENT_MEANS: Record<string, string> = { CASH: '10', CARD: '48', ONLINE: '30', OTHER: '1' };
+const SUBMIT_BATCH = 200;
 const MAX_ATTEMPTS = 8;
 
 type FullOrder = Prisma.OrderGetPayload<{
@@ -384,13 +385,47 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async submitPending() {
-    const docs = await this.prisma.zatcaDocument.findMany({
-      where: { status: 'PENDING', nextAttemptAt: { lte: new Date() } },
-      orderBy: [{ deviceId: 'asc' }, { icv: 'asc' }],
-      take: 50,
-    });
-    for (const doc of docs) await this.submit(doc);
+  /**
+   * ع5 — الإرسال للهيئة بالتوازي:
+   *  • حجز دفعة بـ FOR UPDATE SKIP LOCKED مع تأجيل موعدها دقيقتين (عقد إيجار): لا ترسل نسختان من الخادم
+   *    نفس المستند، ومستند حُجز ثم توقف الخادم يعود للطابور بعد دقيقتين.
+   *  • أجهزة مختلفة بالتوازي (ZATCA_CONCURRENCY، افتراضيًا 8)، ومستندات الجهاز الواحد بالترتيب (ICV).
+   *  • يكرر الدفعات حتى يفرغ الطابور أو تمضي 15 ثانية.
+   */
+  async submitPending(budgetMs = 15_000) {
+    const until = Date.now() + budgetMs;
+    const concurrency = Math.max(1, Math.min(64, Number(process.env.ZATCA_CONCURRENCY) || 8));
+    let sent = 0;
+    while (Date.now() < until) {
+      const claimed = await this.prisma.$queryRaw<{ id: string }[]>`
+        UPDATE "ZatcaDocument" SET "nextAttemptAt" = now() + interval '2 minutes'
+        WHERE id IN (
+          SELECT id FROM "ZatcaDocument"
+          WHERE status = 'PENDING' AND "nextAttemptAt" <= now()
+          ORDER BY "deviceId", icv
+          LIMIT ${SUBMIT_BATCH}
+          FOR UPDATE SKIP LOCKED)
+        RETURNING id::text`;
+      if (!claimed.length) break;
+      const docs = await this.prisma.zatcaDocument.findMany({
+        where: { id: { in: claimed.map((c) => c.id) } },
+        orderBy: [{ deviceId: 'asc' }, { icv: 'asc' }],
+      });
+      const byDevice = new Map<string, ZatcaDocument[]>();
+      for (const d of docs) byDevice.set(d.deviceId, [...(byDevice.get(d.deviceId) ?? []), d]);
+      const queues = [...byDevice.values()];
+      const worker = async () => {
+        for (let q = queues.shift(); q; q = queues.shift()) {
+          for (const doc of q) {
+            await this.submit(doc).catch((e) => this.log.warn(`zatca ${doc.id}: ${(e as Error).message}`));
+            sent++;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, queues.length) }, worker));
+      if (claimed.length < SUBMIT_BATCH) break;
+    }
+    return sent;
   }
 
   async submit(doc: ZatcaDocument) {

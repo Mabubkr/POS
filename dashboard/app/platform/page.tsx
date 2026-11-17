@@ -13,6 +13,7 @@ import Support from '../../components/platform/Support';
 import Plans from '../../components/platform/Plans';
 import Team from '../../components/platform/Team';
 import Errors from '../../components/platform/Errors';
+import Resources from '../../components/platform/Resources';
 
 /** تبويبات لوحة المنصة، ومن يراها حسب دوره */
 const TABS: { key: string; label: string; icon: string; ability?: string; ownerOnly?: boolean }[] = [
@@ -21,6 +22,7 @@ const TABS: { key: string; label: string; icon: string; ability?: string; ownerO
   { key: 'demo', label: 'طلبات الديمو', icon: 'spark', ability: 'demo' },
   { key: 'contact', label: 'رسائل التواصل', icon: 'mail', ability: 'contact' },
   { key: 'support', label: 'الدعم الفني', icon: 'support', ability: 'support' },
+  { key: 'resources', label: 'موارد الخادم', icon: 'gauge' },
   { key: 'errors', label: 'الأخطاء', icon: 'bug' },
   { key: 'plans', label: 'الباقات', icon: 'tag' },
   { key: 'team', label: 'فريق المنصة', icon: 'team', ability: 'team.manage' },
@@ -103,6 +105,7 @@ function Console() {
             {current === 'demo' && <Demo me={me} onChange={loadBadges} />}
             {current === 'contact' && <Contact me={me} onChange={loadBadges} />}
             {current === 'support' && <Support me={me} onChange={loadBadges} />}
+            {current === 'resources' && <Resources />}
             {current === 'errors' && <Errors me={me} />}
             {current === 'plans' && <Plans me={me} />}
             {current === 'team' && <Team me={me} />}

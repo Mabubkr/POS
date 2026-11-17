@@ -6,6 +6,7 @@ import { syncDiskToDb, uploadsMiddleware } from './storage/files';
 import { dashboardMiddleware } from './storage/dashboard';
 import { ServerErrorFilter } from './platform/errors';
 import { corsOrigins, securityHeaders } from './security-headers';
+import { httpStatsMiddleware } from './platform/resources/http-stats';
 
 /**
  * إعداد التطبيق (مشترك بين التشغيل والاختبارات، حتى تُختبر الإعدادات نفسها التي تعمل على الخادم).
@@ -16,6 +17,8 @@ export async function configureApp(app: NestExpressApplication, opts: { serveDas
   app.set('trust proxy', 1);
   const production = process.env.NODE_ENV === 'production';
   app.use(securityHeaders(production));
+  // أزمنة الطلبات لرسوم «موارد الخادم» في لوحة المنصة
+  app.use(httpStatsMiddleware);
   app.enableCors({ origin: corsOrigins(production) });
   // ملفات الاستيراد الكبيرة (آلاف الصفوف)
   app.useBodyParser('json', { limit: '10mb' });

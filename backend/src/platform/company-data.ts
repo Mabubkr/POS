@@ -10,7 +10,7 @@ import { ZipWriter } from './zip';
  */
 
 /** بيانات المنصة وليست ملكًا للمنشأة */
-const PLATFORM_TABLES = new Set(['PlatformAdmin', 'Plan', 'StoredFile', 'BackupLog', 'ContactMessage', 'DemoRequest', 'ErrorLog']);
+const PLATFORM_TABLES = new Set(['PlatformAdmin', 'Plan', 'StoredFile', 'BackupLog', 'ContactMessage', 'DemoRequest', 'ErrorLog', 'ServerMetric']);
 /** أعمدة سرية لا تخرج في التصدير أبدًا */
 const SECRET_COL = /hash|secret|privatekey|providerkey|token|apikey|password/i;
 
