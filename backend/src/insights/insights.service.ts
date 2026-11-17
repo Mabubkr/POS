@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { businessDateOf, ymd } from '../org/business-day';
 import { aggregateSql, F } from '../reports/engine';
 import { InsightsWatchService } from './watch.service';
+import { FLAG_LABEL, FlagKind } from '../sync/order-checks';
 
 /**
  * التحليلات الذكية: إحصاء على بيانات المنشأة نفسها داخل الخادم، دون أي خدمة خارجية.
@@ -207,6 +208,49 @@ export class InsightsService {
       checked: { cashiers: byUser.filter((r) => r.cur && r.paid >= MIN_ORDERS).length, branches: byBranch.filter((r) => r.cur && r.paid >= MIN_ORDERS).length },
       findings,
     };
+  }
+
+  /** تنبيهات سلامة الطلبات خلال آخر [days] يومًا (المفتوحة فقط، أو الكل) — في نطاق فروع المستخدم */
+  async flags(s: Scope, days: number, onlyOpen: boolean) {
+    const since = new Date(Date.now() - days * 86400_000);
+    const where = {
+      companyId: s.companyId,
+      createdAt: { gte: since },
+      ...(s.branchIds ? { branchId: { in: s.branchIds } } : {}),
+      ...(onlyOpen ? { reviewedAt: null } : {}),
+    };
+    const rows = await this.prisma.orderFlag.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+      include: { order: { select: { id: true, orderNumber: true, invoiceNumber: true, total: true, status: true, createdAt: true } } },
+    });
+    const ids = [...new Set(rows.flatMap((r) => [r.userId, r.reviewedById]).filter((x): x is string => !!x))];
+    const [users, branches, open] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.prisma.branch.findMany({ where: { companyId: s.companyId }, select: { id: true, name: true } }),
+      this.prisma.orderFlag.groupBy({ by: ['kind'], where: { ...where, reviewedAt: null }, _count: true, _sum: { amount: true } }),
+    ]);
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const bName = new Map(branches.map((b) => [b.id, b.name]));
+    return {
+      days,
+      open: open.map((g) => ({ kind: g.kind, label: FLAG_LABEL[g.kind as FlagKind] ?? g.kind, count: g._count, amount: g._sum.amount ?? 0 })),
+      items: rows.map((r) => ({
+        id: r.id, kind: r.kind, label: FLAG_LABEL[r.kind as FlagKind] ?? r.kind, amount: r.amount, text: r.text, createdAt: r.createdAt,
+        branch: bName.get(r.branchId) ?? null, cashier: r.userId ? uName.get(r.userId) ?? null : null,
+        reviewedAt: r.reviewedAt, reviewedBy: r.reviewedById ? uName.get(r.reviewedById) ?? null : null, reviewNote: r.reviewNote,
+        order: r.order,
+      })),
+    };
+  }
+
+  async reviewFlag(s: Scope, id: string, by: string, note: string | null) {
+    const r = await this.prisma.orderFlag.updateMany({
+      where: { id, companyId: s.companyId, ...(s.branchIds ? { branchId: { in: s.branchIds } } : {}) },
+      data: { reviewedAt: new Date(), reviewedById: by, reviewNote: note },
+    });
+    return r.count > 0;
   }
 
   /** هندسة المنيو لآخر [days] يومًا مكتملًا: داخل كل فئة، الشعبية × ربح الوحدة */

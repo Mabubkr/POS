@@ -600,6 +600,7 @@ model Order {
   payments    Payment[]
   zatcaDocuments ZatcaDocument[]
 
+  flags          OrderFlag[]
   @@index([companyId, branchId, createdAt])
   @@index([zatcaStatus])
   @@index([companyId, lateSync])
@@ -1640,4 +1641,28 @@ model SyncRejection {
 
   @@unique([kind, refId])
   @@index([companyId, resolvedAt])
+}
+
+// ───────────────────────── تنبيهات سلامة الطلبات (م4) ─────────────────────────
+/// ما يخالف المنيو أو الصلاحيات في طلب وصل من جهاز: سعر أقل من المنيو، صنف أو إضافة غير موجودة،
+/// خصم أو إلغاء أو مرتجع بموافقة من لا يملك الصلاحية. الطلب يُقبل (البيع تمّ فعلًا) ويُنبَّه عليه.
+model OrderFlag {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  branchId     String    @db.Uuid
+  orderId      String    @db.Uuid
+  userId       String?   @db.Uuid // الكاشير صاحب الطلب
+  kind         String    // PRICE_BELOW_MENU | UNKNOWN_PRODUCT | UNKNOWN_MODIFIER | DISCOUNT_UNAUTHORIZED | DISCOUNT_NO_APPROVER | VOID_UNAUTHORIZED | REFUND_UNAUTHORIZED | UNKNOWN_USER
+  amount       Int       @default(0) // الأثر المالي بالهللة (إن وُجد)
+  text         String
+  detail       Json?
+  createdAt    DateTime  @default(now())
+  reviewedAt   DateTime?
+  reviewedById String?   @db.Uuid
+  reviewNote   String?
+
+  order        Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, kind])
+  @@index([companyId, createdAt])
 }

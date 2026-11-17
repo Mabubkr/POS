@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import Digest from '../../components/Digest';
+import OrderFlags from '../../components/OrderFlags';
 import { BenchmarkView, ChannelsView, FranchiseView, MarginView, SyncView } from '../../components/InsightsMore';
 import { api, sar } from '../../lib/api';
 
@@ -85,6 +86,8 @@ function AnomaliesView() {
         </div>
         {d && <span className="muted small">{d.from} ← {d.to} · فُحص {d.checked.cashiers} كاشيرًا و{d.checked.branches} فرعًا</span>}
       </div>
+      <OrderFlags days={days} />
+      <h3 className="of-title">أنماط غير معتادة لدى الكاشير والفروع</h3>
       <ErrorBox error={error} />
       {!d && !error && <div className="empty">جارٍ التحليل…</div>}
       {d && !d.findings.length && <div className="card empty">لا حالات غير معتادة في هذه الفترة. ✓</div>}
@@ -117,6 +120,7 @@ function AnomaliesView() {
           <li>تُرصد الحالة إذا كانت النسبة أعلى بوضوح (ثلاثة أضعاف التشتت المعتاد وضعف الوسيط على الأقل)، أو ثلاثة أضعاف معدله السابق، أو تجاوزت حدًا واضحًا (إلغاء 5%، مرتجعات 3%، خصم 10%).</li>
           <li>لا تُفحص إلا من لديه 30 طلبًا على الأقل في الفترة، ولا تُرصد حالة بأقل من 3 عمليات، لتجنب التنبيهات العشوائية.</li>
           <li>عجز الصندوق: عجز أكثر من 10 ر.س في ورديتين على الأقل وإجمالي 50 ر.س فأكثر.</li>
+          <li>تنبيهات الطلبات (أعلى الصفحة) تُفحص لحظة وصول كل طلب: سعر أقل من سعر المنيو للفرع ونوع الطلب ومزود التوصيل مع الإضافات، أو صنف أو إضافة غير موجودة، أو خصم أو إلغاء أو مرتجع بموافقة من لا يملك الصلاحية (بصلاحياته الحالية). الأسعار الأعلى من المنيو لا تُنبَّه، والمرتجع يُقارن بطلبه الأصلي.</li>
           <li>«مهمة»: انحراف كبير جدًا، أو أن نصف العمليات على الأقل بموافقة الكاشير نفسه. الحالة مؤشر للمراجعة وليست اتهامًا؛ راجع الطلبات في مركز التقارير قبل أي إجراء.</li>
         </ul>
       </details>

@@ -1,7 +1,12 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { InsightsService, Scope } from './insights.service';
 import { InsightsWatchService } from './watch.service';
+
+class ReviewDto {
+  @IsOptional() @IsString() @MaxLength(500) note?: string;
+}
 
 const days = (v: string | undefined, def: number, allowed: number[]) => (allowed.includes(Number(v)) ? Number(v) : def);
 
@@ -19,6 +24,22 @@ export class InsightsController {
   @Get('anomalies')
   anomalies(@CurrentAdmin() a: AdminContext, @Query('days') d?: string) {
     return this.insights.anomalies(this.scope(a), days(d, 7, [7, 14, 30]));
+  }
+
+  /** م4: طلبات تخالف المنيو أو الصلاحيات (سعر أقل، صنف غير موجود، موافقة بلا صلاحية) */
+  @RequirePermission('insights.view')
+  @Get('flags')
+  flags(@CurrentAdmin() a: AdminContext, @Query('days') d?: string, @Query('open') open?: string) {
+    return this.insights.flags(this.scope(a), days(d, 7, [1, 7, 14, 30, 90]), open !== '0');
+  }
+
+  @RequirePermission('insights.view')
+  @Post('flags/:id/review')
+  @HttpCode(200)
+  async review(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReviewDto) {
+    const ok = await this.insights.reviewFlag(this.scope(a), id, a.userId, dto.note?.trim() || null);
+    if (!ok) throw new NotFoundException();
+    return { ok: true };
   }
 
   @RequirePermission('insights.view')

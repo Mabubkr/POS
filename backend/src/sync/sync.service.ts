@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { certificateFromToken, certificateVat } from '../zatca/signer';
 import { PIN_ITERATIONS } from '../auth/pin';
+import { recordOrderFlags } from './order-checks';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
 import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
@@ -466,6 +467,7 @@ export class SyncService {
         ]);
         await this.zatca.onOrderSynced(o.id, o.zatca); // إشعار دائن عند الإلغاء
         await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
+        await recordOrderFlags(this.prisma, device, o.id, o); // إلغاء بموافقة بلا صلاحية مثلًا
         touch(touched, existing.businessDate, 0);
         return { id: o.id, result: 'accepted' };
       }
@@ -553,6 +555,7 @@ export class SyncService {
       });
       await this.zatca.onOrderSynced(o.id, o.zatca); // إصدار الفاتورة الإلكترونية
       await this.stock.onOrderSynced(o.id); // خصم مكونات الوصفات من المخزون
+      await recordOrderFlags(this.prisma, device, o.id, o); // م4: مخالفة المنيو أو الصلاحيات
       touch(touched, businessDate, 1);
       return { id: o.id, result: 'accepted' };
     } catch (e) {
