@@ -45,6 +45,7 @@ import { hashPassword, hashPin } from '../auth/crypto';
 import { PERMISSION_GROUPS, PERMISSIONS, normalizePermissions } from '../auth/permissions';
 import { hashToken } from '../auth/device-auth.guard';
 import { forgetUser } from '../auth/access';
+import { forgetCutoffs } from '../org/cutoff';
 
 export { PERMISSIONS } from '../auth/permissions';
 
@@ -87,6 +88,8 @@ class BranchDto {
   @IsOptional() @IsString() cashAccount?: string;
   @IsOptional() @IsString() paymentProvider?: string;
   @IsOptional() @IsIn(['ACTIVE', 'SUSPENDED', 'CLOSED']) status?: string;
+  // بداية يوم العمل لهذا الفرع (دقائق بعد منتصف الليل)، null = إعداد المنشأة
+  @IsOptional() @IsInt() @Min(0) @Max(720) dayCutoffMinutes?: number | null;
 }
 
 class DeviceDto {
@@ -155,6 +158,7 @@ export class OrgAdminController {
 
   @Put('company')
   updateCompany(@CurrentAdmin() a: AdminContext, @Body() dto: CompanyDto) {
+    forgetCutoffs(a.companyId);
     return this.prisma.company.update({
       where: { id: a.companyId },
       data: {
@@ -223,6 +227,7 @@ export class OrgAdminController {
     }
     const data = await this.branchData(a, dto, null);
     return this.prisma.$transaction(async (tx) => {
+      forgetCutoffs(a.companyId);
       const b = await tx.branch.create({ data: { ...data, name: dto.name, companyId: a.companyId } });
       await resetOwnership(tx, a.companyId, b.id, b.ownership, b.franchiseeId);
       return b;
@@ -242,6 +247,7 @@ export class OrgAdminController {
       if (sold || history > 1) throw new BadRequestException('للفرع مبيعات: غيّر المالك من «نقل ملكية الفرع» بتاريخ النقل وموافقة الشركة');
     }
     return this.prisma.$transaction(async (tx) => {
+      forgetCutoffs(a.companyId);
       const b = await tx.branch.update({ where: { id }, data });
       if (ownerChanged) await resetOwnership(tx, a.companyId, id, b.ownership, b.franchiseeId);
       return b;

@@ -12,6 +12,7 @@ import { ZatcaService } from '../zatca/zatca.service';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
 import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
+import { branchCutoffs } from '../org/cutoff';
 
 export type OrderSyncResult =
   | { id: string; result: 'accepted' | 'duplicate' }
@@ -26,7 +27,6 @@ export class SyncService {
     private readonly days: BusinessDayService,
   ) {}
 
-  private cutoffCache = new Map<string, { v: number; at: number }>();
   /** بداية يوم العمل للمنشأة (تُحفظ دقيقة واحدة) */
   /** طرق دفع المنشأة (ذاكرة قصيرة: الدفعة الواحدة فيها عشرات الطلبات) */
   private tenderCache = new Map<string, { at: number; list: { id: string; code: string; kind: PaymentMethod }[] }>();
@@ -41,12 +41,9 @@ export class SyncService {
 
   private transferCheck = new Map<string, number>();
 
-  private async cutoffOf(companyId: string) {
-    const c = this.cutoffCache.get(companyId);
-    if (c && Date.now() - c.at < 60_000) return c.v;
-    const v = (await this.prisma.company.findUnique({ where: { id: companyId }, select: { dayCutoffMinutes: true } }))?.dayCutoffMinutes ?? 240;
-    this.cutoffCache.set(companyId, { v, at: Date.now() });
-    return v;
+  /** بداية يوم العمل لفرع الجهاز (إعداد الفرع، وإلا إعداد المنشأة) */
+  private async cutoffOf(companyId: string, branchId: string) {
+    return (await branchCutoffs(this.prisma, companyId)).of(branchId);
   }
 
   /**
@@ -121,7 +118,7 @@ export class SyncService {
         brandName: branch.company.name, // العلامة التجارية
         brandNameEn: branch.company.nameEn,
         branchNameEn: branch.nameEn,
-        dayCutoffMinutes: branch.company.dayCutoffMinutes, // بداية يوم العمل
+        dayCutoffMinutes: branch.dayCutoffMinutes ?? branch.company.dayCutoffMinutes, // بداية يوم العمل (الفرع ثم المنشأة)
         orderTypes: branch.company.orderTypes, // أنواع الطلب المفعّلة، والأول افتراضي
         logoUrl: branch.company.logoUrl,
         vatNumber: sellerOf(branch).vatNumber,
@@ -183,7 +180,7 @@ export class SyncService {
    * فيستطيع الجهاز إعادة المحاولة بأمان عند انقطاع الاتصال.
    */
   async push(device: DeviceContext, dto: SyncPushDto) {
-    const cutoff = await this.cutoffOf(device.companyId);
+    const cutoff = await this.cutoffOf(device.companyId, device.branchId);
     const dayCloses: { date: Date; at: Date }[] = [];
     for (const s of dto.shifts) {
       const owner = await this.prisma.shift.findUnique({

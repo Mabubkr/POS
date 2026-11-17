@@ -600,9 +600,10 @@ export const REPORTS: ReportDef[] = [
         orderBy: [{ date: 'desc' }],
         take: LIMIT,
       });
-      const branches = new Map((await c.prisma.branch.findMany({ where: { companyId: f.companyId }, select: { id: true, name: true, code: true } })).map((b) => [b.id, b]));
-      const bounds = (d: Date) => {
-        const start = new Date(d.getTime() + c.cutoff * 60_000 - 3 * 3600_000);
+      const branches = new Map((await c.prisma.branch.findMany({ where: { companyId: f.companyId }, select: { id: true, name: true, code: true, dayCutoffMinutes: true } })).map((b) => [b.id, b]));
+      const bounds = (d: Date, branchId?: string) => {
+        const cut = (branchId ? branches.get(branchId)?.dayCutoffMinutes : null) ?? c.cutoff;
+        const start = new Date(d.getTime() + cut * 60_000 - 3 * 3600_000);
         return { start, end: new Date(start.getTime() + 86400_000) };
       };
       const sums = await c.prisma.$queryRaw<{ branchId: string; date: Date; sales: bigint; refunds: bigint; petty: bigint }[]>`
@@ -617,7 +618,7 @@ export const REPORTS: ReportDef[] = [
       const sm = new Map(sums.map((s) => [key(s.branchId, s.date), s]));
       const rows = days.map((d) => {
         const s = sm.get(key(d.branchId, d.date));
-        const bd = bounds(d.date);
+        const bd = bounds(d.date, d.branchId);
         const sales = Number(s?.sales ?? 0), refunds = Number(s?.refunds ?? 0);
         return {
           branch: branches.get(d.branchId)?.name, date: d.date.toISOString().slice(0, 10),

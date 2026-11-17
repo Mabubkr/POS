@@ -4,8 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import OwnershipModal from '../../components/OwnershipModal';
 import {
-  API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, REGION_LEVEL, Region, RegionLevel, api, del, post, put, regionTree,
+  API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, REGION_LEVEL, Region, RegionLevel, api, del, getSession, post, put, regionTree,
 } from '../../lib/api';
+
+/** خيارات بداية يوم العمل (دقائق بعد منتصف الليل) */
+const CUTOFFS = [0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720];
+const cutoffText = (m: number) => (m === 0 ? '12:00 منتصف الليل' : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'صباحًا' : 'ظهرًا'}`);
 
 type Tab = 'branches' | 'regions' | 'franchisees';
 
@@ -14,11 +18,14 @@ interface BranchForm {
   regionId: string; ownership: Branch['ownership']; franchiseeId: string;
   city: string; district: string; street: string; buildingNumber: string; postalCode: string;
   costCenter: string; warehouseCode: string; cashAccount: string; paymentProvider: string;
+  /** '' = إعداد المنشأة */
+  dayCutoff: string;
 }
 const emptyBranch: BranchForm = {
   code: '', codeLocked: false, name: '', nameEn: '', address: '', status: 'ACTIVE', regionId: '', ownership: 'OWNED', franchiseeId: '',
   city: '', district: '', street: '', buildingNumber: '', postalCode: '',
   costCenter: '', warehouseCode: '', cashAccount: '', paymentProvider: '',
+  dayCutoff: '',
 };
 
 interface RegionForm { id?: string; code: string; name: string; nameEn: string; parentId: string; level: RegionLevel; sortOrder: string; isActive: boolean }
@@ -50,6 +57,7 @@ const statusBadge = (s: string) => <span className={`badge ${s === 'ACTIVE' ? 'b
 const addressDone = (b: Branch) => !!(b.street && b.buildingNumber && b.postalCode && b.district && b.city);
 
 export default function BranchesPage() {
+  const companyCutoff = getSession()?.company.dayCutoffMinutes ?? null;
   const [tab, setTab] = useState<Tab>('branches');
   const [list, setList] = useState<Branch[]>([]);
   const [regions, setRegions] = useState<Region[]>([]);
@@ -115,6 +123,7 @@ export default function BranchesPage() {
     regionId: b.regionId ?? '', ownership: b.ownership, franchiseeId: b.franchiseeId ?? '',
     city: b.city ?? '', district: b.district ?? '', street: b.street ?? '', buildingNumber: b.buildingNumber ?? '', postalCode: b.postalCode ?? '',
     costCenter: b.costCenter ?? '', warehouseCode: b.warehouseCode ?? '', cashAccount: b.cashAccount ?? '', paymentProvider: b.paymentProvider ?? '',
+    dayCutoff: b.dayCutoffMinutes == null ? '' : String(b.dayCutoffMinutes),
   });
 
   async function saveBranch() {
@@ -127,6 +136,7 @@ export default function BranchesPage() {
       regionId: form.regionId || null, ownership: form.ownership, franchiseeId: form.ownership === 'FRANCHISE' ? form.franchiseeId : null,
       city: t(form.city), district: t(form.district), street: t(form.street), buildingNumber: t(form.buildingNumber), postalCode: t(form.postalCode),
       costCenter: form.costCenter.trim(), warehouseCode: form.warehouseCode.trim(), cashAccount: form.cashAccount.trim(), paymentProvider: form.paymentProvider.trim(),
+      dayCutoffMinutes: form.dayCutoff === '' ? null : Number(form.dayCutoff),
     };
     if (await run(() => (form.id ? put(`/admin/branches/${form.id}`, body) : post('/admin/branches', body)))) setForm(null);
   }
@@ -390,6 +400,15 @@ export default function BranchesPage() {
               <label>الرمز البريدي (5 أرقام)<input dir="ltr" inputMode="numeric" maxLength={5} value={form.postalCode}
                 onChange={(e) => setForm({ ...form, postalCode: e.target.value.replace(/\D/g, '') })} /></label>
             </div>
+
+            <h3>يوم العمل</h3>
+            <label>بداية يوم العمل لهذا الفرع
+              <select value={form.dayCutoff} onChange={(e) => setForm({ ...form, dayCutoff: e.target.value })}>
+                <option value="">حسب إعداد المنشأة{companyCutoff != null ? ` (${cutoffText(companyCutoff)})` : ''}</option>
+                {CUTOFFS.map((m) => <option key={m} value={m}>{cutoffText(m)}</option>)}
+              </select>
+              <span className="muted small">للفروع التي تُغلق متأخرًا أو تعمل 24 ساعة. مبيعات ما بعد منتصف الليل وقبل هذا الوقت تُحسب لليوم السابق. التغيير يسري على الطلبات الجديدة.</span>
+            </label>
 
             <h3>الربط المحاسبي</h3>
             <div className="row-2">

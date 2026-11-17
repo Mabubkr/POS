@@ -214,6 +214,8 @@ export interface Branch {
   warehouseCode: string | null;
   cashAccount: string | null;
   paymentProvider: string | null;
+  /** بداية يوم العمل لهذا الفرع بالدقائق (null = إعداد المنشأة) */
+  dayCutoffMinutes?: number | null;
   status: 'ACTIVE' | 'SUSPENDED' | 'CLOSED';
   region?: { id: string; code: string; name: string } | null;
   franchisee?: { id: string; code: string; name: string } | null;

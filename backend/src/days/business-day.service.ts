@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { businessDateOf, dayBounds, ymd } from '../org/business-day';
 import { rollupDays } from '../reports/rollup';
+import { branchCutoffs } from '../org/cutoff';
 
 export interface DaySnapshot {
   orders: number; sales: number; subtotal: number; vat: number; discount: number;
@@ -214,7 +215,7 @@ export class BusinessDayService {
   }
 
   /** سبب بقاء الأيام المفتوحة دفعة واحدة (نفس قواعد blocker) */
-  async blockers(days: { branchId: string; date: Date; closeRequestedAt: Date | null }[], cutoffMinutes: number, now = new Date()) {
+  async blockers(days: { branchId: string; date: Date; closeRequestedAt: Date | null }[], cutoffOf: (branchId: string) => number, now = new Date()) {
     const out = new Map<string, string | null>();
     if (!days.length) return out;
     const vals = Prisma.join(days.map((x) => Prisma.sql`(${x.branchId}::uuid, ${ymd(x.date)}::date)`));
@@ -228,7 +229,7 @@ export class BusinessDayService {
     ]);
     for (const x of days) {
       const k = `${x.branchId}|${ymd(x.date)}`;
-      const { end } = dayBounds(x.date, cutoffMinutes);
+      const { end } = dayBounds(x.date, cutoffOf(x.branchId));
       const open = openShifts.find((r) => r.b === x.branchId && r.d === ymd(x.date))?.n ?? 0;
       const pend = pending.find((r) => r.branchId === x.branchId)?._count ?? 0;
       out.set(k, !x.closeRequestedAt && now < end ? 'اليوم لم ينتهِ بعد'
@@ -266,7 +267,6 @@ export class BusinessDayService {
         FROM (SELECT DISTINCT "branchId", "businessDate" AS d FROM "Shift" WHERE "openedAt" > now() - interval '3 days') x
         JOIN "Branch" b ON b.id = x."branchId"
         ON CONFLICT ("branchId", date) DO NOTHING`;
-      const cutoffs = new Map<string, number>();
       // كل الأيام المفتوحة على صفحات (يوم عالق لا يحجب ما بعده)
       let cursor: string | undefined;
       for (;;) {
@@ -284,13 +284,9 @@ export class BusinessDayService {
         cursor = open[open.length - 1].id;
         // دفعة واحدة لكل منشأة في الصفحة: أسباب البقاء مفتوحًا، ثم لقطات ما يمكن إقفاله
         for (const companyId of [...new Set(open.map((d) => d.companyId))]) {
-          let cutoff = cutoffs.get(companyId);
-          if (cutoff === undefined) {
-            cutoff = (await this.prisma.company.findUnique({ where: { id: companyId }, select: { dayCutoffMinutes: true } }))?.dayCutoffMinutes ?? 240;
-            cutoffs.set(companyId, cutoff);
-          }
+          const cutoffs = await branchCutoffs(this.prisma, companyId);
           const mine = open.filter((d) => d.companyId === companyId);
-          const waits = await this.blockers(mine, cutoff, now);
+          const waits = await this.blockers(mine, cutoffs.of, now);
           const ready = mine.filter((d) => !waits.get(`${d.branchId}|${ymd(d.date)}`));
           if (!ready.length) continue;
           const snaps = await this.snapshotMany(companyId, ready);
@@ -315,7 +311,7 @@ export class BusinessDayService {
 
   /** للعرض: الأيام في نطاق، مع أرقام حية للمفتوح وسبب بقائه مفتوحًا */
   async list(companyId: string, from: Date, to: Date, branchIds: string[] | null, since?: Record<string, string> | null) {
-    const cutoff = (await this.prisma.company.findUnique({ where: { id: companyId }, select: { dayCutoffMinutes: true } }))?.dayCutoffMinutes ?? 240;
+    const cutoffs = await branchCutoffs(this.prisma, companyId);
     const days = await this.prisma.businessDay.findMany({
       where: {
         companyId, date: { gte: from, lte: to }, ...(branchIds ? { branchId: { in: branchIds } } : {}),
@@ -328,11 +324,11 @@ export class BusinessDayService {
     const openDays = days.filter((d) => d.status !== 'CLOSED');
     const [live, waits] = await Promise.all([
       this.snapshotMany(companyId, openDays),
-      this.blockers(openDays, cutoff),
+      this.blockers(openDays, cutoffs.of),
     ]);
     const rows = days.map((d) => {
       const k = `${d.branchId}|${ymd(d.date)}`;
-      const { start, end } = dayBounds(d.date, cutoff);
+      const { start, end } = dayBounds(d.date, cutoffs.of(d.branchId));
       return {
         id: d.id, branchId: d.branchId, date: ymd(d.date), status: d.status, closedAt: d.closedAt, lateOrders: d.lateOrders,
         dayStart: start, dayEnd: end,
@@ -341,6 +337,6 @@ export class BusinessDayService {
         ...(d.status === 'CLOSED' ? (d.snapshot as unknown as DaySnapshot) : live.get(k)!),
       };
     });
-    return { cutoffMinutes: cutoff, days: rows };
+    return { cutoffMinutes: cutoffs.company, days: rows };
   }
 }

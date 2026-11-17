@@ -171,6 +171,8 @@ model Branch {
   warehouseCode String?  // المستودع (Plant / Storage Location)
   cashAccount   String?  // حساب صندوق الفرع
   paymentProvider String? // مزود أجهزة الشبكة
+  // بداية يوم العمل لهذا الفرع بالدقائق بعد منتصف الليل (null = إعداد المنشأة)
+  dayCutoffMinutes Int?
   status        String   @default("ACTIVE") // ACTIVE | SUSPENDED (موقوف مؤقتًا) | CLOSED — لا يُحذف فرع
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
