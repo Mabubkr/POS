@@ -100,4 +100,14 @@ describe('رمز الكاشير لكل فرع', () => {
     const clash = await user('مكرر', '739164', [f.branchId]);
     assert.equal(clash.s, 400);
   });
+
+  it('البريد المكرر (ولو بحروف مختلفة أو بضغطتين متزامنتين) رسالة واضحة لا خطأ خادم', async () => {
+    const email = `dup.${f.tag}@test.local`;
+    const body = { name: 'بريد', roleId: cashierRole, email, password: 'Secret#123', branchIds: [f.branchId] };
+    const [a, b] = await Promise.all([call('POST', '/admin/users', body, A), call('POST', '/admin/users', body, A)]);
+    assert.deepEqual([a.s, b.s].sort(), [201, 400]);
+    const upper = await call('POST', '/admin/users', { ...body, email: email.toUpperCase() }, A);
+    assert.equal(upper.s, 400);
+    assert.match(upper.j.message, /البريد مستخدم/);
+  });
 });

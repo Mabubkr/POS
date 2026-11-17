@@ -20,7 +20,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { deleteUpload, saveUpload } from '../storage/files';
-import { DeviceType } from '@prisma/client';
+import { DeviceType, Prisma } from '@prisma/client';
 import {
   ArrayMinSize,
   IsArray,
@@ -452,7 +452,7 @@ export class OrgAdminController {
     await this.checkPin(a, dto);
     if (dto.password && (dto.isActive ?? true)) await this.checkUserLimit(a);
     const code = await this.userCode(a, dto.code);
-    const user = await this.prisma.user.create({
+    const user = await emailSafe(() => this.prisma.user.create({
       data: {
         companyId: a.companyId,
         code,
@@ -465,7 +465,7 @@ export class OrgAdminController {
         ...scopeData(dto),
         branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
       },
-    });
+    }));
     await refreshPinKeys(this.prisma, user.id);
     return { id: user.id };
   }
@@ -494,7 +494,7 @@ export class OrgAdminController {
     if (willLogin && !couldLogin) await this.checkUserLimit(a, id);
     // كلمة مرور جديدة أو إيقاف → تنتهي جلساته المفتوحة على كل الأجهزة
     const revoke = !!dto.password || (existing.isActive && dto.isActive === false);
-    await this.prisma.$transaction([
+    await emailSafe(() => this.prisma.$transaction([
       this.prisma.userBranch.deleteMany({ where: { userId: id } }),
       this.prisma.user.update({
         where: { id },
@@ -511,7 +511,7 @@ export class OrgAdminController {
           branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
         },
       }),
-    ]);
+    ]));
     // مفاتيح الرمز لفروعه (تغيّر الرمز أو الفروع)
     await refreshPinKeys(this.prisma, id);
     forgetUser(id);
@@ -602,6 +602,21 @@ export function assertGrantable(a: AdminContext, perms: string[], message?: stri
 export async function assertEmailFree(prisma: PrismaService, email?: string | null, exceptUserId?: string) {
   const e = email?.trim().toLowerCase();
   if (!e) return;
-  const other = await prisma.user.findFirst({ where: { email: e, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) }, select: { id: true } });
-  if (other) throw new BadRequestException('هذا البريد مستخدم لحساب آخر — استخدم بريدًا مختلفًا');
+  // بلا تفريق بين الحروف الكبيرة والصغيرة (حسابات قديمة حُفظت بحروف كبيرة)
+  const other = await prisma.user.findFirst({ where: { email: { equals: e, mode: 'insensitive' }, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) }, select: { id: true } });
+  if (other) throw new BadRequestException(EMAIL_TAKEN);
+}
+
+const EMAIL_TAKEN = 'هذا البريد مستخدم لحساب آخر — استخدم بريدًا مختلفًا';
+
+/** طلبان متزامنان (ضغطتان على «حفظ») يجتازان الفحص معًا: قيد التفرد في القاعدة يرفض الثاني — نعرضه رسالة لا خطأ خادم */
+export async function emailSafe<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('email')) {
+      throw new BadRequestException(EMAIL_TAKEN);
+    }
+    throw e;
+  }
 }
