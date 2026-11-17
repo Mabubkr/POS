@@ -7,6 +7,8 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsObject,
+  Matches,
   IsOptional,
   MaxLength,
   IsString,
@@ -37,6 +39,24 @@ export class SyncPaymentDto {
   @IsOptional() @IsInt() @Min(0) tendered?: number; // النقد المستلم (قبل الباقي)
   @IsOptional() @IsString() reference?: string;
   @IsDateString() createdAt: string;
+}
+
+/** مستند هيئة وقّعه الجهاز لحظة البيع (ح1-4) */
+export class SyncZatcaDocDto {
+  @IsIn(['INVOICE', 'CREDIT_NOTE']) type: string;
+  /** بيانات المستند كما بناها الجهاز (يُتحقق منها في device-documents.ts) */
+  @IsObject() ubl: Record<string, unknown>;
+  @Matches(/^[A-Za-z0-9+/]{43}=$/) hash: string;
+  @IsString() @MaxLength(200) signature: string;
+  @IsDateString() signingTime: string;
+  @IsOptional() @IsString() @MaxLength(2000) qr?: string;
+}
+
+/** توقيع الجهاز لمستند صدر عند الخادم قبل ربطه بمفتاحه */
+export class SyncZatcaSignatureDto {
+  @IsUUID() id: string;
+  @IsString() @MaxLength(200) signature: string;
+  @IsDateString() signingTime: string;
 }
 
 export class SyncOrderDto {
@@ -83,6 +103,10 @@ export class SyncOrderDto {
 
   @IsArray() @ValidateNested({ each: true }) @Type(() => SyncPaymentDto)
   payments: SyncPaymentDto[];
+
+  /** الفاتورة والإشعار الدائن موقّعين على الجهاز (إن كان مربوطًا بمفتاحه) */
+  @IsOptional() @IsArray() @ArrayMaxSize(2) @ValidateNested({ each: true }) @Type(() => SyncZatcaDocDto)
+  zatca?: SyncZatcaDocDto[];
 }
 
 /** إدخال أو إخراج نقد من درج الوردية */
@@ -126,4 +150,8 @@ export class SyncPushDto {
   @IsOptional() @IsInt() @Min(0) pendingTotal?: number;
   /** أقدم طلب معلّق خارج هذه الدفعة (إن وُجد) */
   @IsOptional() @IsDateString() oldestOutsideBatch?: string;
+
+  /** تواقيع الجهاز لمستندات صدرت عند الخادم قبل ربطه بمفتاحه */
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => SyncZatcaSignatureDto)
+  zatcaSignatures?: SyncZatcaSignatureDto[];
 }

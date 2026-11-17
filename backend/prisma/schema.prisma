@@ -726,6 +726,10 @@ model ZatcaDocument {
   response     Json?
   issuedAt     DateTime
   submittedAt  DateTime?
+  /// موقّع على جهاز الكاشير بمفتاحه (الخادم جمّع الملف من توقيع الجهاز ولم يوقّع)
+  signedOnDevice Boolean       @default(false)
+  /// بيانات المستند كما بناها الجهاز ووقّعها (المرجع عند الإرسال)
+  deviceUbl    Json?
   createdAt    DateTime       @default(now())
 
   branch       Branch         @relation(fields: [branchId], references: [id])

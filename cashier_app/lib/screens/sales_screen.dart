@@ -352,7 +352,8 @@ class _SalesScreenState extends State<SalesScreen> {
     };
     final change = payments.fold<int>(0, (s, p) => s + ((p['tendered'] as int?) ?? (p['amount'] as int)) - (p['amount'] as int));
 
-    await widget.sync.db.saveOrder(order); // الحفظ المحلي أولًا — لا ننتظر الشبكة
+    // الحفظ المحلي أولًا — لا ننتظر الشبكة (والفاتورة تُوقَّع على الجهاز إن كان مربوطًا بالهيئة)
+    await widget.sync.saveOrder(order, zatca: 'INVOICE');
     widget.sync.pushNow(); // بدون await: المزامنة في الخلفية
     final tableName = cart.table?.name;
     if (!mounted) return;

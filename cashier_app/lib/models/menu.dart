@@ -1,6 +1,7 @@
 // نسخة محلية من المنيو كما تأتي من /sync/menu
 import '../core/i18n.dart';
 import 'promotions.dart';
+import '../zatca/device_signer.dart';
 
 class Category {
   final String id;
@@ -145,6 +146,8 @@ class StoreInfo {
   final String? invoiceTemplate;
   /// آخر تسلسل فاتورة وصل للخادم من هذا الجهاز (يُكمل منه بعد إعادة التثبيت)
   final int lastInvoiceSeq;
+  /// الجهاز مربوط بالهيئة بمفتاحه: يوقّع فواتيره (null = لا يوقّع)
+  final ZatcaStoreInfo? zatca;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
         brandName = j?['brandName'] ?? j?['companyName'] ?? '',
@@ -159,7 +162,8 @@ class StoreInfo {
         dayCutoffMinutes = j?['dayCutoffMinutes'] ?? 240,
         orderTypes = List<String>.from(j?['orderTypes'] ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY']),
         invoiceTemplate = j?['invoiceTemplate'],
-        lastInvoiceSeq = j?['lastInvoiceSeq'] ?? 0;
+        lastInvoiceSeq = j?['lastInvoiceSeq'] ?? 0,
+        zatca = ZatcaStoreInfo.fromJson(j?['zatca'] as Map<String, dynamic>?);
 }
 
 /// مزود توصيل (هنقرستيشن، جاهز…)

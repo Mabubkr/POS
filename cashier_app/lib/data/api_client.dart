@@ -63,6 +63,7 @@ class ApiClient {
     List<Map<String, dynamic>> cashMovements = const [],
     int? pendingTotal,
     String? oldestOutsideBatch,
+    List<Map<String, dynamic>> zatcaSignatures = const [],
   }) async {
     final r = await http
         .post(_u('/sync/push'),
@@ -73,6 +74,7 @@ class ApiClient {
               if (cashMovements.isNotEmpty) 'cashMovements': cashMovements,
               if (pendingTotal != null) 'pendingTotal': pendingTotal,
               if (oldestOutsideBatch != null) 'oldestOutsideBatch': oldestOutsideBatch,
+              if (zatcaSignatures.isNotEmpty) 'zatcaSignatures': zatcaSignatures,
             }))
         .timeout(_timeout);
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);

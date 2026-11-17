@@ -131,6 +131,7 @@ export class SyncService {
           device: await deviceNumber(this.prisma, device.deviceId, device.branchId),
         }),
         lastInvoiceSeq: (await this.prisma.order.aggregate({ where: { deviceId: device.deviceId }, _max: { invoiceSeq: true } }))._max.invoiceSeq ?? 0,
+        zatca: await this.zatcaForDevice(device.deviceId, branch),
       },
       categories,
       products: products
@@ -179,6 +180,26 @@ export class SyncService {
    * العملية Idempotent: إعادة إرسال نفس الطلب (نفس UUID) لا تُنشئ نسخة ثانية،
    * فيستطيع الجهاز إعادة المحاولة بأمان عند انقطاع الاتصال.
    */
+  /**
+   * توقيع الفواتير على الجهاز (ح1-4): المفتاح العام المسجّل للجهاز (يوقّع الجهاز فقط إن طابق مفتاحه)،
+   * والبائع كما يظهر في الفاتورة، ومستندات قديمة تنتظر توقيعه.
+   */
+  private async zatcaForDevice(deviceId: string, branch: Parameters<typeof sellerOf>[0] & {
+    street: string | null; buildingNumber: string | null; district: string | null; city: string | null; postalCode: string | null;
+  }) {
+    const dev = await this.prisma.device.findUnique({ where: { id: deviceId }, select: { zatcaKeyOnDevice: true, zatcaDeviceKey: true, zatcaStatus: true } });
+    if (!dev?.zatcaKeyOnDevice || !dev.zatcaDeviceKey || dev.zatcaStatus !== 'ACTIVE') return null;
+    const c = sellerOf(branch);
+    return {
+      deviceKey: dev.zatcaDeviceKey,
+      seller: {
+        name: c.name, vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? null,
+        street: branch.street, buildingNumber: branch.buildingNumber, district: branch.district, city: branch.city, postalCode: branch.postalCode,
+      },
+      backlog: await this.zatca.backlogFor(deviceId),
+    };
+  }
+
   async push(device: DeviceContext, dto: SyncPushDto) {
     const cutoff = await this.cutoffOf(device.companyId, device.branchId);
     const dayCloses: { date: Date; at: Date }[] = [];
@@ -229,6 +250,10 @@ export class SyncService {
     const cashMovements: { id: string; result: 'accepted' | 'duplicate' | 'rejected'; reason?: string }[] = [];
     for (const m of dto.cashMovements ?? []) {
       cashMovements.push(await this.pushCashMovement(device, m, touched));
+    }
+    // تواقيع الجهاز للمستندات المعلّقة من قبل ربطه بمفتاحه
+    if (dto.zatcaSignatures?.length) {
+      await this.zatca.acceptBacklogSignatures(device.deviceId, dto.zatcaSignatures).catch(() => 0);
     }
     for (const t of touched.values()) await this.days.afterOrderChange(device.companyId, device.branchId, t.date, t.added);
     await this.noteRejections(device, dto, orders, cashMovements).catch(() => undefined);
@@ -420,7 +445,7 @@ export class SyncService {
             },
           }),
         ]);
-        await this.zatca.onOrderSynced(o.id); // إشعار دائن عند الإلغاء
+        await this.zatca.onOrderSynced(o.id, o.zatca); // إشعار دائن عند الإلغاء
         await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
         touch(touched, existing.businessDate, 0);
         return { id: o.id, result: 'accepted' };
@@ -430,6 +455,8 @@ export class SyncService {
         await this.prisma.order.update({ where: { id: o.id }, data: { deliveredAt: new Date(o.deliveredAt) } });
         return { id: o.id, result: 'accepted' };
       }
+      // إعادة إرسال طلب وصل: قد يحمل مستندًا موقّعًا لم يُحفظ في المرة السابقة
+      if (o.zatca?.length) await this.zatca.onOrderSynced(o.id, o.zatca);
       return { id: o.id, result: 'duplicate' };
     }
 
@@ -505,7 +532,7 @@ export class SyncService {
           payments: { create: pays },
         },
       });
-      await this.zatca.onOrderSynced(o.id); // إصدار الفاتورة الإلكترونية
+      await this.zatca.onOrderSynced(o.id, o.zatca); // إصدار الفاتورة الإلكترونية
       await this.stock.onOrderSynced(o.id); // خصم مكونات الوصفات من المخزون
       touch(touched, businessDate, 1);
       return { id: o.id, result: 'accepted' };

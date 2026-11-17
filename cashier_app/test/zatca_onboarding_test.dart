@@ -93,7 +93,7 @@ class FakeServer {
       expect(_verify(spki!, base64Decode(s['invoiceHash'] as String), sig), isTrue, reason: 'توقيع ${s['type']} بمفتاح الطلب');
       verified.add(s['type'] as String);
     }
-    return {'status': 'ACTIVE', 'certificate': _cert(spki!)};
+    return {'status': 'ACTIVE', 'certificate': _cert(spki!), 'chain': {'icv': 41, 'pih': 'UElILTQx'}};
   }
 }
 
@@ -105,13 +105,17 @@ void main() {
   late DeviceKeyVault vault;
   late FakeServer server;
   DeviceCertificate? saved;
+  (int, String)? chain;
 
   DeviceOnboarding flow() => DeviceOnboarding(
         start: server.start,
         csr: server.csr,
         finish: server.finish,
         vault: vault,
-        saveCertificate: (c) async => saved = c,
+        onLinked: (c, icv, pih) async {
+          saved = c;
+          chain = (icv, pih);
+        },
       );
 
   setUp(() {
@@ -133,6 +137,7 @@ void main() {
     expect(await vault.pending(), isNull);
     expect(saved!.publicKeyDer, server.spki);
     expect(saved!.validTo!.year, 2031);
+    expect(chain, (41, 'UElILTQx'));
     // الشهادة تُحفظ وتُقرأ
     final back = certificateFromKv(jsonEncode(saved!.toJson()))!;
     expect(back.serial, '12345');

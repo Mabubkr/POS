@@ -9,6 +9,7 @@ import '../models/menu.dart';
 import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
 import '../core/i18n.dart';
+import '../zatca/device_signer.dart';
 
 Map<String, String> get _typeLabels => {'DRIVE_THRU': tr('درايف ثرو'), 'DINE_IN': tr('محلي'), 'TAKEAWAY': tr('سفري'), 'DELIVERY': tr('توصيل')};
 Map<String, String> get _methodLabels => {'CASH': tr('نقدًا'), 'CARD': tr('بطاقة'), 'ONLINE': tr('أونلاين'), 'OTHER': tr('أخرى')};
@@ -72,7 +73,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ..['voidedById'] = approver.id
       ..['voidReason'] = reason
       ..['voidedAt'] = DateTime.now().toUtc().toIso8601String();
-    await widget.sync.db.saveOrder(updated);
+    // إشعار دائن موقّع على الجهاز بمبلغ الطلب كاملًا، مرجعه فاتورة الطلب
+    await widget.sync.saveOrder(updated, zatca: 'CREDIT_NOTE', billingReference: invoiceDocNumber(order));
     widget.sync.pushNow();
     await _load();
     if (!mounted) return;
@@ -140,7 +142,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       'items': draft.items,
       'payments': [draft.tender.payment(_uuid.v4(), draft.total, now)],
     };
-    await widget.sync.db.saveOrder(refund);
+    // إشعار دائن موقّع على الجهاز بمبلغ المرتجع، مرجعه فاتورة الطلب الأصلي
+    await widget.sync.saveOrder(refund, zatca: 'CREDIT_NOTE', billingReference: invoiceDocNumber(order));
     widget.sync.pushNow();
     await _load();
     if (!mounted) return;

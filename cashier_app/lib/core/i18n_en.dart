@@ -283,4 +283,6 @@ const enStrings = <String, String>{
   'تعذّر الربط — حاول مرة أخرى': 'Linking failed — please try again',
   'الجهاز مربوط بالهيئة لكن مفتاح التوقيع غير موجود على هذا الجهاز (إعادة تثبيت أو جهاز بديل). أعد الربط برمز OTP جديد.': 'This device is linked to ZATCA but its signing key is not on this device (reinstall or replacement). Link again with a new OTP.',
   'مفتاح التوقيع محفوظ على هذا الجهاز فقط': 'The signing key is stored on this device only',
+  'يوجد {0} عملية لم تُرسل للخادم بعد — تأكد من الاتصال وانتظر المزامنة ثم أعد المحاولة': '{0} transactions have not reached the server yet — check the connection, wait for sync, then try again',
+  'تعذّر توقيع الفاتورة على الجهاز: {0}': 'Could not sign the invoice on this device: {0}',
 };

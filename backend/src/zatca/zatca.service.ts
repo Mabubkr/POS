@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createPublicKey, randomUUID, verify } from 'crypto';
 import { Prisma, ZatcaDocType, ZatcaDocument } from '@prisma/client';
 import { sellerOf } from '../org/seller';
 import { ownerAt } from '../org/ownership';
@@ -11,6 +11,8 @@ import {
   DirectProvider, HttpProviderAdapter, NotReadyError, SimulationProvider, ZatcaProvider,
 } from './providers';
 import { onboardDevice } from './onboarding';
+import { DeviceDocInput, isB64Hash, ublFromDevice } from './device-documents';
+import { assembleSigned, CertParts, certificateFromToken, certificateInfo } from './signer';
 
 const PAYMENT_MEANS: Record<string, string> = { CASH: '10', CARD: '48', ONLINE: '30', OTHER: '1' };
 const MAX_ATTEMPTS = 8;
@@ -42,12 +44,180 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** يُستدعى بعد مزامنة طلب: يصدر الفاتورة، والإشعار الدائن إن أُلغي الطلب. لا يرمي أخطاء. */
-  async onOrderSynced(orderId: string) {
+  async onOrderSynced(orderId: string, deviceDocs?: DeviceDocInput[]) {
     try {
+      if (deviceDocs?.length) await this.acceptDeviceDocuments(orderId, deviceDocs);
       await this.ensureDocuments(orderId);
     } catch (e) {
       this.log.warn(`order ${orderId}: ${(e as Error).message} (will retry)`);
     }
+  }
+
+  // ───── المستندات الموقّعة على جهاز الكاشير (ح1-4) ─────
+
+  /** شهادة الجهاز الحالية (عامة) ومفتاحه العام */
+  private deviceCert(device: { zatcaToken: string | null }): CertParts | null {
+    if (!device.zatcaToken) return null;
+    const certificateBase64 = certificateFromToken(device.zatcaToken);
+    const info = certificateInfo(certificateBase64);
+    return { certificateBase64, issuer: info.issuer, serial: info.serial, publicKeyDer: Buffer.from(info.publicKeyDer), signature: info.signature };
+  }
+
+  /**
+   * يستلم ما وقّعه الجهاز: يعيد بناء الشكل القانوني من بيانات الجهاز، ويتحقق من التجزئة والتوقيع
+   * ومطابقة المبالغ للطلب ورمز QR المطبوع، ثم يجمّع الملف الموقّع ويضعه في طابور الإرسال.
+   * مستند لا يجتاز التحقق يُسجَّل «فشل» بسببه (لا يُرسل للهيئة) ليُراجع.
+   */
+  async acceptDeviceDocuments(orderId: string, docs: DeviceDocInput[]) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { id: true, companyId: true, branchId: true, deviceId: true, status: true, total: true, vatAmount: true },
+    });
+    if (!order) return;
+    const device = await this.prisma.device.findUniqueOrThrow({ where: { id: order.deviceId } });
+    if (!device.zatcaKeyOnDevice || !device.zatcaDeviceKey) {
+      this.log.warn(`order ${orderId}: device ${device.id} sent signed documents but is not linked with an on-device key`);
+      return;
+    }
+    const key = createPublicKey({ key: Buffer.from(device.zatcaDeviceKey, 'base64'), format: 'der', type: 'spki' });
+    const cert = this.deviceCert(device);
+    if (!cert) return;
+
+    for (const d of docs) {
+      const allowed = d.type === 'INVOICE' ? ['PAID', 'VOIDED'] : d.type === 'CREDIT_NOTE' ? ['VOIDED', 'REFUNDED'] : [];
+      if (!allowed.includes(order.status)) continue;
+      const exists = await this.prisma.zatcaDocument.findUnique({ where: { orderId_type: { orderId, type: d.type as ZatcaDocType } } });
+      if (exists) continue;
+
+      const problems: string[] = [];
+      let ubl: UblDocument;
+      try {
+        ubl = ublFromDevice(d.ubl);
+      } catch (e) {
+        this.log.warn(`order ${orderId}: ${(e as Error).message}`);
+        continue; // لا يمكن حفظ مستند بلا بيانات صالحة
+      }
+      if (ubl.type !== d.type) problems.push('نوع المستند لا يطابق بياناته');
+      const canonical = buildCanonicalXml(ubl);
+      const hash = hashXml(canonical);
+      if (!isB64Hash(d.hash) || hash !== d.hash) problems.push('تجزئة المستند على الخادم لا تطابق ما وقّعه الجهاز');
+      let validSig = false;
+      try {
+        validSig = verify('sha256', Buffer.from(d.hash, 'base64'), key, Buffer.from(d.signature, 'base64'));
+      } catch {
+        validSig = false;
+      }
+      if (!validSig) problems.push('توقيع الجهاز غير صالح لمفتاحه المسجّل');
+      if (ubl.total !== order.total || ubl.vatAmount !== order.vatAmount) problems.push('مبالغ المستند لا تطابق الطلب');
+      const signingTime = new Date(d.signingTime);
+      if (Number.isNaN(signingTime.getTime())) problems.push('وقت التوقيع غير صالح');
+
+      const signed = problems.length ? null : assembleSigned(ubl, hash, d.signature, cert, signingTime);
+      if (signed && d.qr && signed.qr !== d.qr) problems.push('رمز QR المطبوع لا يطابق المستند الموقّع');
+
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.zatcaDocument.create({
+            data: {
+              id: ubl.uuid,
+              companyId: order.companyId,
+              branchId: order.branchId,
+              deviceId: order.deviceId,
+              orderId,
+              type: d.type as ZatcaDocType,
+              number: ubl.number,
+              icv: ubl.icv,
+              hash: d.hash,
+              previousHash: ubl.previousHash,
+              xml: signed && !problems.length ? signed.xml : finalXml(canonical),
+              qrCode: d.qr ?? signed?.qr ?? null,
+              total: ubl.total,
+              vatAmount: ubl.vatAmount,
+              issuedAt: ubl.issuedAt,
+              signedOnDevice: true,
+              deviceUbl: d.ubl as Prisma.InputJsonValue,
+              ...(problems.length ? { status: 'FAILED' as const, lastError: problems.join(' | ') } : {}),
+            },
+          });
+          // عدّاد الجهاز وسلسلته على الخادم تتبع آخر ما وقّعه الجهاز (للعرض والمراجعة)
+          await tx.$executeRaw`
+            UPDATE "Device" SET
+              "lastInvoiceHash" = CASE WHEN ${ubl.icv} >= "invoiceCounter" THEN ${d.hash} ELSE "lastInvoiceHash" END,
+              "invoiceCounter" = GREATEST("invoiceCounter", ${ubl.icv})
+            WHERE id = ${order.deviceId}::uuid`;
+        });
+      } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+          this.log.warn(`order ${orderId}: duplicate device document (uuid or ICV ${ubl.icv})`);
+          continue;
+        }
+        throw e;
+      }
+      if (problems.length) this.log.warn(`order ${orderId}: device document rejected: ${problems.join(' | ')}`);
+    }
+  }
+
+  /** مستندات صدرت عند الخادم قبل ربط الجهاز بمفتاحه ولم تُرسل: يوقّع الجهاز تجزئاتها (تصله مع المنيو) */
+  async backlogFor(deviceId: string) {
+    const docs = await this.prisma.zatcaDocument.findMany({
+      where: { deviceId, signedOnDevice: false, status: 'PENDING' },
+      orderBy: { icv: 'asc' },
+      select: { id: true, hash: true },
+      take: 200,
+    });
+    return docs;
+  }
+
+  /** تواقيع الجهاز على مستندات الخادم المعلّقة: يتحقق منها ويجمّع الملف الموقّع */
+  async acceptBacklogSignatures(deviceId: string, sigs: { id: string; signature: string; signingTime: string }[]) {
+    const device = await this.prisma.device.findUniqueOrThrow({ where: { id: deviceId } });
+    if (!device.zatcaKeyOnDevice || !device.zatcaDeviceKey) return 0;
+    const key = createPublicKey({ key: Buffer.from(device.zatcaDeviceKey, 'base64'), format: 'der', type: 'spki' });
+    const cert = this.deviceCert(device);
+    if (!cert) return 0;
+    let n = 0;
+    for (const s of sigs) {
+      const doc = await this.prisma.zatcaDocument.findFirst({ where: { id: s.id, deviceId, signedOnDevice: false, status: 'PENDING' } });
+      if (!doc) continue;
+      let ok = false;
+      try {
+        ok = verify('sha256', Buffer.from(doc.hash, 'base64'), key, Buffer.from(s.signature, 'base64'));
+      } catch {
+        ok = false;
+      }
+      const time = new Date(s.signingTime);
+      if (!ok || Number.isNaN(time.getTime())) continue;
+      const ubl = await this.ublOf(doc);
+      if (hashXml(buildCanonicalXml(ubl)) !== doc.hash) {
+        await this.prisma.zatcaDocument.update({ where: { id: doc.id }, data: { lastError: 'تغيّرت بيانات الطلب بعد إصدار المستند' } });
+        continue;
+      }
+      const signed = assembleSigned(ubl, doc.hash, s.signature, cert, time);
+      await this.prisma.zatcaDocument.update({
+        where: { id: doc.id },
+        data: { xml: signed.xml, qrCode: signed.qr, signedOnDevice: true, lastError: null, nextAttemptAt: new Date() },
+      });
+      n++;
+    }
+    return n;
+  }
+
+  /** بيانات المستند كما صدر: من لقطة الجهاز إن وقّعه الجهاز، وإلا من الطلب */
+  private async ublOf(doc: ZatcaDocument): Promise<UblDocument> {
+    if (doc.deviceUbl) return ublFromDevice(doc.deviceUbl);
+    const order = await this.atSaleOwner(await this.prisma.order.findUniqueOrThrow({
+      where: { id: doc.orderId },
+      include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
+    }));
+    const original = doc.type !== 'INVOICE'
+      ? await this.prisma.zatcaDocument.findUnique({ where: { orderId_type: { orderId: order.refundOfId ?? doc.orderId, type: 'INVOICE' } } })
+      : null;
+    return {
+      ...this.toUbl(order, doc.type, doc.icv, doc.previousHash, original?.number),
+      uuid: doc.id,
+      number: doc.number,
+      issuedAt: doc.issuedAt,
+    };
   }
 
   private async ensureDocuments(orderId: string) {
@@ -57,6 +227,9 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     }).then((o) => (o ? this.atSaleOwner(o) : o));
     if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED' && order.status !== 'REFUNDED')) return;
     if (order.branch.company.zatcaMode === 'OFF') return;
+    // الجهاز المربوط بمفتاحه يصدر مستنداته ويوقّعها بنفسه (سلسلة العدّاد ملكه): الخادم لا يصدر له
+    const dev = await this.prisma.device.findUnique({ where: { id: order.deviceId }, select: { zatcaKeyOnDevice: true } });
+    if (dev?.zatcaKeyOnDevice) return;
 
     // المرتجع: إشعار دائن بمبلغ المرتجع فقط، مرجعه فاتورة الطلب الأصلي
     if (order.status === 'REFUNDED') {
@@ -225,15 +398,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     const provider = this.providers[company.zatcaMode] ?? this.providers.SIMULATION;
     const device = await this.prisma.device.findUniqueOrThrow({ where: { id: doc.deviceId } });
     // نعيد بناء بيانات المستند كما صدر (نفس الرقم والـ UUID والتاريخ)
-    const original = doc.type !== 'INVOICE'
-      ? await this.prisma.zatcaDocument.findUnique({ where: { orderId_type: { orderId: order.refundOfId ?? doc.orderId, type: 'INVOICE' } } })
-      : null;
-    const ubl: UblDocument = {
-      ...this.toUbl(order, doc.type, doc.icv, doc.previousHash, original?.number),
-      uuid: doc.id,
-      number: doc.number,
-      issuedAt: doc.issuedAt,
-    };
+    const ubl = await this.ublOf(doc);
     try {
       const res = await provider.submit({ doc, ubl, device, company });
       await this.prisma.zatcaDocument.update({

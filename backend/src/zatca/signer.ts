@@ -92,14 +92,31 @@ export interface SignedDocument {
 }
 
 export function signDocument(d: UblDocument, creds: SigningCredentials, signingTime = new Date()): SignedDocument {
-  const canonical = buildCanonicalXml(d);
-  const invoiceHash = hashXml(canonical);
-
+  const invoiceHash = hashXml(buildCanonicalXml(d));
   const key = createPrivateKey(creds.privateKeyPem);
   const signatureValue = createSign('sha256').update(Buffer.from(invoiceHash, 'base64')).sign(key, 'base64');
-
   const cert = certificateInfo(creds.certificateBase64);
-  const certHash = hexB64(creds.certificateBase64);
+  return assembleSigned(d, invoiceHash, signatureValue, {
+    certificateBase64: creds.certificateBase64, issuer: cert.issuer, serial: cert.serial,
+    publicKeyDer: Buffer.from(cert.publicKeyDer), signature: cert.signature,
+  }, signingTime);
+}
+
+/** بيانات الشهادة العامة اللازمة لتجميع المستند الموقّع ورمز QR */
+export interface CertParts {
+  certificateBase64: string;
+  issuer: string;
+  serial: string;
+  publicKeyDer: Buffer;
+  signature: Buffer;
+}
+
+/**
+ * يجمّع المستند الموقّع من توقيع جاهز: يستعمله الخادم لتوقيع الخادم، ولتجميع ما وقّعه جهاز الكاشير
+ * (الجهاز يرسل التوقيع ووقته، والملف الناتج مطابق بايتًا ببايت لما بناه الجهاز — signer.dart).
+ */
+export function assembleSigned(d: UblDocument, invoiceHash: string, signatureValue: string, cert: CertParts, signingTime: Date): SignedDocument {
+  const certHash = hexB64(cert.certificateBase64);
   const time = signingTime.toISOString().slice(0, 19);
   const propsHash = hexB64(signedProperties(time, certHash, cert.issuer, cert.serial, true));
 
@@ -136,7 +153,7 @@ export function signDocument(d: UblDocument, creds: SigningCredentials, signingT
     `</ds:Reference>` +
     `</ds:SignedInfo>` +
     `<ds:SignatureValue>${signatureValue}</ds:SignatureValue>` +
-    `<ds:KeyInfo><ds:X509Data><ds:X509Certificate>${creds.certificateBase64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>` +
+    `<ds:KeyInfo><ds:X509Data><ds:X509Certificate>${cert.certificateBase64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>` +
     `<ds:Object><xades:QualifyingProperties xmlns:xades="${NS_XADES}" Target="signature">` +
     signedProperties(time, certHash, cert.issuer, cert.serial, false) +
     `</xades:QualifyingProperties></ds:Object>` +

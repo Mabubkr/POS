@@ -75,15 +75,15 @@ class DeviceOnboarding {
   final OnboardCall csr;
   final OnboardCall finish;
   final DeviceKeyVault vault;
-  /// حفظ شهادة الإنتاج على الجهاز (عامة — ليست سرية)
-  final Future<void> Function(DeviceCertificate) saveCertificate;
+  /// بعد الربط: حفظ شهادة الإنتاج (عامة — ليست سرية) وموضع السلسلة الذي يكمل منه الجهاز
+  final Future<void> Function(DeviceCertificate cert, int icv, String pih) onLinked;
 
   DeviceOnboarding({
     required this.start,
     required this.csr,
     required this.finish,
     required this.vault,
-    required this.saveCertificate,
+    required this.onLinked,
   });
 
   /// [onStep] يُستدعى عند بدء كل مرحلة (لعرض التقدم). أخطاء الشبكة/الخادم تُرمى كما هي.
@@ -134,8 +134,9 @@ class DeviceOnboarding {
         await vault.discardPending();
         return OnboardOutcome.failure(tr('شهادة الإنتاج لا تطابق مفتاح الجهاز'));
       }
+      final chain = f['chain'] as Map<String, dynamic>? ?? const {};
       await vault.promote();
-      await saveCertificate(cert);
+      await onLinked(cert, (chain['icv'] as num?)?.toInt() ?? 0, chain['pih'] as String? ?? initialPih);
       return OnboardOutcome.success(cert);
     } catch (_) {
       if (pendingCreated) await vault.discardPending();

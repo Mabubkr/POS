@@ -8,6 +8,8 @@ import '../data/api_client.dart';
 import '../data/local_db.dart';
 import '../models/menu.dart';
 import '../core/i18n.dart';
+import '../zatca/device_signer.dart';
+import '../zatca/key_store.dart';
 
 enum SyncState { online, offline, syncing }
 
@@ -27,6 +29,22 @@ class SyncService extends ChangeNotifier {
   int pending = 0;
   DateTime? lastSync;
   Menu? menu;
+
+  /// توقيع الفواتير على الجهاز (إن كان مربوطًا بالهيئة بمفتاحه)
+  late final DeviceInvoiceSigner zatcaSigner = DeviceInvoiceSigner(db, DeviceKeyVault(SecureSecretStore(), api.config.deviceId), api.config.deviceId);
+
+  /// حفظ الطلب: إن كان الجهاز مربوطًا بمفتاحه يُوقَّع مستند [zatca] (INVOICE أو CREDIT_NOTE)
+  /// ويُحفظ معه. التوقيع لا يوقف البيع أبدًا: أي خطأ فيه يُسجَّل والطلب يُحفظ عاديًا.
+  Future<void> saveOrder(Map<String, dynamic> order, {String? zatca, String? billingReference}) async {
+    if (zatca != null) {
+      try {
+        if (await zatcaSigner.signAndSave(order, type: zatca, info: menu?.store.zatca, billingReference: billingReference)) return;
+      } catch (e, st) {
+        ErrorReporter.add(tr('تعذّر توقيع الفاتورة على الجهاز: {0}', [e]), st, screen: 'zatca');
+      }
+    }
+    await db.saveOrder(order);
+  }
 
   /// شعار المنشأة محفوظ محليًا (يظهر بدون إنترنت، ويُطبع في الفاتورة)
   Uint8List? logo;
@@ -117,13 +135,21 @@ class SyncService extends ChangeNotifier {
       }
       // نرسل دائمًا (حتى بدون طلبات): الخادم يعرف بذلك أن الجهاز متصل وأنه لا يحمل مبيعات غير مرسلة.
       // هذا ما يسمح بإقفال الشهر بثقة.
+      var backlog = const <Map<String, dynamic>>[];
+      try {
+        backlog = await zatcaSigner.signBacklog(menu?.store.zatca);
+      } catch (e) {
+        debugPrint('zatca backlog signing failed: $e');
+      }
       final res = await api.push(
         shifts: shifts,
         orders: orders,
         cashMovements: moves,
         pendingTotal: status.total,
         oldestOutsideBatch: status.oldestOutsideBatch,
+        zatcaSignatures: backlog,
       );
+      zatcaSigner.markBacklogSent(backlog.map((b) => b['id'] as String));
       {
         await db.markShiftsSynced(shifts.map((s) => s['id'] as String).toList());
         for (final r in res['orders'] as List) {

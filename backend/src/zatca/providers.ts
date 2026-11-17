@@ -47,9 +47,8 @@ export class SimulationProvider implements ZatcaProvider {
 export class DirectProvider implements ZatcaProvider {
   async submit({ doc, ubl: original, device }: SubmitContext): Promise<SubmitResult> {
     let ubl = original;
-    if (device.zatcaStatus === 'ACTIVE' && device.zatcaKeyOnDevice) {
-      // الجهاز يوقّع فواتيره بمفتاحه — استلام المستندات الموقّعة من الجهاز في الخطوة التالية (ح1-4)
-      throw new NotReadyError(`الجهاز "${device.name}" مربوط بمفتاح على الجهاز — إرسال فواتيره الموقّعة يُفعَّل مع تحديث الكاشير القادم`);
+    if (doc.signedOnDevice || device.zatcaKeyOnDevice) {
+      return reportDeviceSigned(doc, device);
     }
     if (device.zatcaStatus !== 'ACTIVE' || !device.zatcaToken || !device.zatcaSecret || !device.zatcaPrivateKey) {
       throw new NotReadyError(`الجهاز "${device.name}" غير مربوط بمنصة فاتورة بعد — اربطه من صفحة الفوترة الإلكترونية`);
@@ -92,6 +91,33 @@ export class DirectProvider implements ZatcaProvider {
       qrCode: signed.qr,
     };
   }
+}
+
+/**
+ * مستند وقّعه جهاز الكاشير بمفتاحه: الملف جاهز (جمّعه الخادم من توقيع الجهاز) — يُرسل كما هو.
+ * مستند صدر عند الخادم ولم يوقّعه الجهاز بعد ينتظر توقيعه (يصله مع المنيو التالي).
+ */
+async function reportDeviceSigned(doc: ZatcaDocument, device: Device): Promise<SubmitResult> {
+  if (device.zatcaStatus !== 'ACTIVE' || !device.zatcaToken || !device.zatcaSecret) {
+    throw new NotReadyError(`الجهاز "${device.name}" غير مربوط بمنصة فاتورة — أعد ربطه من الكاشير`);
+  }
+  if (!doc.signedOnDevice) {
+    throw new NotReadyError(`بانتظار توقيع الجهاز "${device.name}" لهذا المستند (يتم تلقائيًا عند اتصاله)`);
+  }
+  if (device.zatcaCsidExpires && device.zatcaCsidExpires < new Date()) {
+    throw new NotReadyError(`انتهت شهادة الجهاز "${device.name}" — أعد ربطه`);
+  }
+  const api = new FatooraApi((device.zatcaEnv as ZatcaEnv) ?? 'SANDBOX');
+  const { status, body } = await api.report(
+    { binarySecurityToken: device.zatcaToken, secret: open(device.zatcaSecret) },
+    { invoiceHash: doc.hash, uuid: doc.id, xml: doc.xml },
+  );
+  const m = messages(body);
+  const reported = body?.reportingStatus === 'REPORTED';
+  return {
+    status: !reported || status === 400 ? 'REJECTED' : status === 202 || m.warnings.length ? 'WARNING' : 'REPORTED',
+    response: { env: device.zatcaEnv, signedOnDevice: true, httpStatus: status, ...m, raw: JSON.parse(JSON.stringify(body ?? null)) },
+  };
 }
 
 // ───────────── 3) مزوّد وسيط معتمد ─────────────

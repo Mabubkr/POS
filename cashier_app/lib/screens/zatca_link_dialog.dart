@@ -10,6 +10,7 @@ import '../data/api_client.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import '../zatca/key_store.dart';
+import '../zatca/device_signer.dart';
 import '../zatca/onboarding.dart';
 
 /// حالة ربط هذا الجهاز بالهيئة، كما يعيدها الخادم
@@ -123,6 +124,14 @@ class _ZatcaLinkDialogState extends State<ZatcaLinkDialog> {
       _pin.clear();
       return;
     }
+    // الطلبات قبل الربط يصدر الخادم مستنداتها: يجب أن تصله قبل أن يبدأ الجهاز سلسلته
+    await widget.sync.pushNow();
+    final waiting = await widget.sync.db.pendingCount();
+    if (waiting > 0) {
+      setState(() => _error = tr('يوجد {0} عملية لم تُرسل للخادم بعد — تأكد من الاتصال وانتظر المزامنة ثم أعد المحاولة', [waiting]));
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -136,7 +145,10 @@ class _ZatcaLinkDialogState extends State<ZatcaLinkDialog> {
         csr: (b) => api.zatcaOnboardStep('csr', b),
         finish: (b) => api.zatcaOnboardStep('finish', b),
         vault: _vault,
-        saveCertificate: (c) => db.set(certificateKvKey(api.config.deviceId), jsonEncode(c.toJson())),
+        onLinked: (c, icv, pih) async {
+          await db.set(certificateKvKey(api.config.deviceId), jsonEncode(c.toJson()));
+          await db.set(chainKvKey(api.config.deviceId), jsonEncode(ChainState(icv, pih).toJson()));
+        },
       );
       final r = await flow.run(
         userId: u.id,
@@ -148,6 +160,9 @@ class _ZatcaLinkDialogState extends State<ZatcaLinkDialog> {
       );
       if (!mounted) return;
       if (r.ok) {
+        // من الآن يوقّع الجهاز فواتيره: نقرأ المفتاح والشهادة ونحدّث بيانات المنيو
+        await widget.sync.zatcaSigner.reload();
+        await widget.sync.pullMenu();
         await _refresh();
         if (!mounted) return;
         setState(() {

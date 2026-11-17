@@ -7,6 +7,7 @@ import { Credentials, FatooraApi, FatooraError, describe } from './fatoora-api';
 import { onboardingContext, Step } from './onboarding';
 import { open, seal } from './secret-box';
 import { certificateFromToken, certificateInfo } from './signer';
+import { INITIAL_PIH } from './ubl';
 
 /**
  * ربط الجهاز بالهيئة والمفتاح الخاص على جهاز الكاشير (معايير الأمان 1.2):
@@ -137,7 +138,7 @@ export async function finishDeviceOnboarding(prisma: PrismaService, companyId: s
       throw new Error('شهادة الإنتاج الصادرة لا تطابق مفتاح الجهاز');
     }
     log.push({ step: 'شهادة الإنتاج (Production CSID)', ok: true, detail: `صالحة حتى ${cert.validTo.slice(0, 10)}` });
-    await save({
+    const updated = await save({
       zatcaStatus: 'ACTIVE',
       zatcaEnv: env,
       zatcaToken: production.binarySecurityToken,
@@ -150,7 +151,9 @@ export async function finishDeviceOnboarding(prisma: PrismaService, companyId: s
       zatcaPrivateKey: null, // لا مفتاح عند الخادم بعد اليوم
       zatcaLog: log as unknown as Prisma.InputJsonValue,
     });
-    return { status: 'ACTIVE' as const, certificate: cert, log };
+    // سلسلة الفواتير: الجهاز يكمل من آخر مستند صدر لهذا الجهاز (العدّاد ملكه من الآن)
+    const chain = { icv: updated.invoiceCounter, pih: updated.lastInvoiceHash ?? INITIAL_PIH };
+    return { status: 'ACTIVE' as const, certificate: cert, chain, log };
   } catch (e) {
     const error = message(e);
     log.push({ step: 'توقف الربط', ok: false, detail: error });

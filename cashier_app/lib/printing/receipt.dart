@@ -10,6 +10,7 @@ import '../models/menu.dart';
 import '../core/i18n.dart';
 import 'escpos.dart';
 import 'zatca_qr.dart';
+import '../zatca/device_signer.dart';
 
 const _typeLabels = {'DRIVE_THRU': 'درايف ثرو Drive-thru', 'DINE_IN': 'محلي Dine-in', 'TAKEAWAY': 'سفري Takeaway', 'DELIVERY': 'توصيل Delivery'};
 const _methodLabels = {'CASH': 'نقدًا', 'CARD': 'بطاقة', 'ONLINE': 'أونلاين', 'OTHER': 'أخرى'};
@@ -58,7 +59,8 @@ class ReceiptView extends StatelessWidget {
   Widget build(BuildContext context) {
     final created = DateTime.parse(order['createdAt']).toLocal();
     final date = '${created.year}-${_2(created.month)}-${_2(created.day)}  ${_2(created.hour)}:${_2(created.minute)}';
-    final qr = zatcaQr(
+    // المرحلة الثانية: QR الموقّع على الجهاز (الوسوم 1–9)، وإلا رمز المرحلة الأولى (1–5)
+    final qr = signedQrFor(order) ?? zatcaQr(
       sellerName: store.companyName,
       vatNumber: store.vatNumber ?? '',
       timestamp: DateTime.parse(order['createdAt']),

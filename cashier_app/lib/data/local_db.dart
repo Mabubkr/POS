@@ -5,9 +5,11 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../zatca/device_signer.dart';
+
 /// قاعدة البيانات المحلية على الجهاز — مصدر الحقيقة للطلبات المسجّلة عليه.
 /// البيع يُكتب هنا أولًا، ثم تُرسله خدمة المزامنة للسحابة عند توفر الاتصال.
-class LocalDb {
+class LocalDb implements SignerStorage {
   LocalDb._(this.db);
   final Database db;
 
@@ -115,6 +117,7 @@ class LocalDb {
 
   // ───── مفتاح/قيمة: إعدادات الجهاز ونسخة المنيو ─────
 
+  @override
   Future<String?> get(String key) async {
     final r = await db.query('kv', where: 'key = ?', whereArgs: [key]);
     return r.isEmpty ? null : r.first['value'] as String;
@@ -177,19 +180,25 @@ class LocalDb {
 
   // ───── الطلبات ─────
 
-  Future<void> saveOrder(Map<String, dynamic> order) => db.insert(
-        'orders',
-        {
-          'id': order['id'],
-          'order_number': order['orderNumber'],
-          'status': order['status'],
-          'total': order['total'],
-          'created_at': order['createdAt'],
-          'synced': 0,
-          'payload': jsonEncode(order),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+  Map<String, Object?> _orderRow(Map<String, dynamic> order) => {
+        'id': order['id'],
+        'order_number': order['orderNumber'],
+        'status': order['status'],
+        'total': order['total'],
+        'created_at': order['createdAt'],
+        'synced': 0,
+        'payload': jsonEncode(order),
+      };
+
+  Future<void> saveOrder(Map<String, dynamic> order) =>
+      db.insert('orders', _orderRow(order), conflictAlgorithm: ConflictAlgorithm.replace);
+
+  /// الطلب ومستنده الموقّع وتقدّم عدّاد الهيئة معًا: إما يُحفظان أو لا يُحفظ أيّ منهما
+  @override
+  Future<void> saveOrderWithKv(Map<String, dynamic> order, String key, String value) => db.transaction((t) async {
+        await t.insert('orders', _orderRow(order), conflictAlgorithm: ConflictAlgorithm.replace);
+        await t.insert('kv', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+      });
 
   /// الطلبات منذ وقت معيّن (الأحدث أولًا) مع حالة المزامنة في المفاتيح _synced و _syncError
   Future<List<Map<String, dynamic>>> ordersSince(String isoTime) async {

@@ -49,3 +49,4 @@ app.*.map.json
 
 # ناتج اختبار مطابقة التوقيع
 test/fixtures/dart_signatures.json
+test/fixtures/dart_device_doc.json
