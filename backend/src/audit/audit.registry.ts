@@ -155,6 +155,9 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'PUT', path: '/admin/menu-qr/settings', action: 'menuqr.settings', label: 'إعدادات المنيو الإلكتروني', entity: 'company', id: (c) => c.companyId, load: company },
   { method: 'PUT', path: '/admin/menu-qr/branches/:id', action: 'menuqr.branch', label: 'المنيو الإلكتروني لفرع', entity: 'branch', id: pid, load: branch },
   ...crud('/admin/tenders', 'tender', 'طريقة دفع', generic('tender')),
+  ...crud('/admin/promotions', 'promotion', 'عرض', generic('promotion'), { del: true }),
+  { method: 'PUT', path: '/admin/promotions/:id/active', action: 'promotion.toggle', label: 'تفعيل/إيقاف عرض', entity: 'promotion', id: pid, load: generic('promotion') },
+  { method: 'POST', path: '/admin/promotions/:id/duplicate', action: 'promotion.duplicate', label: 'نسخ عرض', entity: 'promotion', id: rid, load: generic('promotion') },
   { method: 'PUT', path: '/admin/zatca/settings', action: 'zatca.settings', label: 'إعدادات الفوترة الإلكترونية', entity: 'company', id: (c) => c.companyId, load: company },
   { method: 'POST', path: '/admin/zatca/devices/:id/onboard', action: 'zatca.onboard', label: 'ربط جهاز بهيئة الزكاة', entity: 'device', id: pid },
 

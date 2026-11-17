@@ -62,7 +62,7 @@ export class SyncService {
       this.transferCheck.set(device.companyId, Date.now());
       await applyDueTransfers(this.prisma, device.companyId);
     }
-    const [branch, categories, products, modifierGroups, tables, users] =
+    const [branch, categories, products, modifierGroups, tables, users, promotions] =
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
           where: { id: device.branchId },
@@ -100,6 +100,15 @@ export class SyncService {
             pinHash: true,
             role: { select: { name: true, permissions: true } },
           },
+        }),
+        // العروض السارية والقادمة لهذا الفرع (الجهاز يطبّقها محليًا بحسب التاريخ والوقت)
+        this.prisma.promotion.findMany({
+          where: {
+            companyId: device.companyId,
+            isActive: true,
+            OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }],
+          },
+          orderBy: { createdAt: 'asc' },
         }),
       ]);
 
@@ -147,6 +156,13 @@ export class SyncService {
       modifierGroups,
       tables,
       users,
+      promotions: promotions
+        .filter((p) => p.branchIds.length === 0 || p.branchIds.includes(device.branchId))
+        .map((p) => ({
+          id: p.id, name: p.name, nameEn: p.nameEn, kind: p.kind, value: p.value, buyQty: p.buyQty, getQty: p.getQty,
+          productIds: p.productIds, categoryIds: p.categoryIds, sizeNames: p.sizeNames, orderTypes: p.orderTypes,
+          startsAt: p.startsAt, endsAt: p.endsAt, days: p.days, fromMinute: p.fromMinute, toMinute: p.toMinute, maxUnits: p.maxUnits,
+        })),
       // طرق الدفع المفعّلة بترتيبها (الأزرار في الكاشير)
       tenders: await this.prisma.tender.findMany({
         where: { companyId: device.companyId, isActive: true },
@@ -381,6 +397,7 @@ export class SyncService {
           subtotal: o.subtotal,
           discount: o.discount,
           discountById: o.discountById,
+          promotions: cleanPromotions(o.promotions),
           vatAmount: o.vatAmount,
           voidedById: o.voidedById,
           voidReason: o.voidReason,
@@ -466,6 +483,16 @@ function toPayments(o: SyncOrderDto, tenders: TenderRef[]) {
     });
   }
   return out;
+}
+
+/** يُنظّف لقطة العروض القادمة من الجهاز قبل حفظها */
+function cleanPromotions(list?: { id: string; name: string; amount: number }[]): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  if (!Array.isArray(list) || !list.length) return Prisma.JsonNull;
+  const out = list
+    .filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && Number.isInteger(x.amount) && x.amount > 0)
+    .slice(0, 10)
+    .map((x) => ({ id: x.id.slice(0, 40), name: x.name.slice(0, 60), amount: x.amount }));
+  return out.length ? out : Prisma.JsonNull;
 }
 
 /** فحص سلامة الأرقام القادمة من الجهاز قبل حفظها */

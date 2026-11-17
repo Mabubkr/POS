@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 import '../core/money.dart';
 import 'menu.dart';
+import 'promotions.dart';
 import '../core/i18n.dart';
 
 const _uuid = Uuid();
@@ -59,6 +60,31 @@ class Cart {
   DateTime? startedAt;
   DeliveryProvider? provider; // لطلبات التوصيل عبر تطبيق
 
+  // ───── العروض التلقائية ─────
+  List<Promotion> promotions = const [];
+  /// الساعة (قابلة للاستبدال في الاختبارات)
+  DateTime Function() clock = DateTime.now;
+  String? _promoKey;
+  PromoResult _promo = PromoResult.none;
+
+  /// ما طبّقته العروض الآن (يُعاد حسابه عند تغيّر الأسطر أو الدقيقة)
+  PromoResult get promo {
+    if (promotions.isEmpty || lines.isEmpty) return PromoResult.none;
+    final now = clock();
+    final key = '${type.name}|${now.year}${now.month}${now.day}${now.hour}${now.minute}|'
+        '${lines.map((l) => '${l.id}:${l.product.id}:${l.basePrice}:${l.quantity}').join(',')}';
+    if (key != _promoKey) {
+      _promoKey = key;
+      _promo = evaluatePromotions(
+        [for (final l in lines) (id: l.id, product: l.product, price: l.basePrice, quantity: l.quantity)],
+        promotions,
+        now,
+        type.name,
+      );
+    }
+    return _promo;
+  }
+
   int priceOf(Product p) => channelPrice(p, type.name, type == OrderType.DELIVERY ? provider : null);
 
   /// تغيير القناة يعيد تسعير كل الأسطر
@@ -78,17 +104,24 @@ class Cart {
 
   bool get isEmpty => lines.isEmpty;
   bool get hasDiscount => discountGross > 0;
+  /// خصم العروض (شامل الضريبة)
+  int get promoGross => promo.total;
+  /// الإجمالي بعد العروض وقبل الخصم اليدوي
+  int get grossAfterPromo => grossBeforeDiscount - promoGross;
+  /// الخصم اليدوي فقط (على ما تبقّى بعد العروض)
+  int get manualGross {
+    final g = grossAfterPromo;
+    if (discountPercent != null) return (g * discountPercent! / 100).round();
+    return discountFixed > g ? g : discountFixed;
+  }
+  bool get hasManualDiscount => manualGross > 0;
 
   /// الإجمالي قبل الخصم (شامل الضريبة)
   int get grossBeforeDiscount => lines.fold(0, (s, l) => s + l.lineGross);
   int get _netBeforeDiscount => lines.fold(0, (s, l) => s + l.lineNet);
   int get _vatBeforeDiscount => lines.fold(0, (s, l) => s + l.lineVat);
 
-  int get discountGross {
-    final g = grossBeforeDiscount;
-    if (discountPercent != null) return (g * discountPercent! / 100).round();
-    return discountFixed > g ? g : discountFixed;
-  }
+  int get discountGross => promoGross + manualGross;
 
   /// الخصم يُوزَّع على الصافي والضريبة بنفس النسبة، فتبقى المعادلات صحيحة:
   ///   مجموع صافي الأسطر − الخصم الصافي = الصافي
@@ -200,7 +233,7 @@ class Cart {
     discountPercent = h['discountPercent'] as int?;
     discountFixed = h['discountFixed'] as int? ?? 0;
     discountById = h['discountById'] as String?;
-    if (!hasDiscount) clearDiscount();
+    if (!hasManualDiscount) clearDiscount();
     carPlate = h['carPlate'] as String? ?? '';
     carColor = h['carColor'] as String?;
     customerPhone = h['customerPhone'] as String? ?? '';

@@ -135,7 +135,10 @@ class ReceiptView extends StatelessWidget {
               _sar((i['unitPrice'] as int) * (i['quantity'] as int))),
         ],
         dashed(),
-        if (discount > 0) row('الخصم Discount', _sar(-discount)),
+        // العروض المطبّقة تلقائيًا (المبلغ شامل الضريبة كأسعار الأصناف أعلاه)
+        for (final p in (order['promotions'] as List? ?? const []))
+          row('عرض Offer: ${p['name']}', _sar(-(p['amount'] as int))),
+        if (discount > 0) row('الخصم Discount (صافي Net)', _sar(-discount)),
         row('الإجمالي قبل الضريبة\nTotal excl. VAT', _sar(order['subtotal'])),
         row('ضريبة القيمة المضافة 15%\nVAT 15%', _sar(order['vatAmount'])),
         row('الإجمالي شامل الضريبة\nTotal incl. VAT', _sar(order['total']),

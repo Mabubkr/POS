@@ -66,6 +66,8 @@ export class SyncOrderDto {
   @IsOptional() @IsBoolean() restock?: boolean;
   @IsOptional() @IsUUID() deliveryProviderId?: string;
   @IsOptional() @IsUUID() discountById?: string;
+  /** العروض المطبّقة تلقائيًا: [{ id, name, amount }] */
+  @IsOptional() @IsArray() @ArrayMaxSize(10) promotions?: { id: string; name: string; amount: number }[];
   @IsOptional() @IsUUID() voidedById?: string;
   @IsOptional() @IsString() voidReason?: string;
   @IsOptional() @IsDateString() voidedAt?: string;

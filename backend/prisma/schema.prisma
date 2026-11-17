@@ -45,6 +45,7 @@ model Company {
   menuColor    String?
   menuDark     Boolean  @default(false)
   menuBanners  MenuBanner[]
+  promotions   Promotion[]
   // بداية يوم العمل بالدقائق بعد منتصف الليل (240 = 4:00 ص): مبيعات ما بعد منتصف الليل تتبع اليوم السابق
   dayCutoffMinutes Int @default(240)
   // أنواع الطلب المفعّلة في الكاشير بالترتيب، والأول هو الافتراضي (مثل: درايف ثرو أولًا)
@@ -569,6 +570,8 @@ model Order {
   // يوم العمل: يوم ورديته، أو من وقت الطلب إن لم تكن له وردية
   businessDate   DateTime @db.Date
   // الدرايف ثرو وقياس وقت الخدمة
+  // العروض المطبّقة تلقائيًا: [{ id, name, amount }] (المبلغ شامل الضريبة) — للتقارير والإيصال
+  promotions     Json?
   carPlate       String?
   carColor       String?
   customerPhone  String?
@@ -1560,4 +1563,41 @@ model MenuBanner {
   company   Company   @relation(fields: [companyId], references: [id])
 
   @@index([companyId, sortOrder])
+}
+
+// العروض: خصومات تُطبَّق تلقائيًا في الكاشير (بدون إنترنت) على أصناف أو فئات أو مقاسات محددة.
+// الخصم يُحسب على سعر الصنف دون الإضافات. لكل وحدة يُطبَّق أفضل عرض واحد فقط (لا تراكم).
+model Promotion {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  name        String
+  nameEn      String?
+  description String?
+  // PERCENT نسبة | AMOUNT مبلغ على الوحدة | FIXED_PRICE سعر ثابت للوحدة | BUY_GET اشترِ N واحصل على M بخصم
+  kind        String
+  // PERCENT: النسبة 1-100 | AMOUNT: الهللات | FIXED_PRICE: السعر بالهللات | BUY_GET: نسبة الخصم على المجاني (100 = مجانًا)
+  value       Int
+  buyQty      Int?
+  getQty      Int?
+  // الاستهداف (كلها اختيارية وتُجمَع بـ«و»؛ فارغة = الكل). اختيار منتج أب يشمل مقاساته
+  productIds  String[]  @default([])
+  categoryIds String[]  @default([])
+  sizeNames   String[]  @default([]) // مثل: صغير. فارغة = أي مقاس
+  // الشروط
+  branchIds   String[]  @default([]) // فارغة = كل الفروع
+  orderTypes  String[]  @default([]) // DRIVE_THRU | DINE_IN | TAKEAWAY | DELIVERY، فارغة = الكل
+  startsAt    DateTime?
+  endsAt      DateTime?
+  days        Int[]     @default([]) // 0 الأحد … 6 السبت، فارغة = كل الأيام
+  fromMinute  Int?      // بداية الفترة اليومية بالدقائق من منتصف الليل (null = طوال اليوم)
+  toMinute    Int?      // نهايتها؛ إن كانت أصغر من البداية فالفترة تعبر منتصف الليل
+  maxUnits    Int?      // أقصى عدد وحدات (أو مجموعات في BUY_GET) مخفّضة في الطلب الواحد
+  isActive    Boolean   @default(true)
+  createdByName String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company     Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, isActive])
 }

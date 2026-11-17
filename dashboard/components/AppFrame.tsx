@@ -28,6 +28,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/categories', label: 'التصنيفات', perm: ['menu.categories'] },
     { href: '/modifiers', label: 'الإضافات', perm: ['menu.modifiers'] },
     { href: '/menu-qr', label: 'المنيو الإلكتروني (QR)', perm: ['menu.products', 'org.branches'], feature: 'qrmenu' },
+    { href: '/promotions', label: 'العروض', perm: ['promotions.manage'] },
     { href: '/channels', label: 'الأسعار وقنوات التوصيل', perm: ['menu.channels'], feature: 'channels' },
     { href: '/inventory/recipes', label: 'وصفات المنيو', perm: ['recipes.manage'], feature: 'inventory' },
   ] },

@@ -19,6 +19,17 @@ class ApiException implements Exception {
   ApiException(this.status, this.body);
   @override
   String toString() => 'API $status: $body';
+
+  /// رسالة الخطأ من الخادم (message) إن وُجدت
+  String get message {
+    try {
+      final m = jsonDecode(body);
+      final v = m is Map ? m['message'] : null;
+      if (v is List) return v.join('، ');
+      if (v is String) return v;
+    } catch (_) {}
+    return body;
+  }
 }
 
 class ApiClient {
@@ -64,6 +75,23 @@ class ApiClient {
               if (oldestOutsideBatch != null) 'oldestOutsideBatch': oldestOutsideBatch,
             }))
         .timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  /// حالة ربط هذا الجهاز بالهيئة (وهل يظهر خيار الربط)
+  Future<Map<String, dynamic>> zatcaStatus() async {
+    final r = await http.get(_u('/sync/zatca/status'), headers: _headers).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  /// ربط الجهاز بالهيئة برمز OTP؛ المستخدم يُتحقَّق من رمزه وصلاحيته في الخادم
+  Future<Map<String, dynamic>> zatcaOnboard({required String userId, required String pin, required String otp}) async {
+    // الربط يمر بعدة خطوات لدى الهيئة: مهلة أطول من باقي الطلبات
+    final r = await http
+        .post(_u('/sync/zatca/onboard'), headers: _headers, body: jsonEncode({'userId': userId, 'pin': pin, 'otp': otp}))
+        .timeout(const Duration(seconds: 120));
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
     return jsonDecode(utf8.decode(r.bodyBytes));
   }

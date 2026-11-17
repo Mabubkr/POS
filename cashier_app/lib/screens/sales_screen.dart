@@ -13,6 +13,7 @@ import '../printing/escpos.dart';
 import '../printing/receipt.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
+import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
 
 const _uuid = Uuid();
@@ -48,6 +49,7 @@ class _SalesScreenState extends State<SalesScreen> {
     widget.sync.addListener(_onSync);
     _applyOrderTypes();
     _loadQuick();
+    _loadZatca();
     // تحديث عدّاد وقت الانتظار على شرائط التسليم
     // وتحديث مدة الوردية في الشريط العلوي
     _tick = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -65,7 +67,31 @@ class _SalesScreenState extends State<SalesScreen> {
     super.dispose();
   }
 
-  void _onSync() => setState(_applyOrderTypes);
+  void _onSync() {
+    setState(_applyOrderTypes);
+    // حالة ربط الهيئة: تُحدَّث كل 10 دقائق على الأكثر (لا تُجلب مع كل مزامنة)
+    if (_zatcaAt == null || DateTime.now().difference(_zatcaAt!) > const Duration(minutes: 10)) _loadZatca();
+  }
+
+  // ───── ربط الجهاز بالهيئة ─────
+
+  ZatcaState? _zatca;
+  DateTime? _zatcaAt;
+
+  Future<void> _loadZatca() async {
+    _zatcaAt = DateTime.now();
+    try {
+      final s = ZatcaState(await widget.sync.api.zatcaStatus());
+      if (mounted) setState(() => _zatca = s);
+    } catch (_) {
+      // بدون إنترنت أو خادم أقدم: يبقى آخر وضع معروف
+    }
+  }
+
+  Future<void> _zatcaLink() async {
+    await showDialog(context: context, builder: (_) => ZatcaLinkDialog(sync: widget.sync, initial: _zatca));
+    _loadZatca();
+  }
 
   /// أنواع الطلب المفعّلة في إعدادات المنشأة بالترتيب؛ الأول افتراضي لكل طلب جديد
   List<OrderType> get _types {
@@ -77,6 +103,7 @@ class _SalesScreenState extends State<SalesScreen> {
   void _applyOrderTypes() {
     final types = _types;
     cart.defaultType = types.first;
+    cart.promotions = widget.sync.menu?.promotions ?? const [];
     // سلة فارغة: إن عُطّل النوع الحالي يُستخدم الافتراضي
     if (cart.isEmpty && !types.contains(cart.type)) cart.setChannel(types.first, null);
   }
@@ -297,7 +324,8 @@ class _SalesScreenState extends State<SalesScreen> {
       'status': 'PAID',
       'subtotal': cart.subtotal,
       'discount': cart.discountNet,
-      if (cart.discountById != null) 'discountById': cart.discountById,
+      if (cart.discountById != null && cart.hasManualDiscount) 'discountById': cart.discountById,
+      if (!cart.promo.isEmpty) 'promotions': cart.promo.snapshot,
       'vatAmount': cart.vat,
       'total': cart.total,
       'createdAt': now,
@@ -369,7 +397,7 @@ class _SalesScreenState extends State<SalesScreen> {
     if (cart.isEmpty) return;
     final result = await showDialog<_DiscountChoice>(
       context: context,
-      builder: (_) => _DiscountDialog(gross: cart.grossBeforeDiscount, hasDiscount: cart.hasDiscount),
+      builder: (_) => _DiscountDialog(gross: cart.grossAfterPromo, hasDiscount: cart.hasManualDiscount),
     );
     if (result == null || !mounted) return;
     if (result.remove) {
@@ -540,6 +568,14 @@ class _SalesScreenState extends State<SalesScreen> {
             icon: const Icon(Icons.currency_exchange),
             onPressed: _cashMove,
           ),
+          // يظهر فقط عند تفعيل الربط المباشر؛ برتقالي حتى يُربط الجهاز
+          if (_zatca?.enabled == true)
+            IconButton(
+              tooltip: _zatca!.linked ? tr('الجهاز مربوط بالهيئة') : tr('ربط الجهاز بالهيئة (فاتورة)'),
+              icon: Icon(_zatca!.linked ? Icons.verified : Icons.shield_outlined,
+                  color: _zatca!.linked ? Colors.green.shade700 : Colors.orange),
+              onPressed: _zatcaLink,
+            ),
           IconButton(
             tooltip: tr('إعدادات الطابعة'),
             icon: Icon(Icons.print, color: _printer.configured ? null : Colors.orange),
@@ -918,7 +954,7 @@ class _SalesScreenState extends State<SalesScreen> {
             ListTile(
               dense: true,
               title: Text(l.label),
-              subtitle: Text(formatSar(l.unitGross)),
+              subtitle: _lineSubtitle(l),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   icon: const Icon(Icons.remove_circle_outline),
@@ -941,10 +977,15 @@ class _SalesScreenState extends State<SalesScreen> {
         child: Column(children: [
           if (cart.hasDiscount) ...[
             _totalRow(tr('قبل الخصم'), cart.grossBeforeDiscount),
-            _totalRow(
-              cart.discountPercent != null ? tr('الخصم {0}%', [cart.discountPercent]) : tr('الخصم'),
-              -cart.discountGross,
-            ),
+            // العروض التلقائية: سطر لكل عرض باسمه
+            for (final e in cart.promo.byPromo.entries)
+              if (e.value.amount > 0)
+                _totalRow(tr('عرض: {0}', [e.value.name]), -e.value.amount, color: Colors.green.shade700),
+            if (cart.hasManualDiscount)
+              _totalRow(
+                cart.discountPercent != null ? tr('الخصم {0}%', [cart.discountPercent]) : tr('الخصم'),
+                -cart.manualGross,
+              ),
           ],
           _totalRow(tr('الصافي'), cart.subtotal),
           _totalRow(tr('ضريبة القيمة المضافة 15%'), cart.vat),
@@ -954,8 +995,8 @@ class _SalesScreenState extends State<SalesScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               icon: const Icon(Icons.percent),
-              label: Text(cart.hasDiscount ? tr('تعديل الخصم') : tr('خصم')),
-              onPressed: cart.isEmpty ? null : _discount,
+              label: Text(cart.hasManualDiscount ? tr('تعديل الخصم') : tr('خصم')),
+              onPressed: cart.isEmpty || cart.grossAfterPromo <= 0 ? null : _discount,
             ),
           ),
           const SizedBox(height: 8),
@@ -1011,8 +1052,26 @@ class _SalesScreenState extends State<SalesScreen> {
     ]);
   }
 
-  Widget _totalRow(String label, int amount, {bool bold = false}) {
-    final style = bold ? const TextStyle(fontSize: 20, fontWeight: FontWeight.bold) : null;
+  /// سعر الوحدة، وتحته اسم العرض المطبّق على السطر وقيمة خصمه
+  Widget _lineSubtitle(CartLine l) {
+    final d = cart.promo.byLine[l.id] ?? 0;
+    if (d <= 0) return Text(formatSar(l.unitGross));
+    final names = (cart.promo.namesByLine[l.id] ?? const <String>[]).join(isEn ? ', ' : '، ');
+    final green = Colors.green.shade700;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(formatSar(l.unitGross)),
+      Row(children: [
+        Icon(Icons.local_offer, size: 13, color: green),
+        const SizedBox(width: 4),
+        Flexible(child: Text('$names  ${formatSar(-d)}', style: TextStyle(color: green, fontWeight: FontWeight.w600, fontSize: 12))),
+      ]),
+    ]);
+  }
+
+  Widget _totalRow(String label, int amount, {bool bold = false, Color? color}) {
+    final style = bold
+        ? const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)
+        : (color != null ? TextStyle(color: color) : null);
     return Row(children: [
       Text(label, style: style),
       const Spacer(),

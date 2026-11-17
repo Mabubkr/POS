@@ -8,11 +8,12 @@ import { FranchiseFeesController } from '../franchise/fees.controller';
 import { ImportController } from './import.controller';
 import { PeriodsController } from './periods.controller';
 import { ChannelsController } from './channels.controller';
+import { PromotionsController } from './promotions.controller';
 import { StructureController } from './structure.controller';
 import { TendersController } from './tenders.controller';
 
 @Module({
-  controllers: [AuthController, MenuAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, ChannelsController, StructureController, TendersController, ReportCenterController, FranchiseFeesController],
+  controllers: [AuthController, MenuAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, ChannelsController, PromotionsController, StructureController, TendersController, ReportCenterController, FranchiseFeesController],
   providers: [AdminBootstrap],
 })
 export class AdminModule {}

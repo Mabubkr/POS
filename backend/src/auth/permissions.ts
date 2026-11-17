@@ -28,6 +28,7 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
       ['menu.categories', 'التصنيفات'],
       ['menu.modifiers', 'الإضافات'],
       ['menu.channels', 'قنوات البيع ومزودو التوصيل وأسعارهم'],
+      ['promotions.manage', 'العروض (خصومات تلقائية على أصناف أو مقاسات)'],
       ['recipes.manage', 'وصفات المنيو'],
     ],
   },
@@ -63,7 +64,7 @@ export const PERMISSIONS: Record<string, string> = Object.fromEntries(PERMISSION
 
 /** الصلاحيات القديمة (قبل التفصيل) وما تعادله — للأدوار والجلسات القائمة */
 const LEGACY: Record<string, string[]> = {
-  'menu.manage': ['menu.products', 'menu.categories', 'menu.modifiers', 'menu.channels', 'recipes.manage'],
+  'menu.manage': ['menu.products', 'menu.categories', 'menu.modifiers', 'menu.channels', 'recipes.manage', 'promotions.manage'],
   'org.manage': ['org.branches', 'org.users', 'org.settings', 'zatca.view', 'zatca.manage', 'import.data'],
   'inventory.manage': [
     'inventory.items', 'inventory.purchases', 'inventory.suppliers', 'inventory.payments',

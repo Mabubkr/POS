@@ -1,5 +1,6 @@
 // نسخة محلية من المنيو كما تأتي من /sync/menu
 import '../core/i18n.dart';
+import 'promotions.dart';
 
 class Category {
   final String id;
@@ -256,6 +257,8 @@ class Menu {
   final List<StaffUser> users;
   /// طرق الدفع المفعّلة بترتيبها
   final List<Tender> tenders;
+  /// العروض السارية والقادمة لهذا الفرع (تُطبَّق محليًا)
+  final List<Promotion> promotions;
 
   /// مقاسات كل منتج أب مرتبة (صغير ← كبير)
   late final Map<String, List<Product>> sizes = () {
@@ -293,6 +296,10 @@ class Menu {
         tables = (j['tables'] as List).map((e) => DiningTable.fromJson(e)).toList(),
         deliveryProviders = (j['deliveryProviders'] as List? ?? const []).map((e) => DeliveryProvider.fromJson(e)).toList(),
         users = (j['users'] as List).map((e) => StaffUser.fromJson(e)).toList(),
+        promotions = [
+          for (final p in (j['promotions'] as List? ?? const []))
+            Promotion.fromJson(Map<String, dynamic>.from(p as Map))
+        ],
         tenders = j['tenders'] == null || (j['tenders'] as List).isEmpty
             ? Tender.fallback
             : (j['tenders'] as List).map((e) => Tender.fromJson(e)).toList();

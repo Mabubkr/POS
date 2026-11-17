@@ -264,6 +264,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 _row('${i['quantity']} × ${i['nameSnapshot']}',
                     formatSar((i['unitPrice'] as int) * (i['quantity'] as int))),
               const Divider(),
+              for (final p in (o['promotions'] as List? ?? const []))
+                _row(tr('عرض: {0}', [p['name']]), formatSar(-(p['amount'] as int))),
               if ((o['discount'] as int) > 0)
                 _row(tr('الخصم (صافي){0}', [o['discountById'] != null ? ' — ${staff[o['discountById']] ?? ''}' : '']),
                     formatSar(-(o['discount'] as int))),

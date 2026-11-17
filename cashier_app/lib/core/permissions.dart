@@ -14,6 +14,7 @@ class Perm {
   static const refund = 'orders.refund';
   static const shiftReport = 'reports.x';
   static const cashMove = 'shift.cash';
+  static const zatcaManage = 'zatca.manage';
 }
 
 /// يتحقق أن العملية مسموحة:
