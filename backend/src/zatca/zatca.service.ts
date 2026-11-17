@@ -46,11 +46,16 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   /** يُستدعى بعد مزامنة طلب: يصدر الفاتورة، والإشعار الدائن إن أُلغي الطلب. لا يرمي أخطاء. */
   async onOrderSynced(orderId: string, deviceDocs?: DeviceDocInput[]) {
     try {
-      if (deviceDocs?.length) await this.acceptDeviceDocuments(orderId, deviceDocs);
-      await this.ensureDocuments(orderId);
+      await this.processOrder(orderId, deviceDocs);
     } catch (e) {
       this.log.warn(`order ${orderId}: ${(e as Error).message} (will retry)`);
     }
+  }
+
+  /** مستندات الطلب: ما وقّعه الجهاز، أو ما يصدره الخادم. يرمي عند التعثّر (يعيد المحاولة طابور الطلبات) */
+  async processOrder(orderId: string, deviceDocs?: DeviceDocInput[]) {
+    if (deviceDocs?.length) await this.acceptDeviceDocuments(orderId, deviceDocs);
+    await this.ensureDocuments(orderId);
   }
 
   // ───── المستندات الموقّعة على جهاز الكاشير (ح1-4) ─────

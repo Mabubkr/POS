@@ -11,7 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { certificateFromToken, certificateVat } from '../zatca/signer';
 import { PIN_ITERATIONS } from '../auth/pin';
-import { recordOrderFlags } from './order-checks';
+import { OrderPostService } from './order-post.service';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
 import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
@@ -28,6 +28,7 @@ export class SyncService {
     private readonly zatca: ZatcaService,
     private readonly stock: StockService,
     private readonly days: BusinessDayService,
+    private readonly post: OrderPostService,
   ) {}
 
   /** بداية يوم العمل للمنشأة (تُحفظ دقيقة واحدة) */
@@ -462,12 +463,13 @@ export class SyncService {
               voidedAt: o.voidedAt ? new Date(o.voidedAt) : undefined,
               ...(lateSync ? { lateSync: true } : {}),
               payments: { create: pays },
+              // م6: ما بعد المزامنة (إشعار دائن، إعادة المخزون، التنبيهات) في الطابور مع تغيير الحالة نفسه
+              postedAt: null,
+              ...(o.zatca?.length ? { zatcaDeviceDocs: o.zatca as unknown as Prisma.InputJsonValue } : {}),
             },
           }),
         ]);
-        await this.zatca.onOrderSynced(o.id, o.zatca); // إشعار دائن عند الإلغاء
-        await this.stock.onOrderSynced(o.id); // إعادة المكونات للمخزون
-        await recordOrderFlags(this.prisma, device, o.id, o); // إلغاء بموافقة بلا صلاحية مثلًا
+        await this.post.process(o.id);
         touch(touched, existing.businessDate, 0);
         return { id: o.id, result: 'accepted' };
       }
@@ -477,7 +479,13 @@ export class SyncService {
         return { id: o.id, result: 'accepted' };
       }
       // إعادة إرسال طلب وصل: قد يحمل مستندًا موقّعًا لم يُحفظ في المرة السابقة
-      if (o.zatca?.length) await this.zatca.onOrderSynced(o.id, o.zatca);
+      if (o.zatca?.length) {
+        const cur = await this.prisma.order.findUnique({ where: { id: o.id }, select: { zatcaDeviceDocs: true } });
+        if (JSON.stringify(cur?.zatcaDeviceDocs ?? null) !== JSON.stringify(o.zatca)) {
+          await this.prisma.order.update({ where: { id: o.id }, data: { zatcaDeviceDocs: o.zatca as unknown as Prisma.InputJsonValue, postedAt: null } });
+        }
+        await this.post.process(o.id);
+      }
       return { id: o.id, result: 'duplicate' };
     }
 
@@ -537,6 +545,8 @@ export class SyncService {
           customerPhone: o.customerPhone?.trim() || null,
           startedAt: o.startedAt ? new Date(o.startedAt) : null,
           deliveredAt: o.deliveredAt ? new Date(o.deliveredAt) : null,
+          // م6: مستندات الهيئة الموقّعة على الجهاز تُحفظ مع الطلب نفسه (postedAt فارغ = في الطابور)
+          zatcaDeviceDocs: o.zatca?.length ? (o.zatca as unknown as Prisma.InputJsonValue) : undefined,
           items: {
             create: o.items.map((i) => ({
               id: i.id,
@@ -553,9 +563,8 @@ export class SyncService {
           payments: { create: pays },
         },
       });
-      await this.zatca.onOrderSynced(o.id, o.zatca); // إصدار الفاتورة الإلكترونية
-      await this.stock.onOrderSynced(o.id); // خصم مكونات الوصفات من المخزون
-      await recordOrderFlags(this.prisma, device, o.id, o); // م4: مخالفة المنيو أو الصلاحيات
+      // الفاتورة الإلكترونية، ثم خصم مكونات الوصفات، ثم تنبيهات السلامة (م4) — بطابور مضمون (م6)
+      await this.post.process(o.id);
       touch(touched, businessDate, 1);
       return { id: o.id, result: 'accepted' };
     } catch (e) {

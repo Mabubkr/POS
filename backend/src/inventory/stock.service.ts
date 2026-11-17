@@ -311,18 +311,23 @@ export class StockService {
   /** يُستدعى بعد مزامنة طلب: يخصم مكونات الوصفات عند الدفع، ويعيدها بنفس تكلفتها عند الإلغاء. لا يرمي أخطاء. */
   async onOrderSynced(orderId: string) {
     try {
-      const order = await this.prisma.order.findUnique({ where: { id: orderId }, include: { items: true } });
-      if (!order) return;
-      const consumed = await this.prisma.stockMovement.findMany({ where: { refType: 'ORDER', refId: orderId } });
-      const hasSale = consumed.some((m) => m.type === 'SALE');
-      const hasReversal = consumed.some((m) => m.type === 'SALE_REVERSAL');
-
-      if (order.status === 'PAID' && !hasSale) await this.consume(order);
-      if (order.status === 'VOIDED' && hasSale && !hasReversal) await this.reverse(order.id, order.companyId, order.branchId, consumed);
-      if (order.status === 'REFUNDED' && order.restock && order.refundOfId && !hasReversal) await this.restock(order);
+      await this.processOrder(orderId);
     } catch (e) {
       this.log.warn(`order ${orderId}: ${(e as Error).message}`);
     }
+  }
+
+  /** نفس onOrderSynced لكنه يرمي عند التعثّر (يعيد المحاولة طابور الطلبات — sync/order-post.service.ts) */
+  async processOrder(orderId: string) {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId }, include: { items: true } });
+    if (!order) return;
+    const consumed = await this.prisma.stockMovement.findMany({ where: { refType: 'ORDER', refId: orderId } });
+    const hasSale = consumed.some((m) => m.type === 'SALE');
+    const hasReversal = consumed.some((m) => m.type === 'SALE_REVERSAL');
+
+    if (order.status === 'PAID' && !hasSale) await this.consume(order);
+    if (order.status === 'VOIDED' && hasSale && !hasReversal) await this.reverse(order.id, order.companyId, order.branchId, consumed);
+    if (order.status === 'REFUNDED' && order.restock && order.refundOfId && !hasReversal) await this.restock(order);
   }
 
   /** كميات المكونات لأصناف الطلب: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة */

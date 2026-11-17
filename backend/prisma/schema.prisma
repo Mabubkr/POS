@@ -600,6 +600,13 @@ model Order {
   payments    Payment[]
   zatcaDocuments ZatcaDocument[]
 
+  /// م6 — ما بعد المزامنة (مستندات الهيئة، المخزون، تنبيهات السلامة): يُصفَّر في نفس معاملة
+  /// حفظ الطلب أو تغيير حالته، ويُختم عند اكتمال المعالجة؛ الطابور يعيد ما بقي فارغًا مهما قدم
+  postedAt       DateTime?
+  /// حجز المعالجة (لا يعالج الطلبَ اثنان معًا: الطلب نفسه والطابور، أو نسختان من الخادم)
+  postClaimAt    DateTime?
+  /// مستندات الهيئة كما وقّعها الجهاز — تُحفظ مع الطلب في نفس المعاملة فلا تضيع إن تعثّرت المعالجة
+  zatcaDeviceDocs Json?
   flags          OrderFlag[]
   @@index([companyId, branchId, createdAt])
   @@index([zatcaStatus])
