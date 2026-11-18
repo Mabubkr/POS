@@ -196,6 +196,13 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
     .map((g) => ({ ...g, items: g.items.filter((i) => canAny(session, i.perm) && hasFeature(session, i.feature)) }))
     .filter((g) => g.items.length) : []), [session]);
 
+  // الصفحة الرئيسية للوحة القيادة: من لا يملك التقارير (مثل مدير المشتريات) يُفتح على أول شاشة مسموحة له
+  useEffect(() => {
+    if (bare || path !== '/' || !session || session.user.mustChangePassword || canAny(session, ['reports.view'])) return;
+    const first = groups[0]?.items[0];
+    if (first && first.href !== '/') router.replace(first.href);
+  }, [bare, path, session, groups, router]);
+
   const openMenu = useCallback(() => setMenuOpen(true), []);
   const updateSession = useCallback((s: Session, token?: string) => { saveSession(token ?? getToken()!, s); setSession(s); }, []);
   const ctx = useMemo(() => ({ session, groups, openMenu, updateSession }), [session, groups, openMenu, updateSession]);

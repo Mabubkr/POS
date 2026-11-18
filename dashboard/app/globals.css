@@ -325,7 +325,7 @@ input, select, textarea {
 input:hover, select:hover, textarea:hover { border-color: var(--faint); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 input:disabled, select:disabled { background: var(--surface-2); color: var(--muted); }
-input[type='checkbox'] { width: 16px; height: 16px; min-height: 0; accent-color: var(--accent); }
+input[type='checkbox'], input[type='radio'] { width: 16px; height: 16px; min-height: 0; accent-color: var(--accent); }
 input.narrow { width: 110px; }
 label { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; color: var(--muted); font-weight: 500; }
 label > input, label > select, label > textarea { color: var(--text); font-weight: 400; }
@@ -613,6 +613,14 @@ tfoot td { border-top: 2px solid var(--border-strong); font-weight: 600; }
   display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 16px; }
 .perm-group legend { padding: 0 6px; font-weight: 600; }
 .perm-group label.check { padding-top: 0; }
+/* دخول الموظف للوحة التحكم في نموذج الموظف */
+.login-box { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.login-box legend { padding: 0 6px; }
+.login-box label.check { padding-top: 0; align-items: flex-start; }
+.login-box label.check input { margin-top: 3px; flex: none; }
+.login-box .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.row-inline { display: flex; align-items: center; gap: 8px; }
+.row-inline input { flex: 1; }
 
 /* ═════════════ القنوات ═════════════ */
 .price-matrix input.narrow { width: 90px; }

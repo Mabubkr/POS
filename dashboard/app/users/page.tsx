@@ -254,11 +254,11 @@ export default function UsersPage() {
               </label>
             )}
             {formKind.dashboard && (
-              <fieldset className="perm-group">
+              <fieldset className="login-box">
                 <legend><strong>الدخول للوحة التحكم</strong></legend>
                 <label>البريد الإلكتروني<input type="email" dir="ltr" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} /></label>
                 {userForm.pwMode === 'NONE' ? (
-                  <div className="inline">
+                  <div className="row">
                     <span className="muted small">{userForm.hasPassword ? (u0?.mustChangePassword ? 'له كلمة مرور مؤقتة لم يغيّرها بعد' : 'له كلمة مرور') : 'لا يملك كلمة مرور بعد'}</span>
                     <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, pwMode: 'TEMP' })}>
                       {userForm.hasPassword ? 'إعادة تعيين كلمة المرور' : 'إنشاء كلمة مرور'}
@@ -349,7 +349,7 @@ export default function UsersPage() {
             <p style={{ margin: 0 }}>سلّم هذه البيانات لـ<strong>{issued.name}</strong>. لن تظهر كلمة المرور مرة أخرى؛ وعند أول دخول يُطلب منه اختيار كلمة مرور خاصة به.</p>
             <label>البريد<input readOnly dir="ltr" value={issued.email} /></label>
             <label>كلمة المرور المؤقتة
-              <div className="inline">
+              <div className="row-inline">
                 <input readOnly dir="ltr" className="mono" value={issued.password} onFocus={(e) => e.target.select()} />
                 <button type="button" className="btn small" onClick={() => {
                   navigator.clipboard?.writeText(issued.password).then(() => setCopied(true)).catch(() => undefined);
