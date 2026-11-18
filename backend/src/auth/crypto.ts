@@ -27,7 +27,8 @@ export interface AdminClaims {
   companyId: string;
   permissions: string[];
   /** platform = رمز مالك المنصة (لا يصلح للوحة الشركات والعكس) */
-  scope?: 'platform' | 'support';
+  /** tfa / tfa-platform: تذكرة الخطوة الثانية في الدخول، لا تصلح رمز دخول */
+  scope?: 'platform' | 'support' | 'tfa' | 'tfa-platform';
   /** دخول الدعم الفني: الإذن، وعضو فريق المنصة واسمه، ونوع الإذن */
   sg?: string;
   sa?: string;
@@ -36,6 +37,8 @@ export interface AdminClaims {
   tv?: number;
   /** كلمة مرور مؤقتة لم تُغيَّر بعد: لا يُسمح إلا بتغييرها */
   mcp?: boolean;
+  /** التحقق الثنائي إلزامي ولم يُفعَّل بعد: لا يُسمح إلا بإعداده */
+  tfs?: boolean;
   exp: number; // ثوانٍ منذ 1970
 }
 

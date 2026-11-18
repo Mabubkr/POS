@@ -24,6 +24,8 @@ interface UserForm {
   pwMode: PwMode;
   /** عند كتابة المدير لكلمة المرور: يغيّرها الموظف عند أول دخول */
   mustChange: boolean;
+  /** فقد الموظف جواله: إلغاء التحقق الثنائي ليعيد إعداده */
+  resetTfa?: boolean;
 }
 interface RoleForm { id?: string; name: string; permissions: string[] }
 /** NONE = بلا تغيير، TEMP = مؤقتة يولّدها النظام، SET = يكتبها المدير */
@@ -129,6 +131,7 @@ export default function UsersPage() {
       ...(pwMode === 'TEMP' ? { passwordMode: 'TEMP' } : {}),
       ...(pwMode === 'SET' ? { passwordMode: 'SET', password: f.password, mustChangePassword: f.mustChange } : {}),
       pin: pin || undefined,
+      ...(f.resetTfa ? { resetTwoFactor: true } : {}),
       roleId: f.roleId,
       branchIds: f.branchIds,
       isActive: f.isActive,
@@ -192,7 +195,7 @@ export default function UsersPage() {
                 <td>{u.role.name}</td>
                 <td className="small">{u.branchIds.map(branchName).join('، ')}</td>
                 <td className="small">{scopeLabel(u)}</td>
-                <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.mustChangePassword && <span className="badge b-warn" title="لم يغيّر كلمة المرور المؤقتة بعد"> مؤقتة</span>}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
+                <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.mustChangePassword && <span className="badge b-warn" title="لم يغيّر كلمة المرور المؤقتة بعد"> مؤقتة</span>}{u.twoFactor && <span className="badge b-ok" title="التحقق الثنائي مفعّل"> تحقق ثنائي</span>}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
                 <td>
                   <button className="btn small" onClick={() => setUserForm({
@@ -289,6 +292,14 @@ export default function UsersPage() {
                       <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, pwMode: 'NONE', password: '' })}>تراجع — بلا تغيير</button>
                     )}
                   </>
+                )}
+                {u0?.twoFactor && (
+                  <div className="row">
+                    <span className="muted small">{userForm.resetTfa ? 'سيُلغى التحقق الثنائي عند الحفظ، ويعيد إعداده عند دخوله التالي' : 'التحقق الثنائي مفعّل'}</span>
+                    <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, resetTfa: !userForm.resetTfa })}>
+                      {userForm.resetTfa ? 'تراجع' : 'إعادة ضبط (فقد جواله)'}
+                    </button>
+                  </div>
                 )}
               </fieldset>
             )}

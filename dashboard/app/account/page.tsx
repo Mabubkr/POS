@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import { useFrame } from '../../components/AppFrame';
+import { TwoFactorSetup } from '../../components/TwoFactor';
 import { api, post, put, Session } from '../../lib/api';
 
 const fmt = (d?: string | null) => (d ? new Date(d).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
@@ -29,6 +30,8 @@ export default function AccountPage() {
   const [msg, setMsg] = useState<{ part: string; text: string } | null>(null);
   const [error, setError] = useState<{ part: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** إيقاف التحقق الثنائي: يطلب كلمة المرور */
+  const [tfaOff, setTfaOff] = useState<string | null>(null);
 
   useEffect(() => {
     if (!session) return;
@@ -73,8 +76,16 @@ export default function AccountPage() {
     });
   };
 
+  const disableTfa = () => run('tfa', async () => {
+    const r = await post<{ token: string }>('/auth/me/2fa/disable', { password: tfaOff });
+    updateSession({ ...session!, user: { ...session!.user, twoFactor: { ...session!.user.twoFactor!, enabled: false, recoveryLeft: 0 } } }, r.token);
+    setTfaOff(null);
+    return 'تم إيقاف التحقق الثنائي.';
+  });
+
   if (!session) return null;
   const c = session.company;
+  const tfa = session.user.twoFactor;
   const ends = c.subscriptionEndsAt ? Math.ceil((Date.parse(c.subscriptionEndsAt) - Date.now()) / 86400_000) : null;
   const note = (part: string) => (
     <>
@@ -132,6 +143,40 @@ export default function AccountPage() {
             {note('password')}
             <div><button className="btn primary" disabled={!pwOk || busy === 'password'} onClick={changePassword}>تغيير كلمة المرور</button></div>
           </div>
+        </section>
+
+        <section className="card">
+          <h2>التحقق الثنائي {tfa?.enabled ? <span className="badge b-ok">مفعّل</span> : tfa?.required ? <span className="badge b-warn">مطلوب</span> : null}</h2>
+          {tfa?.required && !tfa.enabled && !session.user.mustChangePassword && (
+            <div className="warn-box"><strong>منشأتك تشترط التحقق الثنائي لحسابك.</strong> فعّله الآن للمتابعة؛ باقي الشاشات تُفتح بعده.</div>
+          )}
+          {session.user.mustChangePassword ? (
+            <p className="muted" style={{ margin: 0 }}>غيّر كلمة المرور المؤقتة أولًا، ثم فعّل التحقق الثنائي من هنا.</p>
+          ) : tfa?.enabled ? (
+            <div className="fields">
+              <p className="muted" style={{ margin: 0 }}>
+                يُطلب رمز من تطبيق المصادقة بعد كلمة المرور. رموز الاسترداد المتبقية: <strong>{tfa.recoveryLeft}</strong>
+                {tfa.recoveryLeft <= 2 && <span className="warn-text"> — قاربت النفاد؛ أوقف التحقق وأعد تفعيله لرموز جديدة، أو اطلب من مدير النظام إعادة ضبطه.</span>}
+              </p>
+              {tfa.required ? (
+                <p className="faint small" style={{ margin: 0 }}>إلزامي لحسابك في منشأتك. إن فقدت جوالك ورموز الاسترداد، يعيد مدير النظام ضبطه من «الموظفون».</p>
+              ) : tfaOff === null ? (
+                <div><button className="btn" onClick={() => setTfaOff('')}>إيقاف التحقق الثنائي</button></div>
+              ) : (
+                <>
+                  <label>كلمة المرور للتأكيد<input type="password" dir="ltr" autoComplete="current-password" value={tfaOff} onChange={(e) => setTfaOff(e.target.value)} /></label>
+                  {note('tfa')}
+                  <div className="row-inline">
+                    <button className="btn danger" disabled={!tfaOff || busy === 'tfa'} onClick={disableTfa}>إيقاف</button>
+                    <button className="btn" onClick={() => setTfaOff(null)}>إلغاء</button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <TwoFactorSetup post={post} base="/auth/me/2fa" account={session.user.email ?? session.user.name}
+              onEnabled={(token) => updateSession({ ...session, user: { ...session.user, twoFactor: { ...tfa!, enabled: true, recoveryLeft: 8 } } }, token)} />
+          )}
         </section>
 
         <section className="card">

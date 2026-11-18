@@ -47,6 +47,7 @@ import { PERMISSION_GROUPS, PERMISSIONS, normalizePermissions } from '../auth/pe
 import { hashToken } from '../auth/device-auth.guard';
 import { forgetUser } from '../auth/access';
 import { forgetCutoffs } from '../org/cutoff';
+import { TFA_OFF } from '../auth/two-factor';
 
 export { PERMISSIONS } from '../auth/permissions';
 
@@ -69,6 +70,8 @@ class CompanyDto {
   @IsOptional() @IsString() invoiceNumberFormat?: string;
   // العدّ الأعمى عند إغلاق الوردية
   @IsOptional() @IsBoolean() blindCashCount?: boolean;
+  // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS | ALL
+  @IsOptional() @IsIn(['OFF', 'ADMINS', 'ALL']) twoFactorPolicy?: 'OFF' | 'ADMINS' | 'ALL';
 }
 
 /** كلمة مرور مؤقتة مقروءة: 10 أحرف وأرقام بلا المتشابه (0/O، 1/l/I) */
@@ -139,6 +142,8 @@ class UserDto {
   @IsOptional() @IsIn(['TEMP', 'SET']) passwordMode?: 'TEMP' | 'SET';
   /** كلمة المرور التي كتبها المدير: يغيّرها الموظف عند أول دخول (افتراضيًا نعم) */
   @IsOptional() @IsBoolean() mustChangePassword?: boolean;
+  /** فقد الموظف جواله: يُلغى التحقق الثنائي ويُعيد إعداده عند الدخول التالي */
+  @IsOptional() @IsBoolean() resetTwoFactor?: boolean;
   @IsOptional() @Matches(/^\d{4,6}$/, { message: 'PIN من 4 إلى 6 أرقام' }) pin?: string;
   @IsArray() @IsUUID('all', { each: true }) branchIds: string[];
   @IsOptional() @IsBoolean() isActive?: boolean;
@@ -458,8 +463,9 @@ export class OrgAdminController {
       orderBy: { name: 'asc' },
       include: { role: true, branches: true },
     });
-    return list.map(({ passwordHash, pinHash, pinSealed, branches, ...u }) => ({
+    return list.map(({ passwordHash, pinHash, pinSealed, branches, totpSecret, totpPending, totpRecovery, totpLastStep, totpEnabledAt, ...u }) => ({
       ...u,
+      twoFactor: !!totpEnabledAt,
       hasPassword: !!passwordHash,
       hasPin: !!pinHash || !!pinSealed,
       /** رمز بالصيغة القديمة (SHA-256 بلا ملح): يُستحسن إعادة تعيينه */
@@ -521,7 +527,8 @@ export class OrgAdminController {
     const couldLogin = existing.isActive && !!existing.passwordHash;
     if (willLogin && !couldLogin) await this.checkUserLimit(a, id);
     // كلمة مرور جديدة أو إيقاف → تنتهي جلساته المفتوحة على كل الأجهزة
-    const revoke = !!pw || (existing.isActive && dto.isActive === false);
+    const resetTfa = !!dto.resetTwoFactor && !!existing.totpEnabledAt;
+    const revoke = !!pw || resetTfa || (existing.isActive && dto.isActive === false);
     await emailSafe(() => this.prisma.$transaction([
       this.prisma.userBranch.deleteMany({ where: { userId: id } }),
       this.prisma.user.update({
@@ -534,6 +541,7 @@ export class OrgAdminController {
           ...(code ? { code } : {}),
           ...(pw ? { passwordHash: hashPassword(pw.password), mustChangePassword: pw.mustChange } : {}),
           ...(dto.pin ? pinData(dto.pin) : {}),
+          ...(resetTfa ? TFA_OFF : {}),
           ...(revoke && id !== a.userId ? { tokenVersion: { increment: 1 } } : {}),
           ...scopeData(dto),
           branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },

@@ -25,6 +25,8 @@ model Company {
   invoiceNumberFormat String @default("{BRANCH}-{DEVICE}-{SEQ}")
   /// العدّ الأعمى: الكاشير لا يرى النقد المتوقع عند إغلاق الوردية حتى يُدخل ما عدّه
   blindCashCount Boolean @default(false)
+  // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS (كل الصلاحيات أو إدارة المستخدمين والإعدادات) | ALL
+  twoFactorPolicy String @default("OFF")
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
   zatcaMode  String   @default("SIMULATION")
   // بيئة الربط المباشر: SANDBOX (بوابة المطورين) | SIMULATION (محاكاة فاتورة) | PRODUCTION
@@ -225,6 +227,12 @@ model User {
   passwordHash String?  // لدخول لوحة التحكم
   /// كلمة مرور مؤقتة (أنشأها المدير): يُطلب تغييرها عند أول دخول قبل أي شاشة أخرى
   mustChangePassword Boolean @default(false)
+  // التحقق الثنائي (TOTP): السر مشفّر، والمعلّق ينتظر أول رمز، ورموز الاسترداد مُجزّأة
+  totpSecret    String?
+  totpPending   String?
+  totpEnabledAt DateTime?
+  totpLastStep  Int?
+  totpRecovery  String[] @default([])
   pinHash      String?  // رمز الكاشير بالصيغة القديمة (SHA-256) — يُمحى عند تعيين رمز جديد
   pinSealed    String?  // رمز الكاشير مشفّرًا (AES-GCM) ليُشتق منه مفتاح كل فرع (auth/pin.ts)
   isActive     Boolean  @default(true)
@@ -1255,6 +1263,12 @@ model PlatformAdmin {
   tokenVersion Int      @default(0)
   lastLoginAt  DateTime?
   createdAt    DateTime @default(now())
+  // التحقق الثنائي (TOTP): السر مشفّر، والمعلّق ينتظر أول رمز، ورموز الاسترداد مُجزّأة
+  totpSecret    String?
+  totpPending   String?
+  totpEnabledAt DateTime?
+  totpLastStep  Int?
+  totpRecovery  String[] @default([])
 }
 
 /// الباقات: الحدود والخصائص المتاحة لكل شركة مشتركة
@@ -1731,4 +1745,11 @@ model ServerMetric {
   restarts     Int      @default(0)
 
   @@index([at])
+}
+
+/// ث5 — حجز المهام الخلفية: نسخة خادم واحدة تشغّل كل مهمة في وقتها
+model JobLease {
+  name   String   @id
+  holder String
+  until  DateTime
 }

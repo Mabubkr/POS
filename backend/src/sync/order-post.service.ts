@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { exclusive } from '../prisma/job-lease';
 import { StockService } from '../inventory/stock.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { DeviceDocInput } from '../zatca/device-documents';
@@ -32,7 +33,7 @@ export class OrderPostService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test') return;
-    this.timer = setInterval(() => this.drain().catch((e) => this.log.error(e)), 60_000);
+    this.timer = setInterval(() => exclusive(this.prisma, 'order.post', 55_000, () => this.drain()).catch((e) => this.log.error(e)), 60_000);
   }
 
   onModuleDestroy() {

@@ -4,6 +4,7 @@ import { Prisma, ZatcaDocType, ZatcaDocument } from '@prisma/client';
 import { sellerOf } from '../org/seller';
 import { ownerAt } from '../org/ownership';
 import { PrismaService } from '../prisma/prisma.service';
+import { exclusive } from '../prisma/job-lease';
 import {
   INITIAL_PIH, UblDocument, buildCanonicalXml, buildQr, finalXml, hashXml,
 } from './ubl';
@@ -40,7 +41,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     // الاختبارات تشغّل عدة نسخ متوازية على قاعدة واحدة: تستدعي الطابور بنفسها بدل المؤقت
     if (process.env.NODE_ENV === 'test') return;
-    this.timer = setInterval(() => this.tick().catch((e) => this.log.error(e)), 20_000);
+    this.timer = setInterval(() => exclusive(this.prisma, 'zatca.queue', 5 * 60_000, () => this.tick()).catch((e) => this.log.error(e)), 20_000);
   }
 
   onModuleDestroy() {

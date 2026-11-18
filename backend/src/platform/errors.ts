@@ -46,7 +46,9 @@ export class ServerErrorFilter extends BaseExceptionFilter {
   }
 
   catch(exception: unknown, host: ArgumentsHost) {
-    const status = exception instanceof HttpException ? exception.getStatus() : 500;
+    // أخطاء Express نفسها (حجم طلب كبير 413، JSON تالف 400، ملف غير موجود 404) تحمل حالتها: ليست أخطاء خادم
+    const own = (exception as { status?: unknown; statusCode?: unknown } | null)?.status ?? (exception as { statusCode?: unknown } | null)?.statusCode;
+    const status = exception instanceof HttpException ? exception.getStatus() : typeof own === 'number' && own >= 400 && own < 600 ? own : 500;
     if (status >= 500) {
       const req = host.switchToHttp().getRequest();
       const err = exception as Error;
@@ -59,6 +61,10 @@ export class ServerErrorFilter extends BaseExceptionFilter {
         companyId: req?.admin?.companyId ?? req?.device?.companyId ?? null,
         version: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null,
       });
+    }
+    if (!(exception instanceof HttpException) && status < 500) {
+      const res = host.switchToHttp().getResponse();
+      if (!res.headersSent) return res.status(status).json({ statusCode: status, message: (exception as Error)?.message ?? 'Bad request' });
     }
     super.catch(exception, host);
   }

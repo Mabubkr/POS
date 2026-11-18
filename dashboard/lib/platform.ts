@@ -52,7 +52,12 @@ export interface PCompany {
   flags: string[];
 }
 
-export interface PMe { name: string; email: string; role: 'OWNER' | 'MANAGER' | 'SUPPORT' | 'SALES'; roleLabel: string; abilities: string[] }
+export interface PMe {
+  name: string; email: string; role: 'OWNER' | 'MANAGER' | 'SUPPORT' | 'SALES'; roleLabel: string; abilities: string[];
+  twoFactor?: { enabled: boolean; required: boolean; recoveryLeft: number };
+}
+/** التحقق الثنائي إلزامي لفريق المنصة ولم يُفعَّل بعد */
+export const needsTfa = (me: PMe) => !!me.twoFactor?.required && !me.twoFactor.enabled;
 export const canDo = (me: PMe | null, ability: string) => !!me?.abilities.includes(ability);
 
 export interface PPlan {

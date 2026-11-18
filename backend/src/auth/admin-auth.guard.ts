@@ -14,6 +14,7 @@ import { can } from './permissions';
 import { companyState, featureForPath, forgetCompany, userAccess } from './access';
 import { BRANCH_OF, centralOnly, DataScope, scopeOf } from './scope';
 import { hasSecretField, platformAdminActive, supportGrant } from './support-access';
+import { TFA_SETUP_PATHS } from './two-factor';
 
 export interface AdminContext {
   userId: string;
@@ -55,7 +56,7 @@ export class AdminAuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest();
     const auth: string | undefined = req.headers['authorization'];
     const claims: AdminClaims | null = auth?.startsWith('Bearer ') ? verifyJwt(auth.slice(7)) : null;
-    if (!claims || claims.scope === 'platform') throw new UnauthorizedException('Login required');
+    if (!claims || (claims.scope && claims.scope !== 'support')) throw new UnauthorizedException('Login required');
     let support: AdminContext['support'];
     // الصلاحيات الفعلية: من الدور الحالي للمستخدم، لا المحفوظة في الرمز وقت الدخول
     let permissions = claims.permissions;
@@ -78,11 +79,14 @@ export class AdminAuthGuard implements CanActivate {
       // مستخدم أُوقف أو سجّل الخروج من كل الأجهزة → الرمز القديم لم يعد صالحًا
       if (!live) throw new UnauthorizedException('Login required');
       permissions = live;
-      // كلمة مرور مؤقتة: لا شيء قبل تغييرها إلا بيانات الجلسة وتغيير كلمة المرور والخروج
-      if (claims.mcp) {
+      // كلمة مرور مؤقتة أو تحقق ثنائي إلزامي لم يُعَدّ: لا شيء قبلهما إلا بيانات الجلسة وإعدادهما والخروج
+      if (claims.mcp || claims.tfs) {
         const path = String(req.originalUrl ?? req.url ?? '').split('?')[0].replace(/^\/api\/v1/, '');
-        if (!['/auth/me', '/auth/me/password', '/auth/logout-all', '/auth/features', '/demo/status'].includes(path)) {
+        if (claims.mcp && !['/auth/me', '/auth/me/password', '/auth/logout-all', '/auth/features', '/demo/status'].includes(path)) {
           throw new ForbiddenException('كلمة مرورك مؤقتة — غيّرها أولًا من «حسابي»');
+        }
+        if (claims.tfs && !TFA_SETUP_PATHS.includes(path)) {
+          throw new ForbiddenException('التحقق الثنائي مطلوب في منشأتك — فعّله أولًا من «حسابي»');
         }
       }
     }

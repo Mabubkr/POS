@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -7,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/error_reporter.dart';
 import 'data/api_client.dart';
+import 'data/device_config_store.dart';
 import 'data/local_db.dart';
 import 'screens/pin_screen.dart';
 import 'screens/setup_screen.dart';
@@ -51,11 +50,9 @@ class _BootState extends State<_Boot> {
     try {
       final db = await LocalDb.open();
       appLang.value = (await db.get('ui_lang')) == 'en' ? 'en' : 'ar';
-      final cfgJson = await db.get('device_config');
+      final cfg = await DeviceConfigStore(db).load();
       // خدمة المزامنة تُنشأ مرة واحدة فقط طوال عمر التطبيق
-      final sync = cfgJson == null
-          ? null
-          : (SyncService(db, ApiClient(DeviceConfig.fromJson(jsonDecode(cfgJson))))..start());
+      final sync = cfg == null ? null : (SyncService(db, ApiClient(cfg))..start());
       if (!mounted) return;
       setState(() {
         _db = db;

@@ -4,7 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import Icon from '../../components/Icon';
 import { ErrorBox, Modal } from '../../components/Shell';
-import { PMe, canDo, papi, platformLogout, platformToken, pput, setPlatformToken } from '../../lib/platform';
+import { PMe, canDo, needsTfa, papi, platformLogout, platformToken, ppost, pput, setPlatformToken } from '../../lib/platform';
+import { TwoFactorSetup } from '../../components/TwoFactor';
 import Overview from '../../components/platform/Overview';
 import Companies from '../../components/platform/Companies';
 import Demo from '../../components/platform/Demo';
@@ -45,7 +46,7 @@ function Console() {
 
   // الشارات: تذاكر تنتظر الرد، وطلبات ديمو جديدة
   const loadBadges = useCallback(async () => {
-    if (!me) return;
+    if (!me || needsTfa(me)) return;
     const [s, d, c] = await Promise.all([
       canDo(me, 'support') ? papi<{ needsUs: number }>('/support/badge').catch(() => ({ needsUs: 0 })) : { needsUs: 0 },
       canDo(me, 'demo') ? papi<{ requests: { status: string }[] }>('/demo').then((r) => ({ n: r.requests.filter((x) => x.status === 'NEW').length })).catch(() => ({ n: 0 })) : { n: 0 },
@@ -59,7 +60,7 @@ function Console() {
     return () => clearInterval(t);
   }, [loadBadges]);
 
-  const tabs = TABS.filter((t) => !t.ability || canDo(me, t.ability));
+  const tabs = me && needsTfa(me) ? [] : TABS.filter((t) => !t.ability || canDo(me, t.ability));
   const current = tabs.find((t) => t.key === tab) ? tab : 'overview';
 
   const changePassword = async () => {
@@ -98,7 +99,16 @@ function Console() {
         })}
       </nav>
       <main className="platform-body">
-        {!me ? <div className="empty">جارٍ التحميل…</div> : (
+        {me && needsTfa(me) ? (
+          <section className="card narrow-card">
+            <h2>فعّل التحقق الثنائي للمتابعة</h2>
+            <p className="muted" style={{ marginTop: 0 }}>
+              حساب المنصة يصل لكل الشركات المشتركة، لذلك يُشترط رمز من تطبيق على جوالك بعد كلمة المرور لكل أعضاء الفريق.
+            </p>
+            <TwoFactorSetup post={ppost} base="/me/2fa" account={me.email}
+              onEnabled={(token) => { setPlatformToken(token); papi<PMe>('/me').then(setMe).catch(() => undefined); }} />
+          </section>
+        ) : !me ? <div className="empty">جارٍ التحميل…</div> : (
           <>
             {current === 'overview' && <Overview me={me} go={go} />}
             {current === 'companies' && <Companies me={me} />}

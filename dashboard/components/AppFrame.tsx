@@ -130,7 +130,8 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
 
   // كلمة مرور مؤقتة: «حسابي» فقط حتى تُغيَّر (والخادم يمنع غيرها أيضًا)
   useEffect(() => {
-    if (!bare && session?.user.mustChangePassword && path !== '/account') router.replace('/account');
+    const tfaSetup = session?.user.twoFactor?.required && !session.user.twoFactor.enabled && !session.support;
+    if (!bare && (session?.user.mustChangePassword || tfaSetup) && path !== '/account') router.replace('/account');
   }, [bare, session, path, router]);
 
   // أخطاء المتصفح تُرسل للوحة المنصة لتُكتشف قبل أن يبلغ عنها العميل
@@ -199,6 +200,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   // الصفحة الرئيسية للوحة القيادة: من لا يملك التقارير (مثل مدير المشتريات) يُفتح على أول شاشة مسموحة له
   useEffect(() => {
     if (bare || path !== '/' || !session || session.user.mustChangePassword || canAny(session, ['reports.view'])) return;
+    if (session.user.twoFactor?.required && !session.user.twoFactor.enabled) return;
     const first = groups[0]?.items[0];
     if (first && first.href !== '/') router.replace(first.href);
   }, [bare, path, session, groups, router]);

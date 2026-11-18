@@ -12,6 +12,8 @@ export interface Session {
     locale?: 'ar' | 'en'; lastLoginAt?: string | null;
     /** كلمة مرور مؤقتة: يُطلب تغييرها قبل أي شاشة */
     mustChangePassword?: boolean;
+    /** التحقق الثنائي: مفعّل؟ وإلزامي بسياسة المنشأة؟ وكم رمز استرداد بقي */
+    twoFactor?: { enabled: boolean; required: boolean; recoveryLeft: number };
     /** نطاق البيانات: ALL = كل الفروع */
     scope?: { type: 'ALL' | 'REGION' | 'FRANCHISEE' | 'BRANCHES'; label: string; branchCount: number | null; franchiseeId: string | null };
   };
@@ -275,6 +277,7 @@ export interface User {
   isActive: boolean;
   hasPassword: boolean;
   mustChangePassword?: boolean;
+  twoFactor?: boolean;
   hasPin: boolean;
   legacyPin?: boolean;
   branchIds: string[];

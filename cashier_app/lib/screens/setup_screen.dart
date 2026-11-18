@@ -1,8 +1,7 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import '../data/api_client.dart';
+import '../data/device_config_store.dart';
 import '../data/local_db.dart';
 import '../sync/sync_service.dart';
 import 'lang_button.dart';
@@ -35,7 +34,7 @@ class _SetupScreenState extends State<SetupScreen> {
     final api = ApiClient(cfg);
     try {
       await api.getMenu(); // اختبار الاتصال والمصادقة
-      await widget.db.set('device_config', jsonEncode(cfg.toJson()));
+      await DeviceConfigStore(widget.db).save(cfg);
       if (!mounted) return;
       final sync = SyncService(widget.db, api)..start();
       runningSync = sync;

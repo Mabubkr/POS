@@ -5,6 +5,7 @@ import {
 import { IsString, MaxLength } from 'class-validator';
 import type { Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import { exclusive } from '../prisma/job-lease';
 import { AuditService } from '../audit/audit.service';
 import { forgetCompany } from '../auth/access';
 import { CurrentPlatform, PlatformCtx, PlatformGuard, PlatformRoles } from './platform.guard';
@@ -105,7 +106,7 @@ export class DemoPurgeJob implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     const days = Number(process.env.DEMO_PURGE_DAYS ?? 30);
     if (!(days > 0)) return;
-    const run = () => this.run(days).catch((e) => this.log.warn(`demo purge failed: ${(e as Error).message}`));
+    const run = () => exclusive(this.prisma, 'demo.purge', 30 * 60_000, () => this.run(days)).catch((e) => this.log.warn(`demo purge failed: ${(e as Error).message}`));
     setTimeout(run, 60_000).unref();
     this.timer = setInterval(run, 6 * 3600_000);
     this.timer.unref();

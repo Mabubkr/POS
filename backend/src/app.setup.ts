@@ -1,4 +1,5 @@
 import { ValidationPipe } from '@nestjs/common';
+import { json } from 'express';
 import { HttpAdapterHost } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { PrismaService } from './prisma/prisma.service';
@@ -20,8 +21,9 @@ export async function configureApp(app: NestExpressApplication, opts: { serveDas
   // أزمنة الطلبات لرسوم «موارد الخادم» في لوحة المنصة
   app.use(httpStatsMiddleware);
   app.enableCors({ origin: corsOrigins(production) });
-  // ملفات الاستيراد الكبيرة (آلاف الصفوف)
-  app.useBodyParser('json', { limit: '10mb' });
+  // ث9: حجم الطلب 1 ميجابايت للعموم؛ والاستيراد (آلاف الصفوف) ودفعات الكاشير (فواتير موقّعة) حتى 10
+  for (const path of ['/api/v1/admin/import', '/api/v1/sync/push']) app.use(path, json({ limit: '10mb' }));
+  app.useBodyParser('json', { limit: '1mb' });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   const prisma = app.get(PrismaService);
   // الأخطاء غير المتوقعة تُسجَّل لتظهر في لوحة المنصة

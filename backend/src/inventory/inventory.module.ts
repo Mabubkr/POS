@@ -3,6 +3,8 @@ import { InventoryController } from './inventory.controller';
 import { ProductionService } from './production.service';
 import { PurchasesService } from './purchases.service';
 import { StockService } from './stock.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { exclusive } from '../prisma/job-lease';
 
 @Global()
 @Module({
@@ -12,11 +14,11 @@ import { StockService } from './stock.service';
 })
 export class InventoryModule implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
-  constructor(private readonly stock: StockService) {}
+  constructor(private readonly stock: StockService, private readonly prisma: PrismaService) {}
 
   /** كل دقيقة: خصم مكونات الطلبات المدفوعة التي لم يُخصم مخزونها (تعثّر سابق) */
   onModuleInit() {
-    this.timer = setInterval(() => this.stock.backfillConsumption().catch(() => undefined), 5 * 60_000);
+    this.timer = setInterval(() => exclusive(this.prisma, 'inventory.backfill', 4 * 60_000, () => this.stock.backfillConsumption()).catch(() => undefined), 5 * 60_000);
   }
 
   onModuleDestroy() {

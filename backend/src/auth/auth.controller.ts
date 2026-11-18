@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import type { Request } from 'express';
+import { Prisma } from '@prisma/client';
 import { assertLoginAllowed, loginFailed, loginSucceeded } from './login-limit';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -24,6 +25,7 @@ import { hashPassword, signJwt, verifyPassword } from './crypto';
 import { hasLegacy, normalizePermissions } from './permissions';
 import { FEATURES, companyState, forgetUser } from './access';
 import { scopeOf } from './scope';
+import { beginSetup, checkLoginCode, finishSetup, readTicket, TFA_OFF, tfaRequired, tfaTicket } from './two-factor';
 
 class ProfileDto {
   @IsOptional() @IsString() @MinLength(2) name?: string;
@@ -38,6 +40,20 @@ class LoginDto {
   @IsEmail() email: string;
   @IsString() @MinLength(1) password: string;
 }
+/** الخطوة الثانية في الدخول: التذكرة من الخطوة الأولى ورمز التطبيق أو رمز استرداد */
+export class TwoFactorLoginDto {
+  @IsString() ticket: string;
+  @IsString() @MinLength(6) code: string;
+}
+export class TwoFactorCodeDto {
+  @IsString() @MinLength(6) code: string;
+}
+export class TwoFactorOffDto {
+  @IsString() password: string;
+}
+
+/** حالة الحساب اللازمة لإصدار رمز الدخول */
+interface TokenUser { id: string; companyId: string; tokenVersion: number; mustChangePassword: boolean; totpEnabledAt: Date | null }
 
 /**
  * عند أول تشغيل: إن لم يوجد أي مستخدم بكلمة مرور، نمنح أول مستخدم بصلاحية "*"
@@ -120,11 +136,47 @@ export class AuthController {
     loginSucceeded('admin', dto.email);
     const state = await companyState(this.prisma, user.companyId);
     if (state.suspended) throw new ForbiddenException(state.reason ?? 'حساب المنشأة موقوف');
+    // التحقق الثنائي مفعّل: تذكرة للخطوة الثانية بدل رمز الدخول
+    if (user.totpEnabledAt) return { twoFactor: true, ticket: tfaTicket('admin', user.id, user.tokenVersion) };
+    return this.completeLogin(user, ip);
+  }
+
+  /** الخطوة الثانية: رمز التطبيق (أو رمز استرداد) بعد كلمة المرور الصحيحة */
+  @Post('login/2fa')
+  @HttpCode(200)
+  async loginTwoFactor(@Body() dto: TwoFactorLoginDto, @Req() req: Request) {
+    const ip = req.ip ?? null;
+    const t = readTicket('admin', dto.ticket);
+    if (!t) throw new UnauthorizedException('انتهت مهلة الدخول — أدخل كلمة المرور من جديد');
+    assertLoginAllowed('admin-2fa', t.sub, ip);
+    const user = await this.prisma.user.findFirst({ where: { id: t.sub, isActive: true }, include: { role: true, company: true } });
+    if (!user || user.tokenVersion !== t.tv || !user.totpEnabledAt) throw new UnauthorizedException('انتهت مهلة الدخول — أدخل كلمة المرور من جديد');
+    const update = checkLoginCode(user, dto.code);
+    if (!update) {
+      loginFailed('admin-2fa', t.sub, ip);
+      await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login_failed', label: 'محاولة دخول فاشلة (رمز التحقق الثنائي خاطئ)', entity: 'user', entityId: user.id, entityName: user.name, ip });
+      throw new UnauthorizedException('رمز التحقق غير صحيح');
+    }
+    loginSucceeded('admin-2fa', t.sub);
+    await this.prisma.user.update({ where: { id: user.id }, data: update });
+    if (update.totpRecovery) {
+      await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.recovery_code', label: `دخول برمز استرداد (متبقٍ ${update.totpRecovery.length})`, entity: 'user', entityId: user.id, entityName: user.name, ip });
+    }
+    return this.completeLogin(user, ip);
+  }
+
+  private async completeLogin(user: TokenUser & { name: string; role: { permissions: string[] }; company: { twoFactorPolicy: string } }, ip: string | null) {
     const permissions = normalizePermissions(user.role.permissions);
-    const token = signJwt({ sub: user.id, companyId: user.companyId, permissions, tv: user.tokenVersion, ...(user.mustChangePassword ? { mcp: true } : {}) });
+    const token = this.tokenFor(user, permissions, user.company.twoFactorPolicy);
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login', label: 'تسجيل دخول للوحة التحكم', entity: 'user', entityId: user.id, entityName: user.name, ip });
     return { token, ...(await this.sessionOf(user.id)) };
+  }
+
+  /** رمز الدخول بقيود الحساب الحالية: كلمة مرور مؤقتة، وتحقق ثنائي إلزامي لم يُفعَّل */
+  private tokenFor(u: TokenUser, permissions: string[], policy: string) {
+    const tfs = !u.totpEnabledAt && tfaRequired(policy, permissions);
+    return signJwt({ sub: u.id, companyId: u.companyId, permissions, tv: u.tokenVersion, ...(u.mustChangePassword ? { mcp: true } : {}), ...(tfs ? { tfs: true } : {}) });
   }
 
   /** بيانات الجلسة: المستخدم والمنشأة والخصائص المتاحة في باقتها */
@@ -136,6 +188,11 @@ export class AuthController {
       user: {
         id: user.id, name: user.name, email: user.email, role: user.role.name, permissions: normalizePermissions(user.role.permissions),
         locale: user.locale, lastLoginAt: user.lastLoginAt, mustChangePassword: user.mustChangePassword,
+        twoFactor: {
+          enabled: !!user.totpEnabledAt,
+          required: tfaRequired(user.company.twoFactorPolicy, normalizePermissions(user.role.permissions)),
+          recoveryLeft: user.totpRecovery.length,
+        },
         // نطاق البيانات: الواجهة تخفي ما لا يخص فروعه
         scope: { type: scope.scope, label: scope.label, branchCount: scope.branchIds?.length ?? null, franchiseeId: scope.franchiseeId },
       },
@@ -192,9 +249,52 @@ export class AuthController {
     return FEATURES;
   }
 
-  private async revokeAndReissue(admin: AdminContext, data: { passwordHash?: string; mustChangePassword?: boolean }) {
-    const u = await this.prisma.user.update({ where: { id: admin.userId }, data: { ...data, tokenVersion: { increment: 1 } } });
+  // ───────────── التحقق الثنائي ─────────────
+
+  /** البدء: سر جديد ورابط otpauth (يُعرض رمز QR في الواجهة)، ولا يُفعَّل قبل أول رمز صحيح */
+  @Post('me/2fa/setup')
+  @HttpCode(200)
+  @UseGuards(AdminAuthGuard)
+  async twoFactorSetup(@CurrentAdmin() admin: AdminContext) {
+    if (admin.support) throw new ForbiddenException('هذا الإجراء غير متاح لفريق الدعم');
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: admin.userId }, include: { company: true } });
+    if (u.totpEnabledAt) throw new BadRequestException('التحقق الثنائي مفعّل — أوقفه أولًا لإعادة الإعداد');
+    const s = beginSetup(`زمام · ${u.company.name}`, u.email ?? u.name);
+    await this.prisma.user.update({ where: { id: u.id }, data: { totpPending: s.pending } });
+    return { secret: s.secret, uri: s.uri };
+  }
+
+  /** التفعيل بأول رمز من التطبيق: رموز الاسترداد تُعرض مرة واحدة، ورمز دخول جديد (الجلسات الأخرى تنتهي) */
+  @Post('me/2fa/enable')
+  @HttpCode(200)
+  @UseGuards(AdminAuthGuard)
+  async twoFactorEnable(@CurrentAdmin() admin: AdminContext, @Body() dto: TwoFactorCodeDto) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: admin.userId } });
+    const done = finishSetup(u, dto.code);
+    if (!done) throw new BadRequestException('الرمز غير صحيح — تأكد من وقت الجوال وأدخل الرمز الظاهر الآن');
+    const r = await this.revokeAndReissue(admin, done.data);
+    await this.audit.record({ companyId: u.companyId, userId: u.id, userName: u.name, action: 'auth.2fa_on', label: 'تفعيل التحقق الثنائي', entity: 'user', entityId: u.id, entityName: u.name });
+    return { ...r, recoveryCodes: done.recoveryCodes };
+  }
+
+  /** الإيقاف بكلمة المرور، إلا إن كان إلزاميًا في المنشأة */
+  @Post('me/2fa/disable')
+  @HttpCode(200)
+  @UseGuards(AdminAuthGuard)
+  async twoFactorDisable(@CurrentAdmin() admin: AdminContext, @Body() dto: TwoFactorOffDto) {
+    if (admin.support) throw new ForbiddenException('هذا الإجراء غير متاح لفريق الدعم');
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: admin.userId }, include: { company: true } });
+    if (!verifyPassword(dto.password, u.passwordHash)) throw new BadRequestException('كلمة المرور غير صحيحة');
+    if (tfaRequired(u.company.twoFactorPolicy, admin.permissions)) throw new BadRequestException('التحقق الثنائي إلزامي لحسابك في منشأتك ولا يمكن إيقافه');
+    const r = await this.revokeAndReissue(admin, TFA_OFF);
+    await this.audit.record({ companyId: u.companyId, userId: u.id, userName: u.name, action: 'auth.2fa_off', label: 'إيقاف التحقق الثنائي', entity: 'user', entityId: u.id, entityName: u.name });
+    return r;
+  }
+
+  private async revokeAndReissue(admin: AdminContext, data: Prisma.UserUpdateInput) {
+    const u = await this.prisma.user.update({ where: { id: admin.userId }, data: { ...data, tokenVersion: { increment: 1 } }, include: { company: true } });
     forgetUser(u.id);
-    return { token: signJwt({ sub: u.id, companyId: u.companyId, permissions: admin.permissions, tv: u.tokenVersion }) };
+    // الرمز الجديد يحمل قيود الحساب كما هي الآن (لا يُسقط قيد كلمة المرور المؤقتة أو التحقق الإلزامي)
+    return { token: this.tokenFor(u, admin.permissions, u.company.twoFactorPolicy) };
   }
 }

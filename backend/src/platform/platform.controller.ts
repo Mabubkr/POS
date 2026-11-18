@@ -23,6 +23,8 @@ import {
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertLoginAllowed, loginFailed, loginSucceeded } from '../auth/login-limit';
+import { beginSetup, checkLoginCode, finishSetup, readTicket, TFA_OFF, tfaTicket } from '../auth/two-factor';
+import { TwoFactorCodeDto, TwoFactorLoginDto } from '../auth/auth.controller';
 import { AuditService } from '../audit/audit.service';
 import { forgetCompany } from '../auth/access';
 import { hashPassword, signJwt, verifyPassword } from '../auth/crypto';
@@ -119,7 +121,13 @@ class MemberDto {
   @IsIn(PLATFORM_ROLES as unknown as string[]) role: PlatformRole;
   @IsOptional() @IsString() @MinLength(10, { message: 'كلمة المرور 10 أحرف على الأقل' }) password?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  /** فقد العضو جواله: يُلغى التحقق الثنائي ويُعيد إعداده عند الدخول التالي */
+  @IsOptional() @IsBoolean() resetTwoFactor?: boolean;
 }
+
+/** رمز دخول المنصة: التحقق الثنائي إلزامي لكل الفريق، فمن لم يُعدّه يُسمح له بالإعداد فقط */
+const platformToken = (a: { id: string; tokenVersion: number; totpEnabledAt: Date | null }) =>
+  signJwt({ sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion, ...(a.totpEnabledAt ? {} : { tfs: true }) }, 8);
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
 
@@ -140,13 +148,61 @@ export class PlatformController {
       throw new UnauthorizedException('البريد أو كلمة المرور غير صحيحة');
     }
     loginSucceeded('platform', dto.email);
+    if (a.totpEnabledAt) return { twoFactor: true, ticket: tfaTicket('platform', a.id, a.tokenVersion) };
     await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
-    return { token: signJwt({ sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion }, 8), admin: this.meOf(a) };
+    return { token: platformToken(a), admin: this.meOf(a) };
   }
 
-  private meOf(a: { name: string; email: string; role: string }) {
+  /** الخطوة الثانية: رمز التطبيق أو رمز استرداد */
+  @Post('auth/login/2fa')
+  @HttpCode(200)
+  async loginTwoFactor(@Body() dto: TwoFactorLoginDto, @Req() req: Request) {
+    const ip = req.ip ?? null;
+    const t = readTicket('platform', dto.ticket);
+    if (!t) throw new UnauthorizedException('انتهت مهلة الدخول — أدخل كلمة المرور من جديد');
+    assertLoginAllowed('platform-2fa', t.sub, ip);
+    const a = await this.prisma.platformAdmin.findUnique({ where: { id: t.sub } });
+    if (!a?.isActive || a.tokenVersion !== t.tv || !a.totpEnabledAt) throw new UnauthorizedException('انتهت مهلة الدخول — أدخل كلمة المرور من جديد');
+    const update = checkLoginCode(a, dto.code);
+    if (!update) {
+      loginFailed('platform-2fa', t.sub, ip);
+      throw new UnauthorizedException('رمز التحقق غير صحيح');
+    }
+    loginSucceeded('platform-2fa', t.sub);
+    await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { ...update, lastLoginAt: new Date() } });
+    return { token: platformToken(a), admin: this.meOf(a) };
+  }
+
+  private meOf(a: { name: string; email: string; role: string; totpEnabledAt?: Date | null; totpRecovery?: string[] }) {
     const role = a.role as PlatformRole;
-    return { name: a.name, email: a.email, role, roleLabel: ROLE_LABELS[role], abilities: ROLE_ABILITIES[role] ?? [] };
+    return {
+      name: a.name, email: a.email, role, roleLabel: ROLE_LABELS[role], abilities: ROLE_ABILITIES[role] ?? [],
+      twoFactor: { enabled: !!a.totpEnabledAt, required: true, recoveryLeft: a.totpRecovery?.length ?? 0 },
+    };
+  }
+
+  @UseGuards(PlatformGuard)
+  @Post('me/2fa/setup')
+  @HttpCode(200)
+  async twoFactorSetup(@CurrentPlatform() p: PlatformCtx) {
+    const a = await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } });
+    if (a.totpEnabledAt) throw new BadRequestException('التحقق الثنائي مفعّل — اطلب من مالك المنصة إعادة ضبطه لإعادة الإعداد');
+    const s = beginSetup('زمام · إدارة المنصة', a.email);
+    await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { totpPending: s.pending } });
+    return { secret: s.secret, uri: s.uri };
+  }
+
+  /** التفعيل بأول رمز: رموز الاسترداد مرة واحدة، ورمز دخول جديد (تنتهي الجلسات الأخرى) */
+  @UseGuards(PlatformGuard)
+  @Post('me/2fa/enable')
+  @HttpCode(200)
+  async twoFactorEnable(@CurrentPlatform() p: PlatformCtx, @Body() dto: TwoFactorCodeDto) {
+    const a = await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } });
+    const done = finishSetup(a, dto.code);
+    if (!done) throw new BadRequestException('الرمز غير صحيح — تأكد من وقت الجوال وأدخل الرمز الظاهر الآن');
+    const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { ...done.data, tokenVersion: { increment: 1 } } });
+    forgetPlatformAdmin(a.id);
+    return { token: platformToken(u), admin: this.meOf(u), recoveryCodes: done.recoveryCodes };
   }
 
   @UseGuards(PlatformGuard)
@@ -162,7 +218,7 @@ export class PlatformController {
     if (!verifyPassword(dto.current, a.passwordHash)) throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
     const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { passwordHash: hashPassword(dto.next), tokenVersion: { increment: 1 } } });
     forgetPlatformAdmin(a.id);
-    return { token: signJwt({ sub: u.id, companyId: '', permissions: [], scope: 'platform', tv: u.tokenVersion }, 8) };
+    return { token: platformToken(u) };
   }
 
   // ───────────── الشركات وملخص استخدامها ─────────────
@@ -355,7 +411,9 @@ export class PlatformController {
   @Get('team')
   async team() {
     const list = await this.prisma.platformAdmin.findMany({ orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }] });
-    return list.map(({ passwordHash, tokenVersion, ...a }) => ({ ...a, roleLabel: ROLE_LABELS[a.role as PlatformRole] }));
+    return list.map(({ passwordHash, tokenVersion, totpSecret, totpPending, totpRecovery, totpLastStep, totpEnabledAt, ...a }) => ({
+      ...a, roleLabel: ROLE_LABELS[a.role as PlatformRole], twoFactor: !!totpEnabledAt,
+    }));
   }
 
   @UseGuards(PlatformGuard)
@@ -385,12 +443,14 @@ export class PlatformController {
       throw new BadRequestException('يجب أن يبقى مالك نشط واحد على الأقل');
     }
     if (id === p.adminId && dto.isActive === false) throw new ForbiddenException('لا يمكنك إيقاف حسابك');
-    const revoke = !!dto.password || dto.isActive === false || dto.role !== a.role;
+    const resetTfa = !!dto.resetTwoFactor && !!a.totpEnabledAt;
+    const revoke = !!dto.password || resetTfa || dto.isActive === false || dto.role !== a.role;
     await this.prisma.platformAdmin.update({
       where: { id },
       data: {
         name: dto.name.trim(), email, phone: dto.phone?.trim() || null, role: dto.role, isActive: dto.isActive ?? a.isActive,
         ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
+        ...(resetTfa ? TFA_OFF : {}),
         ...(revoke && id !== p.adminId ? { tokenVersion: { increment: 1 } } : {}),
       },
     });

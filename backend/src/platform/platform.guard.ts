@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, SetMetad
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { verifyJwt } from '../auth/crypto';
+import { PLATFORM_TFA_SETUP_PATHS } from '../auth/two-factor';
 
 /**
  * أدوار فريق المنصة:
@@ -48,6 +49,11 @@ export class PlatformGuard implements CanActivate {
       cache.set(claims.sub, m);
     }
     if (!m.active || (claims.tv ?? 0) !== m.tv) throw new UnauthorizedException('Login required');
+    // التحقق الثنائي إلزامي لفريق المنصة: قبل إعداده لا يُتاح إلا الإعداد نفسه
+    if (claims.tfs) {
+      const path = String(req.originalUrl ?? req.url ?? '').split('?')[0].replace(/^\/api\/v1/, '');
+      if (!PLATFORM_TFA_SETUP_PATHS.includes(path)) throw new ForbiddenException('فعّل التحقق الثنائي أولًا لحماية حساب المنصة');
+    }
     const allowed = this.reflector.getAllAndOverride<PlatformRole[] | undefined>(ROLES_KEY, [ctx.getHandler(), ctx.getClass()]);
     if (allowed && !allowed.includes(m.role)) throw new ForbiddenException('دورك في فريق المنصة لا يسمح بهذا الإجراء');
     req.platform = { adminId: claims.sub, role: m.role, name: m.name } satisfies PlatformCtx;

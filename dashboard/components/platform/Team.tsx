@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { ErrorBox, Modal } from '../Shell';
 import { PMe, ago, papi, ppost, pput, strongPassword } from '../../lib/platform';
 
-interface Member { id: string; name: string; email: string; phone: string | null; role: string; roleLabel: string; isActive: boolean; lastLoginAt: string | null; createdAt: string }
-interface Form { id?: string; name: string; email: string; phone: string; role: string; password: string; isActive: boolean }
+interface Member { id: string; name: string; email: string; phone: string | null; role: string; roleLabel: string; isActive: boolean; lastLoginAt: string | null; createdAt: string; twoFactor?: boolean }
+interface Form { id?: string; name: string; email: string; phone: string; role: string; password: string; isActive: boolean; tfa?: boolean; resetTfa?: boolean }
 
 const ROLES: { key: string; label: string; desc: string }[] = [
   { key: 'OWNER', label: 'مالك', desc: 'كل شيء، بما فيه الفريق والنسخ الاحتياطي' },
@@ -29,7 +29,7 @@ export default function Team({ me }: { me: PMe }) {
     setBusy(true);
     setError(null);
     try {
-      const body = { name: form.name, email: form.email, phone: form.phone || undefined, role: form.role, isActive: form.isActive, password: form.password || undefined };
+      const body = { name: form.name, email: form.email, phone: form.phone || undefined, role: form.role, isActive: form.isActive, password: form.password || undefined, ...(form.resetTfa ? { resetTwoFactor: true } : {}) };
       if (form.id) await pput(`/team/${form.id}`, body); else await ppost('/team', body);
       if (form.password) setShown({ email: form.email, password: form.password });
       setForm(null);
@@ -54,12 +54,12 @@ export default function Team({ me }: { me: PMe }) {
           <tbody>
             {team.map((m) => (
               <tr key={m.id} className={m.isActive ? '' : 'dim'}>
-                <td>{m.name}{m.email === me.email && <span className="badge b-wait">أنت</span>}{!m.isActive && <span className="badge b-err">موقوف</span>}<div className="faint small" dir="ltr" style={{ textAlign: 'start' }}>{m.phone ?? ''}</div></td>
+                <td>{m.name}{m.email === me.email && <span className="badge b-wait">أنت</span>}{!m.isActive && <span className="badge b-err">موقوف</span>}{m.twoFactor ? <span className="badge b-ok">تحقق ثنائي</span> : <span className="badge b-warn" title="يُطلب منه إعداده عند دخوله التالي">بلا تحقق ثنائي</span>}<div className="faint small" dir="ltr" style={{ textAlign: 'start' }}>{m.phone ?? ''}</div></td>
                 <td dir="ltr" style={{ textAlign: 'start' }}>{m.email}</td>
                 <td>{m.roleLabel}</td>
                 <td className="small">{ago(m.lastLoginAt, 'لم يدخل')}</td>
                 <td className="row-actions">
-                  <button className="btn small" onClick={() => setForm({ id: m.id, name: m.name, email: m.email, phone: m.phone ?? '', role: m.role, password: '', isActive: m.isActive })}>تعديل</button>
+                  <button className="btn small" onClick={() => setForm({ id: m.id, name: m.name, email: m.email, phone: m.phone ?? '', role: m.role, password: '', isActive: m.isActive, tfa: m.twoFactor })}>تعديل</button>
                 </td>
               </tr>
             ))}
@@ -92,6 +92,9 @@ export default function Team({ me }: { me: PMe }) {
               </div>
             </label>
             {form.id && <label className="check"><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /> الحساب نشط</label>}
+            {form.id && form.tfa && (
+              <label className="check"><input type="checkbox" checked={!!form.resetTfa} onChange={(e) => setForm({ ...form, resetTfa: e.target.checked })} /> إعادة ضبط التحقق الثنائي (فقد جواله) — يعيد إعداده عند دخوله التالي</label>
+            )}
             <p className="muted small">تغيير الدور أو كلمة المرور أو الإيقاف يُخرج العضو من جلساته المفتوحة فورًا.</p>
           </div>
         </Modal>

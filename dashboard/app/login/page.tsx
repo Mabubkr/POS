@@ -3,7 +3,10 @@
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { ErrorBox } from '../../components/Shell';
+import { TwoFactorStep } from '../../components/TwoFactor';
 import { post, saveSession, Session } from '../../lib/api';
+
+type LoginResult = (Session & { token: string; twoFactor?: undefined }) | { twoFactor: true; ticket: string };
 
 export default function LoginPage() {
   const router = useRouter();
@@ -11,20 +14,54 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** بعد كلمة المرور الصحيحة لحساب بتحقق ثنائي: تذكرة الخطوة الثانية */
+  const [ticket, setTicket] = useState<string | null>(null);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  function enter(res: Session & { token: string }) {
+    saveSession(res.token, { user: res.user, company: res.company });
+    const setup = res.user.twoFactor?.required && !res.user.twoFactor.enabled;
+    router.replace(res.user.mustChangePassword || setup ? '/account' : '/');
+  }
+
+  async function attempt(fn: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
-      const res = await post<Session & { token: string }>('/auth/login', { email, password });
-      saveSession(res.token, { user: res.user, company: res.company });
-      router.replace(res.user.mustChangePassword ? '/account' : '/');
+      await fn();
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    attempt(async () => {
+      const res = await post<LoginResult>('/auth/login', { email, password });
+      if (res.twoFactor) setTicket(res.ticket);
+      else enter(res);
+    });
+  };
+
+  const verify = (code: string) => attempt(async () => {
+    try {
+      enter(await post<Session & { token: string }>('/auth/login/2fa', { ticket, code }));
+    } catch (err) {
+      // انتهت مهلة التذكرة: يعود لكلمة المرور
+      if (/مهلة/.test((err as Error).message)) setTicket(null);
+      throw err;
+    }
+  });
+
+  if (ticket) {
+    return (
+      <div className="login-wrap">
+        <form className="card login" onSubmit={(e) => e.preventDefault()}>
+          <TwoFactorStep onSubmit={verify} onBack={() => { setTicket(null); setError(null); }} busy={busy} error={error} />
+        </form>
+      </div>
+    );
   }
 
   return (
