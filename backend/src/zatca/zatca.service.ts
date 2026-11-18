@@ -38,6 +38,8 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
+    // الاختبارات تشغّل عدة نسخ متوازية على قاعدة واحدة: تستدعي الطابور بنفسها بدل المؤقت
+    if (process.env.NODE_ENV === 'test') return;
     this.timer = setInterval(() => this.tick().catch((e) => this.log.error(e)), 20_000);
   }
 
