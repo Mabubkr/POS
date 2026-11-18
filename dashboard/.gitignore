@@ -1,0 +1,6 @@
+# Playwright
+/e2e/.account.json
+/test-results/
+/playwright-report/
+/out/
+/.next-e2e/
