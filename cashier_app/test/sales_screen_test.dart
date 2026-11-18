@@ -1,0 +1,283 @@
+// شاشة البيع من الواجهة: البيع والمقاسات والإضافات، الدفع والتقسيم والباقي، التعليق والاسترجاع،
+// الخصم وموافقة المشرف، والتحقق من الجوال، وحركات النقد — بقاعدة في الذاكرة ودون إنترنت.
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_cashier/models/menu.dart';
+import 'package:pos_cashier/screens/sales_screen.dart';
+
+import 'support/fake_sync.dart';
+
+const supervisorPin = '741852';
+
+Menu testMenu() => Menu.fromJson(jsonDecode(jsonEncode({
+      'store': {
+        'companyName': 'كيان', 'vatNumber': '310874375800003', 'branchName': 'فرع العليا',
+        'orderTypes': ['DRIVE_THRU', 'TAKEAWAY'], 'invoiceTemplate': 'RYD-01-1-{SEQ}',
+      },
+      'categories': [
+        {'id': 'coffee', 'name': 'قهوة'},
+        {'id': 'bakery', 'name': 'مخبوزات'},
+      ],
+      'products': [
+        {'id': 'esp', 'categoryId': 'coffee', 'name': 'إسبريسو', 'price': 1000},
+        {'id': 'latte', 'categoryId': 'coffee', 'name': 'لاتيه', 'price': 1500, 'modifierGroupIds': ['milk']},
+        {'id': 'latte-s', 'parentId': 'latte', 'categoryId': 'coffee', 'name': 'لاتيه صغير', 'sizeName': 'صغير', 'sizeCode': 'S', 'price': 1500, 'sortOrder': 0},
+        {'id': 'latte-l', 'parentId': 'latte', 'categoryId': 'coffee', 'name': 'لاتيه كبير', 'sizeName': 'كبير', 'sizeCode': 'L', 'price': 1900, 'sortOrder': 1},
+        {'id': 'croissant', 'categoryId': 'bakery', 'name': 'كرواسون', 'price': 800},
+      ],
+      'modifierGroups': [
+        {'id': 'milk', 'name': 'الحليب', 'maxSelect': 1, 'modifiers': [
+          {'id': 'oat', 'name': 'شوفان', 'price': 300},
+        ]},
+      ],
+      'tables': [],
+      'users': [
+        {'id': 'sup', 'name': 'المشرف خالد', 'pinHash': sha256.convert(utf8.encode(supervisorPin)).toString(),
+          'role': {'permissions': ['orders.discount', 'orders.void', 'orders.refund', 'shift.cash']}},
+      ],
+      'tenders': [
+        {'id': 't-cash', 'code': 'CASH', 'name': 'نقدًا', 'kind': 'CASH'},
+        {'id': 't-mada', 'code': 'MADA', 'name': 'مدى', 'kind': 'CARD'},
+      ],
+    })));
+
+StaffUser staff(String id, List<String> permissions) =>
+    StaffUser.fromJson({'id': id, 'name': id == 'owner' ? 'سارة' : 'كاشير', 'role': {'permissions': permissions}});
+
+final manager = staff('owner', ['*']);
+final cashier = staff('cashier', ['orders.create', 'orders.pay', 'shift.open', 'shift.close']);
+
+/// خط الاختبارات (Ahem) يرسم كل حرف مربعًا بعرض حجمه، فالنص العربي أعرض بكثير من الحقيقي
+/// ويظهر «تجاوز» وهمي في صفوف السلة الضيقة؛ نتجاهل هذا الخطأ وحده.
+void ignoreTextOverflow() {
+  final original = FlutterError.onError;
+  FlutterError.onError = (details) {
+    if (details.exceptionAsString().contains('overflowed')) return;
+    original?.call(details);
+  };
+  addTearDown(() => FlutterError.onError = original);
+}
+
+/// يفتح شاشة البيع بوردية نقدها الافتتاحي 500 ريال
+Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user}) async {
+  ignoreTextOverflow();
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final db = FakeDb();
+  final sync = fakeSync(testMenu(), db: db);
+  final shift = {'id': 'shift-1', 'userId': (user ?? manager).id, 'openedAt': DateTime.now().toUtc().toIso8601String(), 'openingCash': 50000};
+  await tester.pumpWidget(MaterialApp(
+    home: Directionality(textDirection: TextDirection.rtl, child: SalesScreen(sync: sync, user: user ?? manager, shift: shift)),
+  ));
+  await tester.pumpAndSettle();
+  // إزالة الشاشة في النهاية توقف مؤقّتها الدوري
+  addTearDown(() => tester.pumpWidget(const SizedBox()));
+  return db;
+}
+
+/// بطاقة الصنف في شبكة المنيو (اسم الصنف يتكرر في سطر السلة بعد إضافته)
+Future<void> tapProduct(WidgetTester tester, String name) async {
+  await tester.tap(find.descendant(of: find.byType(GridView), matching: find.text(name)));
+  await tester.pumpAndSettle();
+}
+
+Future<void> tapText(WidgetTester tester, String text) async {
+  await tester.tap(find.text(text).last);
+  await tester.pumpAndSettle();
+}
+
+/// قيمة صف «الإجمالي» في السلة
+String totalShown(WidgetTester tester) {
+  final row = find.ancestor(of: find.text('الإجمالي'), matching: find.byType(Row)).first;
+  final texts = tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text))).map((t) => t.data).toList();
+  return texts.last!;
+}
+
+Map<String, dynamic> onlyOrder(FakeDb db) {
+  expect(db.orders, hasLength(1));
+  return db.orders.values.single;
+}
+
+void main() {
+  testWidgets('بيع صنف مرتين بالنقد: الطلب يُحفظ بالضريبة والفاتورة، والسلة تفرغ، والطلب بانتظار التسليم', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tapProduct(tester, 'إسبريسو');
+    expect(totalShown(tester), '20.00 ر.س');
+
+    await tapText(tester, 'نقدًا');
+    expect(find.text('طلب جديد'), findsOneWidget, reason: 'نافذة الإيصال');
+    final o = onlyOrder(db);
+    expect(o['status'], 'PAID');
+    expect(o['type'], 'DRIVE_THRU', reason: 'أول نوع مفعّل هو الافتراضي');
+    expect(o['total'], 2000);
+    expect(o['vatAmount'], 261);
+    expect(o['subtotal'] + o['vatAmount'], o['total']);
+    expect(o['invoiceNumber'], 'RYD-01-1-0000001');
+    expect(o['shiftId'], 'shift-1');
+    expect(o['items'], [isA<Map>().having((i) => i['quantity'], 'quantity', 2).having((i) => i['unitPrice'], 'unitPrice', 1000)]);
+    expect(o['payments'], [isA<Map>().having((p) => p['method'], 'method', 'CASH').having((p) => p['amount'], 'amount', 2000)]);
+
+    await tapText(tester, 'طلب جديد');
+    expect(totalShown(tester), '0.00 ر.س');
+    expect(find.textContaining('بانتظار التسليم (1)'), findsOneWidget);
+  });
+
+  testWidgets('المقاس والإضافة: السعر = سعر المقاس + الإضافة، ويُحفظان في الطلب', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'لاتيه');
+    expect(find.text('المقاس'), findsOneWidget);
+    await tapText(tester, 'كبير');
+    await tapText(tester, 'شوفان +3.00 ر.س');
+    await tapText(tester, 'إضافة 22.00 ر.س');
+    expect(totalShown(tester), '22.00 ر.س');
+
+    await tapText(tester, 'مدى');
+    final item = (onlyOrder(db)['items'] as List).single as Map;
+    expect(item['productId'], 'latte-l');
+    expect(item['unitPrice'], 2200);
+    expect((item['modifiers'] as List).single['id'], 'oat');
+    expect((onlyOrder(db)['payments'] as List).single['method'], 'CARD');
+  });
+
+  testWidgets('البحث يجد الصنف من أي تصنيف ويطبّع الهمزات', (tester) async {
+    await openSales(tester);
+    final searchBox = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'بحث عن صنف');
+    final grid = find.byType(GridView);
+    expect(find.descendant(of: grid, matching: find.text('كرواسون')), findsNothing, reason: 'في تصنيف آخر');
+    await tester.enterText(searchBox, 'كرواسون');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: grid, matching: find.text('كرواسون')), findsOneWidget);
+    expect(find.descendant(of: grid, matching: find.text('إسبريسو')), findsNothing);
+    await tester.enterText(searchBox, 'اسبريسو');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: grid, matching: find.text('إسبريسو')), findsOneWidget, reason: 'ا تطابق إ');
+  });
+
+  testWidgets('تقسيم الدفع: نقد وبطاقة بزر «الباقي» يغطيان الإجمالي', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tapProduct(tester, 'إسبريسو');
+    await tapText(tester, 'تقسيم الدفع');
+    expect(find.text('الدفع — 20.00 ر.س'), findsOneWidget);
+    final fields = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await tester.enterText(fields.at(0), '12');
+    await tester.pumpAndSettle();
+    // «الباقي» بجانب مدى يملأ المتبقي 8.00
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(TextButton, 'الباقي')).at(1));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'تأكيد الدفع');
+
+    final pays = onlyOrder(db)['payments'] as List;
+    expect(pays.map((p) => [p['method'], p['amount']]).toList(), [['CASH', 1200], ['CARD', 800]]);
+  });
+
+  testWidgets('نقد أكثر من الإجمالي: يظهر الباقي للعميل، والدفعة بالإجمالي مع المستلم', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tapProduct(tester, 'إسبريسو');
+    await tapText(tester, 'تقسيم الدفع');
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).at(0), '50');
+    await tester.pumpAndSettle();
+    expect(find.text('الباقي للعميل'), findsOneWidget);
+    expect(find.text('30.00 ر.س'), findsOneWidget);
+    await tapText(tester, 'تأكيد الدفع');
+
+    final cash = (onlyOrder(db)['payments'] as List).single as Map;
+    expect(cash['amount'], 2000);
+    expect(cash['tendered'], 5000);
+    expect(find.text('الباقي للعميل: 30.00 ر.س'), findsOneWidget);
+  });
+
+  testWidgets('تعليق الطلب باسم العميل ثم استرجاعه كما كان', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tester.tap(find.widgetWithText(OutlinedButton, 'تعليق'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'أحمد');
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('تعليق')));
+    await tester.pumpAndSettle();
+    expect(totalShown(tester), '0.00 ر.س');
+    expect(db.held.single['label'], 'أحمد');
+    expect(db.orders, isEmpty, reason: 'المعلّق ليس بيعًا');
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'المعلّقة'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'أحمد');
+    expect(totalShown(tester), '10.00 ر.س');
+    expect(db.held, isEmpty);
+  });
+
+  testWidgets('خصم 10% بصلاحية الكاشير: الإجمالي ينقص والطلب يحمل الخصم ومن وافق', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tapProduct(tester, 'إسبريسو');
+    await tester.tap(find.widgetWithText(OutlinedButton, 'خصم'));
+    await tester.pumpAndSettle();
+    await tapText(tester, '10%');
+    expect(find.text('الخصم 10%'), findsOneWidget);
+    expect(totalShown(tester), '18.00 ر.س');
+
+    await tapText(tester, 'نقدًا');
+    final o = onlyOrder(db);
+    expect(o['total'], 1800);
+    expect(o['discountById'], 'owner');
+    expect(o['discount'], greaterThan(0));
+  });
+
+  testWidgets('كاشير بلا صلاحية الخصم: يلزم رمز المشرف، والرمز الخاطئ لا يمرّ', (tester) async {
+    final db = await openSales(tester, user: cashier);
+    await tapProduct(tester, 'إسبريسو');
+    await tester.tap(find.widgetWithText(OutlinedButton, 'خصم'));
+    await tester.pumpAndSettle();
+    await tapText(tester, '10%');
+    expect(find.text('موافقة المشرف'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'رمز المشرف'), '111111');
+    await tapText(tester, 'موافقة');
+    expect(find.text('رمز غير صحيح'), findsOneWidget);
+    expect(find.text('الخصم 10%'), findsNothing);
+
+    await tester.enterText(find.widgetWithText(TextField, 'رمز المشرف'), supervisorPin);
+    await tapText(tester, 'موافقة');
+    expect(find.text('الخصم 10%'), findsOneWidget);
+    await tapText(tester, 'نقدًا');
+    expect(onlyOrder(db)['discountById'], 'sup');
+  });
+
+  testWidgets('جوال عميل غير صحيح يوقف الدفع برسالة ولا يُحفظ طلب', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tester.enterText(find.widgetWithText(TextFormField, 'جوال العميل'), '12345');
+    await tester.pump();
+    await tapText(tester, 'نقدًا');
+    expect(find.text('رقم الجوال غير صحيح (مثال: 0501234567)'), findsOneWidget);
+    expect(db.orders, isEmpty);
+  });
+
+  testWidgets('حركة نقد: الإخراج بأكثر من المتوقع في الدرج مرفوض، والصحيح يُسجَّل وينقص المتوقع', (tester) async {
+    final db = await openSales(tester);
+    await tester.tap(find.byTooltip('حركة نقد: إيداع، مصروف نثري، فكة'));
+    await tester.pumpAndSettle();
+    expect(find.text('المتوقع في الدرج الآن: 500.00 ر.س'), findsOneWidget);
+    final amount = find.widgetWithText(TextField, 'المبلغ (ريال)');
+    await tester.enterText(amount, '600');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('أكبر من النقد المتوقع في الدرج'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'إخراج')).onPressed, isNull);
+
+    await tester.enterText(amount, '100');
+    await tester.pumpAndSettle();
+    await tapText(tester, 'إخراج');
+    final move = db.cashMoves.single;
+    expect(move['type'], 'OUT');
+    expect(move['reason'], 'BANK_DEPOSIT');
+    expect(move['amount'], 10000);
+    expect(move['shiftId'], 'shift-1');
+    expect(find.textContaining('المتوقع في الدرج الآن 400.00 ر.س'), findsOneWidget);
+  });
+}
