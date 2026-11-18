@@ -194,7 +194,7 @@ export default function Companies({ me }: { me: PMe }) {
                       ? <span className={d! < 0 ? 'neg' : d! <= 14 ? 'warn-text' : ''}>{c.subscriptionEndsAt.slice(0, 10)}{d! < 0 ? ' (منتهٍ)' : d! <= 14 ? ` (${d} يوم)` : ''}</span>
                       : <span className="faint">مفتوح</span>}
                   </td>
-                  <td className="small">
+                  <td className="small flags-cell">
                     {c.flags.length || c.openTickets ? (
                       <ul className="flags">
                         {c.flags.map((f) => <li key={f}>{f}</li>)}
@@ -202,7 +202,7 @@ export default function Companies({ me }: { me: PMe }) {
                       </ul>
                     ) : <span className="pos">✓ سليمة</span>}
                   </td>
-                  <td className="row-actions">
+                  <td className="row-actions wrap">
                     <button className="btn small" onClick={() => openDetail(c)}>تفاصيل</button>
                     {manage && <button className="btn small" onClick={() => setEdit({
                       id: c.id, name: c.name, planCode: c.planCode ?? '', maxBranches: c.maxBranches?.toString() ?? '', maxDevices: c.maxDevices?.toString() ?? '',

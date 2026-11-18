@@ -114,7 +114,7 @@ export function TwoFactorSetup({ post, base, account, onEnabled }: {
     return (
       <div className="fields">
         <p className="muted" style={{ margin: 0 }}>
-          بعد كلمة المرور يُطلب رمز من تطبيق على جوالك (Google Authenticator أو Microsoft Authenticator أو غيرهما)، فلا تكفي كلمة المرور وحدها لمن عرفها.
+          بعد كلمة المرور يُطلب رمز من تطبيق على جوالك، مثل <bdi>Google Authenticator</bdi> أو <bdi>Microsoft Authenticator</bdi>، فلا تكفي كلمة المرور وحدها لمن عرفها.
         </p>
         <ErrorBox error={error} />
         <div>

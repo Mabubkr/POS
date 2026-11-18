@@ -1030,3 +1030,15 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .steps-list { margin: 0; padding-inline-start: 20px; }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .login .link-btn { color: var(--accent); }
+/* أزرار صف كثيرة: تلتف على سطرين بدل أن تمد الجدول خارج الشاشة */
+.row-actions.wrap { display: table-cell; min-width: 210px; max-width: 250px; text-align: end; }
+.row-actions.wrap > .btn { margin: 2px; }
+.flags-cell { min-width: 150px; }
+/* لوحة الأرقام: ست بطاقات صفّ واحد على الشاشات العريضة وثلاث على المتوسطة، بدل بطاقة يتيمة في سطر */
+.kpis:has(> :nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 1560px) { .kpis:has(> :nth-child(6):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .kpis:has(> :nth-child(6):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* شرائح أنواع الطلب في الإعدادات: بلا هامش الحقول العلوي */
+.chip label.check { padding-top: 0; }
+/* منتج بلا صورة: مساحة أقل للحرف البديل فتظهر أصناف أكثر في الشاشة */
+.product-img:not(.large):has(.placeholder) { aspect-ratio: 16 / 7; }
