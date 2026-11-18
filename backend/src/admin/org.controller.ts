@@ -67,6 +67,8 @@ class CompanyDto {
   @IsOptional() @IsArray() @ArrayMinSize(1) @IsIn(['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'], { each: true }) orderTypes?: string[];
   // صيغة رقم الفاتورة، مثل {BRANCH}-{DEVICE}-{SEQ}
   @IsOptional() @IsString() invoiceNumberFormat?: string;
+  // العدّ الأعمى عند إغلاق الوردية
+  @IsOptional() @IsBoolean() blindCashCount?: boolean;
 }
 
 class BranchDto {

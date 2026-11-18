@@ -125,6 +125,7 @@ export class SyncService {
         branchNameEn: branch.nameEn,
         dayCutoffMinutes: branch.dayCutoffMinutes ?? branch.company.dayCutoffMinutes, // بداية يوم العمل (الفرع ثم المنشأة)
         orderTypes: branch.company.orderTypes, // أنواع الطلب المفعّلة، والأول افتراضي
+        blindCashCount: branch.company.blindCashCount, // لا يُعرض النقد المتوقع قبل العدّ عند الإغلاق
         logoUrl: branch.company.logoUrl,
         vatNumber: sellerOf(branch).vatNumber,
         crNumber: sellerOf(branch).crNumber,
@@ -227,14 +228,15 @@ export class SyncService {
     for (const s of dto.shifts) {
       const owner = await this.prisma.shift.findUnique({
         where: { id: s.id },
-        select: { deviceId: true, businessDate: true },
+        select: { deviceId: true, businessDate: true, countCorrectedAt: true },
       });
       // لا نسمح لجهاز بتعديل وردية جهاز آخر
       if (owner && owner.deviceId !== device.deviceId) continue;
 
       const data = {
         closedAt: s.closedAt ? new Date(s.closedAt) : null,
-        closingCash: s.closingCash ?? null,
+        // نقد صُحّح من لوحة التحكم لا يعود لرقم الجهاز إن أعاد إرسال الوردية
+        ...(owner?.countCorrectedAt ? {} : { closingCash: s.closingCash ?? null }),
         expectedCash: s.expectedCash ?? null,
         endsDay: s.endsDay === true,
       };

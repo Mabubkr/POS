@@ -491,40 +491,68 @@ class _SalesScreenState extends State<SalesScreen> {
       if (!cart.isEmpty) await _hold(label: tr('من وردية {0}', [widget.user.name]));
       if (!mounted) return;
     }
+    final blind = widget.sync.menu?.store.blindCashCount ?? false;
     final c = TextEditingController();
     var endsDay = false;
-    final counted = await showDialog<int>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: Text(tr('إغلاق الوردية')),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(tr('النقد المتوقع في الدرج: {0}', [formatSar(expected)])),
-            TextField(
-              controller: c,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: tr('النقد المعدود فعليًا (ريال)')),
-            ),
-            const SizedBox(height: 8),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: endsDay,
-              onChanged: (v) => setD(() => endsDay = v ?? false),
-              title: Text(tr('آخر وردية اليوم — إقفال يوم العمل')),
-              subtitle: Text(tr('يُقفل اليوم فور الإغلاق ولو بعد منتصف الليل، وأي وردية تُفتح بعدها تتبع اليوم التالي.')),
-            ),
-          ]),
+    int? counted;
+    // المعدود إلزامي (الفراغ ليس صفرًا)، وعند وجود فرق: تأكيد أو رجوع للعدّ قبل الإغلاق النهائي
+    while (true) {
+      counted = await showDialog<int>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) {
+            final value = double.tryParse(c.text.replaceAll(',', '.').trim());
+            return AlertDialog(
+              title: Text(tr('إغلاق الوردية')),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(blind
+                    ? tr('عُدّ النقد في الدرج وأدخل المبلغ. يظهر الفرق بعد الإدخال.')
+                    : tr('النقد المتوقع في الدرج: {0}', [formatSar(expected)])),
+                TextField(
+                  controller: c,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: tr('النقد المعدود فعليًا (ريال)')),
+                  onChanged: (_) => setD(() {}),
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: endsDay,
+                  onChanged: (v) => setD(() => endsDay = v ?? false),
+                  title: Text(tr('آخر وردية اليوم — إقفال يوم العمل')),
+                  subtitle: Text(tr('يُقفل اليوم فور الإغلاق ولو بعد منتصف الليل، وأي وردية تُفتح بعدها تتبع اليوم التالي.')),
+                ),
+              ]),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إلغاء'))),
+                FilledButton(
+                  onPressed: value != null && value >= 0 ? () => Navigator.pop(ctx, (value * 100).round()) : null,
+                  child: Text(endsDay ? tr('إغلاق وإقفال اليوم') : tr('إغلاق')),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (counted == null || !mounted) return;
+      final diff = counted - expected;
+      if (diff == 0) break;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: Icon(Icons.warning_amber, color: diff < 0 ? Colors.red.shade700 : Colors.orange.shade800, size: 36),
+          title: Text(diff < 0 ? tr('عجز في الصندوق: {0}', [formatSar(-diff)]) : tr('زيادة في الصندوق: {0}', [formatSar(diff)])),
+          content: Text(tr('المعدود {0} والمتوقع {1}. أعد عدّ النقد قبل الإغلاق — بعد الإغلاق لا يُصحَّح المبلغ إلا من لوحة التحكم.', [formatSar(counted!), formatSar(expected)])),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إلغاء'))),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, ((double.tryParse(c.text) ?? 0) * 100).round()),
-              child: Text(endsDay ? tr('إغلاق وإقفال اليوم') : tr('إغلاق')),
-            ),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('رجوع للعدّ'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('تأكيد الإغلاق'))),
           ],
         ),
-      ),
-    );
-    if (counted == null) return;
+      );
+      if (confirmed == true) break;
+      if (!mounted) return;
+    }
     await widget.sync.db.saveShift({
       ...widget.shift,
       'closedAt': DateTime.now().toUtc().toIso8601String(),

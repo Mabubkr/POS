@@ -1,11 +1,18 @@
 import { intersect } from '../auth/scope';
-import { BadRequestException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { IsInt, IsString, Max, Min, MinLength } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { resolveBranches } from '../org/branch-filter';
 import { businessDateOf, dateOnly, ymd } from '../org/business-day';
 import { BusinessDayService } from './business-day.service';
 import { cashReasonLabel } from '../org/cash';
+
+class RecountDto {
+  /** النقد المعدود الصحيح بالهللة */
+  @IsInt() @Min(0) @Max(100_000_000) counted: number;
+  @IsString() @MinLength(3, { message: 'اكتب سبب التصحيح' }) reason: string;
+}
 
 /** تقرير نهاية اليوم: يوم العمل لكل فرع، حالته، وأرقامه المعتمدة */
 @Controller('admin/business-days')
@@ -50,6 +57,64 @@ export class DaysController {
       id: m.id, type: m.type, reason: m.reason, reasonLabel: cashReasonLabel(m.reason), amount: m.amount, note: m.note, reference: m.reference,
       createdAt: m.createdAt, user: name(m.userId), approvedBy: m.approvedById && m.approvedById !== m.userId ? name(m.approvedById) : null,
     }));
+  }
+
+  /** ورديات اليوم: من فتحها وأغلقها، والنقد المتوقع والمعدود والفرق، وأي تصحيح بعد الإغلاق */
+  @Get(':id/shifts')
+  async shifts(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const day = await this.prisma.businessDay.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
+    if (!day) throw new NotFoundException('اليوم غير موجود');
+    const list = await this.prisma.shift.findMany({ where: { branchId: day.branchId, businessDate: day.date }, orderBy: { openedAt: 'asc' } });
+    const ids = [...new Set(list.flatMap((s) => [s.userId, s.countCorrectedById]).filter((x): x is string => !!x))];
+    const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    const name = (uid: string | null) => users.find((u) => u.id === uid)?.name ?? null;
+    return list.map((s) => ({
+      id: s.id, user: name(s.userId), openedAt: s.openedAt, closedAt: s.closedAt, openingCash: s.openingCash,
+      expectedCash: s.expectedCash, closingCash: s.closingCash,
+      difference: s.closingCash != null && s.expectedCash != null ? s.closingCash - s.expectedCash : null,
+      correction: s.countCorrectedAt
+        ? { original: s.countedOriginal, at: s.countCorrectedAt, by: name(s.countCorrectedById), reason: s.countCorrectionReason }
+        : null,
+    }));
+  }
+
+  /**
+   * تصحيح النقد المعدود لوردية مغلقة (نقد لم يُعدّ، خطأ إدخال). لا تُفتح الوردية على الجهاز:
+   * يبقى الرقم الأصلي محفوظًا مع من صحّح ولماذا، ويُحدَّث اليوم المقفل وتجميعاته. ممنوع في فترة مقفلة.
+   */
+  @Post('shifts/:shiftId/recount')
+  @RequirePermission('shifts.recount')
+  async recount(@CurrentAdmin() a: AdminContext, @Param('shiftId', ParseUUIDPipe) shiftId: string, @Body() dto: RecountDto) {
+    const s = await this.prisma.shift.findFirst({
+      where: { id: shiftId, branch: { companyId: a.companyId }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
+    });
+    if (!s) throw new NotFoundException('الوردية غير موجودة');
+    if (!s.closedAt) throw new BadRequestException('الوردية مفتوحة بعد — يُدخل النقد المعدود عند إغلاقها في الكاشير');
+    const locked = await this.prisma.periodClose.findFirst({
+      where: { branchId: s.branchId, periodStart: { lte: s.openedAt }, periodEnd: { gt: s.openedAt } },
+      select: { month: true },
+    });
+    if (locked) throw new BadRequestException(`شهر ${locked.month} مقفل لهذا الفرع — أعد فتحه أولًا لتصحيح الوردية`);
+    if (s.closingCash === dto.counted) throw new BadRequestException('المبلغ نفسه المسجّل حاليًا');
+    const updated = await this.prisma.shift.update({
+      where: { id: s.id },
+      data: {
+        closingCash: dto.counted,
+        // الرقم الأصلي من الكاشير يبقى كما هو عبر كل التصحيحات
+        countedOriginal: s.countCorrectedAt ? s.countedOriginal : s.closingCash,
+        countCorrectedAt: new Date(),
+        countCorrectedById: a.userId,
+        countCorrectionReason: dto.reason.trim(),
+      },
+    });
+    // اليوم المقفل: لقطته وتجميعاته تأخذ الرقم الجديد
+    const company = await this.prisma.branch.findUniqueOrThrow({ where: { id: s.branchId }, select: { companyId: true } });
+    await this.days.afterOrderChange(company.companyId, s.branchId, s.businessDate, 0);
+    return {
+      id: updated.id, closingCash: updated.closingCash, expectedCash: updated.expectedCash,
+      difference: updated.expectedCash != null ? dto.counted - updated.expectedCash : null,
+      previous: s.closingCash,
+    };
   }
 
   /** إقفال اليوم الآن دون انتظار نهاية وقته (إن أُغلقت كل وردياته ووصلت كل طلبات أجهزته) */

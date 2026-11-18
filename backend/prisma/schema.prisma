@@ -23,6 +23,8 @@ model Company {
   pricesIncludeVat Boolean @default(true)
   // صيغة رقم الفاتورة المطبوع: {REGION} {BRANCH} {DEVICE} {SEQ} — التسلسل لكل جهاز لا يتكرر ولا يُصفَّر
   invoiceNumberFormat String @default("{BRANCH}-{DEVICE}-{SEQ}")
+  /// العدّ الأعمى: الكاشير لا يرى النقد المتوقع عند إغلاق الوردية حتى يُدخل ما عدّه
+  blindCashCount Boolean @default(false)
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
   zatcaMode  String   @default("SIMULATION")
   // بيئة الربط المباشر: SANDBOX (بوابة المطورين) | SIMULATION (محاكاة فاتورة) | PRODUCTION
@@ -505,6 +507,11 @@ model Shift {
   // يوم العمل = يوم فتح الوردية (بعد إزاحة بداية اليوم)، فوردية الليل كلها تتبع يومًا واحدًا
   businessDate DateTime  @db.Date
   endsDay      Boolean   @default(false) // آخر وردية في اليوم: إغلاقها يُقفل يوم العمل ولو بعد منتصف الليل
+  /// تصحيح النقد المعدود بعد الإغلاق (من لوحة التحكم): الرقم الأصلي كما أدخله الكاشير، ومن صحّح ومتى ولماذا
+  countedOriginal       Int?
+  countCorrectedAt      DateTime?
+  countCorrectedById    String?   @db.Uuid
+  countCorrectionReason String?
 
   branch       Branch    @relation(fields: [branchId], references: [id])
   user         User      @relation(fields: [userId], references: [id])

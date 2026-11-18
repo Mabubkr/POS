@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import { api, del, imageSrc, put } from '../../lib/api';
 
-interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string }
+interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string; blindCashCount?: boolean }
 
 const ORDER_TYPES: [string, string][] = [['DRIVE_THRU', 'درايف ثرو'], ['TAKEAWAY', 'سفري'], ['DINE_IN', 'محلي'], ['DELIVERY', 'توصيل']];
 
@@ -17,7 +17,7 @@ const invoicePreview = (f: string) =>
   f.replace('{REGION}', 'R-QSM').replace('{BRANCH}', 'BR-0014').replace('{DEVICE}', '2').replace('{SEQ}', '0000153').replace(/^-+|-+$/g, '').replace(/--+/g, '-');
 
 export default function SettingsPage() {
-  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}' });
+  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}', blindCount: false });
   const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -26,7 +26,7 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Company>('/admin/company')
       .then((c) => {
-        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}' });
+        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}', blindCount: c.blindCashCount ?? false });
         setLogo(c.logoUrl);
       })
       .catch((e) => setError(e.message));
@@ -44,6 +44,7 @@ export default function SettingsPage() {
         dayCutoffMinutes: form.dayCutoff,
         orderTypes: form.orderTypes,
         invoiceNumberFormat: form.invoiceFormat,
+        blindCashCount: form.blindCount,
       });
       setSaved(true);
     } catch (e) {
@@ -139,6 +140,17 @@ export default function SettingsPage() {
                 );
               })}
             </div>
+          </div>
+          <div>
+            <strong className="small">إغلاق الوردية في الكاشير</strong>
+            <label className="inline check" style={{ marginTop: 4 }}>
+              <input type="checkbox" checked={form.blindCount} onChange={(e) => setForm({ ...form, blindCount: e.target.checked })} />
+              العدّ الأعمى: لا يرى الكاشير النقد المتوقع حتى يُدخل ما عدّه
+            </label>
+            <p className="muted small" style={{ margin: '2px 0 0' }}>
+              يعدّ الكاشير النقد دون أن يعرف الرقم المطلوب، ثم يظهر له الفرق ويمكنه إعادة العدّ قبل الإغلاق. أقوى رقابة على الصندوق.
+              يصل للأجهزة خلال دقائق. تصحيح المبلغ بعد الإغلاق من «نهاية اليوم» لمن يملك صلاحية «تصحيح النقد المعدود».
+            </p>
           </div>
           <div>
             <strong className="small">صيغة رقم الفاتورة</strong>

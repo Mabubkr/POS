@@ -207,6 +207,10 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'DELETE', path: '/admin/franchise-fees/:id', action: 'franchise.statement_void', label: 'إلغاء كشف مستحقات امتياز', entity: 'franchiseStatement', id: pid, meta: (c) => ({ number: c.res?.number, reason: c.body?.reason }) },
 
   // الإقفالات
+  {
+    method: 'POST', path: '/admin/business-days/shifts/:shiftId/recount', action: 'shift.recount', label: 'تصحيح النقد المعدود لوردية مغلقة',
+    entity: 'shift', id: (c) => c.params?.shiftId, meta: (c) => ({ counted: c.body?.counted, reason: c.body?.reason, previous: c.res?.previous }),
+  },
   { method: 'POST', path: '/admin/business-days/:id/close', action: 'day.close', label: 'إقفال يوم عمل يدويًا', entity: 'businessDay', id: pid },
   { method: 'POST', path: '/admin/sync-rejections/:id/retry', action: 'sync.retry', label: 'إعادة معالجة طلب رفضه الخادم', entity: 'syncRejection', id: pid },
   { method: 'POST', path: '/admin/insights/flags/:id/review', action: 'orderFlag.review', label: 'مراجعة تنبيه على طلب', entity: 'orderFlag', id: pid, meta: (c) => ({ note: c.body?.note ?? null }) },

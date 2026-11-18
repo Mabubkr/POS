@@ -152,6 +152,8 @@ class StoreInfo {
   final int lastInvoiceSeq;
   /// الجهاز مربوط بالهيئة بمفتاحه: يوقّع فواتيره (null = لا يوقّع)
   final ZatcaStoreInfo? zatca;
+  /// العدّ الأعمى: لا يُعرض النقد المتوقع عند إغلاق الوردية قبل إدخال المعدود
+  final bool blindCashCount;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
         brandName = j?['brandName'] ?? j?['companyName'] ?? '',
@@ -167,7 +169,8 @@ class StoreInfo {
         orderTypes = List<String>.from(j?['orderTypes'] ?? const ['TAKEAWAY', 'DINE_IN', 'DELIVERY']),
         invoiceTemplate = j?['invoiceTemplate'],
         lastInvoiceSeq = j?['lastInvoiceSeq'] ?? 0,
-        zatca = ZatcaStoreInfo.fromJson(j?['zatca'] as Map<String, dynamic>?);
+        zatca = ZatcaStoreInfo.fromJson(j?['zatca'] as Map<String, dynamic>?),
+        blindCashCount = j?['blindCashCount'] == true;
 }
 
 /// مزود توصيل (هنقرستيشن، جاهز…)

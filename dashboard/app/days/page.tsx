@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import ScopeFilters, { Scope, emptyScope, scopeQuery } from '../../components/ScopeFilters';
 import SyncRejections from '../../components/SyncRejections';
-import { api, Branch, businessToday, getSession, post, sar } from '../../lib/api';
+import { api, Branch, businessToday, canAny, getSession, post, sar } from '../../lib/api';
 
 interface Day {
   id: string; branchId: string; date: string; status: 'OPEN' | 'CLOSED'; closedAt: string | null; lateOrders: number;
@@ -18,6 +18,11 @@ interface Day {
   firstOpenedAt: string | null; lastClosedAt: string | null;
 }
 interface Resp { today: string; cutoffMinutes: number; days: Day[] }
+interface ShiftRow {
+  id: string; user: string | null; openedAt: string; closedAt: string | null; openingCash: number;
+  expectedCash: number | null; closingCash: number | null; difference: number | null;
+  correction: { original: number | null; at: string; by: string | null; reason: string | null } | null;
+}
 interface CashMove {
   id: string; type: 'IN' | 'OUT'; reason: string; reasonLabel: string; amount: number; note: string | null; reference: string | null;
   createdAt: string; user: string | null; approvedBy: string | null;
@@ -47,6 +52,34 @@ export default function DaysPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
+  // ورديات اليوم المفتوح، وتصحيح النقد المعدود لإحداها
+  const [shifts, setShifts] = useState<ShiftRow[] | null>(null);
+  const [recount, setRecount] = useState<{ shift: ShiftRow; amount: string; reason: string } | null>(null);
+  const [recountError, setRecountError] = useState<string | null>(null);
+  const canRecount = canAny(getSession(), ['shifts.recount']);
+  useEffect(() => {
+    setShifts(null);
+    if (open) api<ShiftRow[]>(`/admin/business-days/${open.id}/shifts`).then(setShifts).catch(() => setShifts([]));
+  }, [open, reload]);
+  // بعد التصحيح تُعاد قراءة الأيام: نافذة اليوم المفتوح تأخذ أرقامه الجديدة
+  useEffect(() => {
+    if (!open || !data) return;
+    const fresh = data.days.find((x) => x.id === open.id);
+    if (fresh && fresh !== open) setOpen(fresh);
+  }, [data]);
+  async function saveRecount() {
+    if (!recount) return;
+    setRecountError(null);
+    const counted = Math.round(parseFloat(recount.amount.replace(',', '.')) * 100);
+    if (!Number.isFinite(counted) || counted < 0) return setRecountError('أدخل المبلغ المعدود بالريال');
+    try {
+      await post(`/admin/business-days/shifts/${recount.shift.id}/recount`, { counted, reason: recount.reason.trim() });
+      setRecount(null);
+      setReload((n) => n + 1);
+    } catch (e) {
+      setRecountError((e as Error).message);
+    }
+  }
 
   useEffect(() => {
     setLoading(true);
@@ -172,6 +205,63 @@ export default function DaysPage() {
               <tr><th>العجز / الزيادة</th><td className={diffCls(open.cashDifference)}><strong>{sar(open.cashDifference)}</strong></td></tr>
             </tbody>
           </table>
+          <h3>الورديات</h3>
+          {!shifts && <p className="muted small">جارٍ التحميل…</p>}
+          {shifts && !shifts.length && <p className="muted small">لا ورديات في هذا اليوم</p>}
+          {shifts && shifts.length > 0 && (
+            <table>
+              <thead><tr><th>الكاشير</th><th>من → إلى</th><th>المتوقع</th><th>المعدود</th><th>الفرق</th>{canRecount && <th></th>}</tr></thead>
+              <tbody>
+                {shifts.map((s) => (
+                  <tr key={s.id}>
+                    <td>{s.user ?? '—'}</td>
+                    <td className="small" dir="ltr">{time(s.openedAt)} → {s.closedAt ? time(s.closedAt) : 'مفتوحة'}</td>
+                    <td>{s.expectedCash != null ? sar(s.expectedCash) : '—'}</td>
+                    <td>
+                      {s.closingCash != null ? sar(s.closingCash) : '—'}
+                      {s.correction && (
+                        <div className="muted small" title={s.correction.reason ?? ''}>
+                          مصحَّح من {sar(s.correction.original ?? 0)} بواسطة {s.correction.by ?? '—'}: {s.correction.reason}
+                        </div>
+                      )}
+                    </td>
+                    <td className={s.difference != null ? diffCls(s.difference) : ''}>{s.difference != null ? sar(s.difference) : '—'}</td>
+                    {canRecount && (
+                      <td>
+                        {s.closedAt && (
+                          <button className="btn small" onClick={() => { setRecountError(null); setRecount({ shift: s, amount: s.closingCash != null ? (s.closingCash / 100).toFixed(2) : '', reason: '' }); }}>
+                            تصحيح العدّ
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {recount && (
+            <div className="card mt">
+              <strong>تصحيح النقد المعدود — وردية {recount.shift.user ?? ''}</strong>
+              <p className="muted small">
+                المتوقع {recount.shift.expectedCash != null ? sar(recount.shift.expectedCash) : '—'}، والمسجّل حاليًا {recount.shift.closingCash != null ? sar(recount.shift.closingCash) : '—'}.
+                يبقى الرقم الأصلي ظاهرًا مع اسمك والسبب، ويُسجَّل في سجل التدقيق.
+              </p>
+              <div className="row-2">
+                <label>المبلغ المعدود الصحيح (ريال)
+                  <input dir="ltr" inputMode="decimal" value={recount.amount} onChange={(e) => setRecount({ ...recount, amount: e.target.value })} />
+                </label>
+                <label>السبب *
+                  <input value={recount.reason} placeholder="مثل: نقد في الدرج الثاني لم يُعدّ" onChange={(e) => setRecount({ ...recount, reason: e.target.value })} />
+                </label>
+              </div>
+              <ErrorBox error={recountError} />
+              <div className="row-actions mt">
+                <button className="btn primary" disabled={recount.reason.trim().length < 3 || !recount.amount} onClick={saveRecount}>حفظ التصحيح</button>
+                <button className="btn" onClick={() => setRecount(null)}>إلغاء</button>
+              </div>
+            </div>
+          )}
           {moves && moves.length > 0 && (
             <>
               <h3>حركات النقد</h3>

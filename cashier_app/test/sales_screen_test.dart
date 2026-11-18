@@ -12,8 +12,9 @@ import 'support/fake_sync.dart';
 
 const supervisorPin = '741852';
 
-Menu testMenu() => Menu.fromJson(jsonDecode(jsonEncode({
+Menu testMenu({bool blind = false}) => Menu.fromJson(jsonDecode(jsonEncode({
       'store': {
+        'blindCashCount': blind,
         'companyName': 'كيان', 'vatNumber': '310874375800003', 'branchName': 'فرع العليا',
         'orderTypes': ['DRIVE_THRU', 'TAKEAWAY'], 'invoiceTemplate': 'RYD-01-1-{SEQ}',
       },
@@ -62,13 +63,13 @@ void ignoreTextOverflow() {
 }
 
 /// يفتح شاشة البيع بوردية نقدها الافتتاحي 500 ريال
-Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user}) async {
+Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false}) async {
   ignoreTextOverflow();
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final db = FakeDb();
-  final sync = fakeSync(testMenu(), db: db);
+  final sync = fakeSync(testMenu(blind: blind), db: db);
   final shift = {'id': 'shift-1', 'userId': (user ?? manager).id, 'openedAt': DateTime.now().toUtc().toIso8601String(), 'openingCash': 50000};
   // شاشة البيع فوق «شاشة الدخول» كما في التطبيق: إغلاق الوردية يرجع إليها
   final nav = GlobalKey<NavigatorState>();
@@ -302,9 +303,16 @@ void main() {
     await tester.pumpAndSettle();
     // المتوقع: 500 افتتاحي + 10 مبيعات نقدية − 10 إخراج = 500؛ المعدود 495
     expect(find.text('النقد المتوقع في الدرج: 500.00 ر.س'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'النقد المعدود فعليًا (ريال)'), '495');
+    final count = find.widgetWithText(TextField, 'النقد المعدود فعليًا (ريال)');
+    // الحقل الفارغ لا يُغلق (الفراغ ليس صفرًا)
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'إغلاق')).onPressed, isNull);
+    await tester.enterText(count, '495');
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'إغلاق'));
     await tester.pumpAndSettle();
+    // فرق: تأكيد قبل الإغلاق
+    expect(find.text('عجز في الصندوق: 5.00 ر.س'), findsOneWidget);
+    await tapText(tester, 'تأكيد الإغلاق');
 
     expect(find.text('تقرير إغلاق الوردية (Z)'), findsOneWidget);
     Finder row(String label) => find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
@@ -319,5 +327,35 @@ void main() {
 
     await tapText(tester, 'تم');
     expect(find.text('شاشة الدخول'), findsOneWidget);
+  });
+
+  testWidgets('فرق عند الإغلاق: «رجوع للعدّ» يعيد النافذة بالمبلغ، والتصحيح يُغلق دون سؤال', (tester) async {
+    final db = await openSales(tester);
+    await tester.tap(find.byTooltip('إغلاق الوردية'));
+    await tester.pumpAndSettle();
+    final count = find.widgetWithText(TextField, 'النقد المعدود فعليًا (ريال)');
+    await tester.enterText(count, '0');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'إغلاق'));
+    await tester.pumpAndSettle();
+    expect(find.text('عجز في الصندوق: 500.00 ر.س'), findsOneWidget);
+    await tapText(tester, 'رجوع للعدّ');
+    expect(db.shifts, isEmpty, reason: 'لم تُغلق');
+    expect(tester.widget<TextField>(count).controller!.text, '0', reason: 'المبلغ المُدخل باقٍ');
+    await tester.enterText(count, '500');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'إغلاق'));
+    await tester.pumpAndSettle();
+    expect(find.text('تقرير إغلاق الوردية (Z)'), findsOneWidget);
+    expect(find.text('الصندوق مطابق'), findsOneWidget);
+    expect(db.shifts.single['closingCash'], 50000);
+  });
+
+  testWidgets('العدّ الأعمى: نافذة الإغلاق لا تعرض النقد المتوقع', (tester) async {
+    await openSales(tester, blind: true);
+    await tester.tap(find.byTooltip('إغلاق الوردية'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('النقد المتوقع في الدرج'), findsNothing);
+    expect(find.text('عُدّ النقد في الدرج وأدخل المبلغ. يظهر الفرق بعد الإدخال.'), findsOneWidget);
   });
 }
