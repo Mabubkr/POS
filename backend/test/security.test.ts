@@ -20,7 +20,7 @@ describe('الأمان والصلاحيات', () => {
     const role = await call('POST', '/admin/roles', { name: 'موارد بشرية', permissions: ['org.users', 'import.data'] }, O);
     assert.equal(role.s, 201);
     hrRoleId = role.j.id;
-    const user = await call('POST', '/admin/users', { name: 'موظف HR', roleId: hrRoleId, email: `hr.${f.tag}@test.local`, password: hrPass, branchIds: [f.branchId] }, O);
+    const user = await call('POST', '/admin/users', { name: 'موظف HR', roleId: hrRoleId, email: `hr.${f.tag}@test.local`, password: hrPass, mustChangePassword: false, branchIds: [f.branchId] }, O);
     assert.equal(user.s, 201, JSON.stringify(user.j));
     hrUserId = user.j.id;
     const login = await call('POST', '/auth/login', { email: `hr.${f.tag}@test.local`, password: hrPass });
@@ -57,7 +57,7 @@ describe('الأمان والصلاحيات', () => {
   it('لا يرفع المستخدم دوره بنفسه ولا يُسند دورًا أعلى منه', async () => {
     const self = await call('PUT', `/admin/users/${hrUserId}`, { name: 'موظف HR', roleId: f.ownerRoleId, email: `hr.${f.tag}@test.local`, branchIds: [f.branchId] }, bearer(hr));
     assert.equal(self.s, 403);
-    const other = await call('POST', '/admin/users', { name: 'y', roleId: f.ownerRoleId, email: `y.${f.tag}@test.local`, password: hrPass, branchIds: [f.branchId] }, bearer(hr));
+    const other = await call('POST', '/admin/users', { name: 'y', roleId: f.ownerRoleId, email: `y.${f.tag}@test.local`, password: hrPass, mustChangePassword: false, branchIds: [f.branchId] }, bearer(hr));
     assert.equal(other.s, 403);
   });
 
@@ -81,7 +81,7 @@ describe('الأمان والصلاحيات', () => {
     const other = await c.prisma.user.findFirst({ where: { companyId: { not: f.companyId }, email: { not: null } } });
     // البريد الموجود في هذه المنشأة نفسها كافٍ للاختبار إن لم توجد منشأة أخرى
     const email = other?.email ?? f.ownerEmail;
-    const r = await call('POST', '/admin/users', { name: 'z', roleId: hrRoleId, email, password: hrPass, branchIds: [f.branchId] }, bearer(f.ownerToken));
+    const r = await call('POST', '/admin/users', { name: 'z', roleId: hrRoleId, email, password: hrPass, mustChangePassword: false, branchIds: [f.branchId] }, bearer(f.ownerToken));
     assert.equal(r.s, 400);
   });
 
@@ -89,7 +89,7 @@ describe('الأمان والصلاحيات', () => {
     const O = bearer(f.ownerToken);
     const role = await call('POST', '/admin/roles', { name: 'عروض', permissions: ['promotions.manage'] }, O);
     const email = `pr.${f.tag}@test.local`;
-    await call('POST', '/admin/users', { name: 'مدير فرع', roleId: role.j.id, email, password: hrPass, branchIds: [f.branchId], dataScope: 'BRANCHES' }, O);
+    await call('POST', '/admin/users', { name: 'مدير فرع', roleId: role.j.id, email, password: hrPass, mustChangePassword: false, branchIds: [f.branchId], dataScope: 'BRANCHES' }, O);
     const login = await call('POST', '/auth/login', { email, password: hrPass });
     const r = await call('POST', '/admin/promotions', { name: 'محاولة', kind: 'PERCENT', value: 10 }, bearer(login.j.token));
     assert.equal(r.s, 403);

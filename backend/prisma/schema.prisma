@@ -223,6 +223,8 @@ model User {
   name         String
   email        String?
   passwordHash String?  // لدخول لوحة التحكم
+  /// كلمة مرور مؤقتة (أنشأها المدير): يُطلب تغييرها عند أول دخول قبل أي شاشة أخرى
+  mustChangePassword Boolean @default(false)
   pinHash      String?  // رمز الكاشير بالصيغة القديمة (SHA-256) — يُمحى عند تعيين رمز جديد
   pinSealed    String?  // رمز الكاشير مشفّرًا (AES-GCM) ليُشتق منه مفتاح كل فرع (auth/pin.ts)
   isActive     Boolean  @default(true)

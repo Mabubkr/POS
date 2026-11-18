@@ -78,6 +78,13 @@ export class AdminAuthGuard implements CanActivate {
       // مستخدم أُوقف أو سجّل الخروج من كل الأجهزة → الرمز القديم لم يعد صالحًا
       if (!live) throw new UnauthorizedException('Login required');
       permissions = live;
+      // كلمة مرور مؤقتة: لا شيء قبل تغييرها إلا بيانات الجلسة وتغيير كلمة المرور والخروج
+      if (claims.mcp) {
+        const path = String(req.originalUrl ?? req.url ?? '').split('?')[0].replace(/^\/api\/v1/, '');
+        if (!['/auth/me', '/auth/me/password', '/auth/logout-all', '/auth/features', '/demo/status'].includes(path)) {
+          throw new ForbiddenException('كلمة مرورك مؤقتة — غيّرها أولًا من «حسابي»');
+        }
+      }
     }
     const company = await companyState(this.prisma, claims.companyId);
     if (company.suspended) throw new ForbiddenException(company.reason ?? 'حساب المنشأة موقوف');

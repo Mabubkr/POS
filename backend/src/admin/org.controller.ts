@@ -71,6 +71,24 @@ class CompanyDto {
   @IsOptional() @IsBoolean() blindCashCount?: boolean;
 }
 
+/** كلمة مرور مؤقتة مقروءة: 10 أحرف وأرقام بلا المتشابه (0/O، 1/l/I) */
+function tempPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(10);
+  return Array.from(bytes, (b) => abc[b % abc.length]).join('');
+}
+
+/** كلمة المرور المطلوبة من النموذج: مؤقتة يولّدها النظام، أو يكتبها المدير؛ null = بلا تغيير */
+function passwordOf(dto: UserDto): { password: string; mustChange: boolean; temp: boolean } | null {
+  if (dto.passwordMode === 'TEMP') {
+    if (!dto.email) throw new BadRequestException('كلمة المرور المؤقتة تحتاج بريدًا إلكترونيًا للدخول');
+    return { password: tempPassword(), mustChange: true, temp: true };
+  }
+  if (!dto.password) return null;
+  if (!dto.email) throw new BadRequestException('كلمة المرور تحتاج بريدًا إلكترونيًا للدخول');
+  return { password: dto.password, mustChange: dto.mustChangePassword ?? true, temp: false };
+}
+
 class BranchDto {
   @IsString() @MinLength(1) name: string;
   @IsOptional() @IsString() nameEn?: string;
@@ -116,7 +134,11 @@ class UserDto {
   @IsString() @MinLength(1) name: string;
   @IsUUID() roleId: string;
   @IsOptional() @IsEmail() email?: string;
-  @IsOptional() @IsString() @MinLength(6) password?: string; // للوحة التحكم
+  @IsOptional() @IsString() @MinLength(8, { message: 'كلمة المرور 8 أحرف على الأقل' }) password?: string; // للوحة التحكم
+  /** TEMP = كلمة مؤقتة يولّدها النظام وتظهر مرة واحدة؛ SET = يكتبها المدير (password) */
+  @IsOptional() @IsIn(['TEMP', 'SET']) passwordMode?: 'TEMP' | 'SET';
+  /** كلمة المرور التي كتبها المدير: يغيّرها الموظف عند أول دخول (افتراضيًا نعم) */
+  @IsOptional() @IsBoolean() mustChangePassword?: boolean;
   @IsOptional() @Matches(/^\d{4,6}$/, { message: 'PIN من 4 إلى 6 أرقام' }) pin?: string;
   @IsArray() @IsUUID('all', { each: true }) branchIds: string[];
   @IsOptional() @IsBoolean() isActive?: boolean;
@@ -452,7 +474,8 @@ export class OrgAdminController {
     await this.checkUserRefs(a, dto);
     await assertEmailFree(this.prisma, dto.email);
     await this.checkPin(a, dto);
-    if (dto.password && (dto.isActive ?? true)) await this.checkUserLimit(a);
+    const pw = passwordOf(dto);
+    if (pw && (dto.isActive ?? true)) await this.checkUserLimit(a);
     const code = await this.userCode(a, dto.code);
     const user = await emailSafe(() => this.prisma.user.create({
       data: {
@@ -461,7 +484,8 @@ export class OrgAdminController {
         roleId: dto.roleId,
         name: dto.name,
         email: dto.email?.toLowerCase() || null,
-        passwordHash: dto.password ? hashPassword(dto.password) : null,
+        passwordHash: pw ? hashPassword(pw.password) : null,
+        mustChangePassword: pw?.mustChange ?? false,
         ...(dto.pin ? pinData(dto.pin) : {}),
         isActive: dto.isActive ?? true,
         ...scopeData(dto),
@@ -469,7 +493,8 @@ export class OrgAdminController {
       },
     }));
     await refreshPinKeys(this.prisma, user.id);
-    return { id: user.id };
+    // الكلمة المؤقتة تُعاد مرة واحدة هنا ولا تُخزَّن إلا مشفّرة
+    return { id: user.id, ...(pw?.temp ? { tempPassword: pw.password } : {}) };
   }
 
   /** password و pin اختياريان: إن لم يُرسلا يبقى القديم */
@@ -491,11 +516,12 @@ export class OrgAdminController {
     if (id === a.userId && dto.isActive === false) throw new BadRequestException('لا يمكنك إيقاف حسابك');
     keepCode(existing.code, dto.code);
     const code = existing.code ? undefined : await this.userCode(a, dto.code, id);
-    const willLogin = (dto.isActive ?? true) && (!!dto.password || !!existing.passwordHash);
+    const pw = passwordOf(dto);
+    const willLogin = (dto.isActive ?? true) && (!!pw || !!existing.passwordHash);
     const couldLogin = existing.isActive && !!existing.passwordHash;
     if (willLogin && !couldLogin) await this.checkUserLimit(a, id);
     // كلمة مرور جديدة أو إيقاف → تنتهي جلساته المفتوحة على كل الأجهزة
-    const revoke = !!dto.password || (existing.isActive && dto.isActive === false);
+    const revoke = !!pw || (existing.isActive && dto.isActive === false);
     await emailSafe(() => this.prisma.$transaction([
       this.prisma.userBranch.deleteMany({ where: { userId: id } }),
       this.prisma.user.update({
@@ -506,7 +532,7 @@ export class OrgAdminController {
           email: dto.email?.toLowerCase() || null,
           isActive: dto.isActive ?? true,
           ...(code ? { code } : {}),
-          ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
+          ...(pw ? { passwordHash: hashPassword(pw.password), mustChangePassword: pw.mustChange } : {}),
           ...(dto.pin ? pinData(dto.pin) : {}),
           ...(revoke && id !== a.userId ? { tokenVersion: { increment: 1 } } : {}),
           ...scopeData(dto),
@@ -518,7 +544,7 @@ export class OrgAdminController {
     await refreshPinKeys(this.prisma, id);
     forgetUser(id);
     forgetScope(id);
-    return { id };
+    return { id, ...(pw?.temp ? { tempPassword: pw.password } : {}) };
   }
 
   // ───────────── أدوات ─────────────

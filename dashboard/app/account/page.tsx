@@ -59,7 +59,7 @@ export default function AccountPage() {
   const pwOk = pw.current && pw.next.length >= 8 && pw.next === pw.confirm;
   const changePassword = () => run('password', async () => {
     const r = await put<{ token: string }>('/auth/me/password', { current: pw.current, next: pw.next });
-    updateSession(session!, r.token);
+    updateSession({ ...session!, user: { ...session!.user, mustChangePassword: false } }, r.token);
     setPw({ current: '', next: '', confirm: '' });
     return 'تم تغيير كلمة المرور. خرجت جلساتك المفتوحة على الأجهزة الأخرى، وبقيت هنا متصلًا.';
   });
@@ -109,6 +109,12 @@ export default function AccountPage() {
 
         <section className="card">
           <h2>كلمة المرور</h2>
+          {session.user.mustChangePassword && (
+            <div className="warn-box">
+              <strong>كلمة مرورك مؤقتة.</strong> اختر كلمة مرور جديدة خاصة بك للمتابعة؛ باقي الشاشات تُفتح بعد تغييرها.
+              اكتب الكلمة المؤقتة التي استلمتها في «كلمة المرور الحالية».
+            </div>
+          )}
           <div className="fields">
             <label>كلمة المرور الحالية<input type="password" autoComplete="current-password" dir="ltr" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></label>
             <label>كلمة المرور الجديدة

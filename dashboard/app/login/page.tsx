@@ -19,7 +19,7 @@ export default function LoginPage() {
     try {
       const res = await post<Session & { token: string }>('/auth/login', { email, password });
       saveSession(res.token, { user: res.user, company: res.company });
-      router.replace('/');
+      router.replace(res.user.mustChangePassword ? '/account' : '/');
     } catch (err) {
       setError((err as Error).message);
     } finally {

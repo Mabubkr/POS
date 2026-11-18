@@ -12,7 +12,7 @@ export async function login(page: Page, a = account()) {
   await page.getByLabel('البريد').fill(a.email);
   await page.getByLabel('كلمة المرور').fill(a.password);
   await page.getByRole('button', { name: 'دخول', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'تسجيل الخروج' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'تسجيل الخروج', exact: true })).toBeVisible();
 }
 
 /** يعدّل قاعدة البيانات مباشرة لحالات لا تصنعها الواجهة (مثل شهادة جهاز قاربت الانتهاء) */

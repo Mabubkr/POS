@@ -128,6 +128,11 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, [bare, router]);
 
+  // كلمة مرور مؤقتة: «حسابي» فقط حتى تُغيَّر (والخادم يمنع غيرها أيضًا)
+  useEffect(() => {
+    if (!bare && session?.user.mustChangePassword && path !== '/account') router.replace('/account');
+  }, [bare, session, path, router]);
+
   // أخطاء المتصفح تُرسل للوحة المنصة لتُكتشف قبل أن يبلغ عنها العميل
   useEffect(() => {
     const app = path.startsWith('/platform') ? 'platform' : 'dashboard';

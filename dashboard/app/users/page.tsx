@@ -21,8 +21,39 @@ interface UserForm {
   hasPin?: boolean;
   legacyPin?: boolean;
   hasPassword?: boolean;
+  pwMode: PwMode;
+  /** عند كتابة المدير لكلمة المرور: يغيّرها الموظف عند أول دخول */
+  mustChange: boolean;
 }
 interface RoleForm { id?: string; name: string; permissions: string[] }
+/** NONE = بلا تغيير، TEMP = مؤقتة يولّدها النظام، SET = يكتبها المدير */
+type PwMode = 'NONE' | 'TEMP' | 'SET';
+
+/** صلاحيات شاشة الكاشير؛ أي صلاحية غيرها تعني دخول لوحة التحكم */
+const CASHIER_PERMS = new Set(['orders.create', 'orders.pay', 'orders.discount', 'orders.void', 'orders.refund', 'shift.open', 'shift.close', 'shift.cash', 'reports.x']);
+function roleKind(perms: string[]) {
+  const all = perms.includes('*');
+  return {
+    cashier: all || perms.some((p) => CASHIER_PERMS.has(p)),
+    dashboard: all || perms.some((p) => !CASHIER_PERMS.has(p)),
+  };
+}
+const kindText = (perms: string[]) => {
+  const k = roleKind(perms);
+  if (k.cashier && k.dashboard) return 'يعمل على الكاشير (رمز PIN) ويدخل لوحة التحكم (بريد وكلمة مرور)';
+  if (k.cashier) return 'يعمل على الكاشير فقط — يحتاج رمز PIN، ولا يدخل لوحة التحكم';
+  if (k.dashboard) return 'يدخل لوحة التحكم فقط — يحتاج بريدًا وكلمة مرور، ولا يعمل على الكاشير';
+  return 'لا صلاحيات بعد';
+};
+
+/** قوالب جاهزة للأدوار الشائعة: نقطة بداية تُعدَّل قبل الحفظ */
+const ROLE_TEMPLATES: { name: string; permissions: string[] }[] = [
+  { name: 'كاشير', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close', 'reports.x'] },
+  { name: 'مشرف فرع', permissions: ['orders.create', 'orders.pay', 'orders.discount', 'orders.void', 'orders.refund', 'shift.open', 'shift.close', 'shift.cash', 'reports.x', 'reports.view', 'inventory.stock'] },
+  { name: 'مدير مشتريات', permissions: ['inventory.items', 'inventory.suppliers', 'inventory.purchases', 'inventory.payments', 'inventory.stock', 'inventory.reports'] },
+  { name: 'محاسب', permissions: ['reports.view', 'insights.view', 'zatca.view', 'periods.close', 'shifts.recount', 'inventory.reports', 'inventory.payments', 'audit.view'] },
+  { name: 'مدير منطقة', permissions: ['reports.view', 'insights.view', 'inventory.reports', 'inventory.stock', 'zatca.view', 'shifts.recount'] },
+];
 
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -36,6 +67,9 @@ export default function UsersPage() {
   const [roleForm, setRoleForm] = useState<RoleForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** كلمة مرور مؤقتة تُعرض مرة واحدة بعد الحفظ */
+  const [issued, setIssued] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -60,12 +94,12 @@ export default function UsersPage() {
 
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
 
-  async function submit(fn: () => Promise<unknown>, close: () => void) {
+  async function submit<T>(fn: () => Promise<T>, close: (res: T) => void) {
     setBusy(true);
     setError(null);
     try {
-      await fn();
-      close();
+      const res = await fn();
+      close(res);
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -79,16 +113,22 @@ export default function UsersPage() {
     if (!f.name.trim()) return setError('الاسم مطلوب');
     if (!f.roleId) return setError('اختر الدور');
     if (!f.branchIds.length) return setError('اختر فرعًا واحدًا على الأقل');
-    if (!f.id && !f.pin && !f.password) return setError('أدخل رمز PIN للكاشير أو كلمة مرور للوحة التحكم');
-    if (f.password && !f.email) return setError('كلمة المرور تحتاج بريدًا إلكترونيًا للدخول');
+    const kind = roleKind(roles.find((r) => r.id === f.roleId)?.permissions ?? []);
+    const pin = kind.cashier ? f.pin : '';
+    const pwMode: PwMode = kind.dashboard ? f.pwMode : 'NONE';
+    if (pwMode === 'SET' && f.password.length < 8) return setError('كلمة المرور 8 أحرف على الأقل');
+    if (!f.id && kind.cashier && !kind.dashboard && !pin) return setError('أدخل رمز PIN — هذا الدور يعمل على الكاشير');
+    if (!f.id && !pin && pwMode === 'NONE') return setError('أدخل رمز PIN للكاشير أو أنشئ كلمة مرور للوحة التحكم');
+    if (pwMode !== 'NONE' && !f.email.trim()) return setError('الدخول للوحة التحكم يحتاج بريدًا إلكترونيًا');
     if (f.dataScope === 'REGION' && !f.scopeRegionId) return setError('اختر المنطقة التي يراها المستخدم');
     if (f.dataScope === 'FRANCHISEE' && !f.scopeFranchiseeId) return setError('اختر شركة الامتياز التي يراها المستخدم');
     const body = {
       name: f.name.trim(),
       ...(f.codeLocked ? {} : { code: f.code.trim() || undefined }),
       email: f.email.trim() || undefined,
-      password: f.password || undefined,
-      pin: f.pin || undefined,
+      ...(pwMode === 'TEMP' ? { passwordMode: 'TEMP' } : {}),
+      ...(pwMode === 'SET' ? { passwordMode: 'SET', password: f.password, mustChangePassword: f.mustChange } : {}),
+      pin: pin || undefined,
       roleId: f.roleId,
       branchIds: f.branchIds,
       isActive: f.isActive,
@@ -96,7 +136,16 @@ export default function UsersPage() {
       scopeRegionId: f.dataScope === 'REGION' ? f.scopeRegionId || undefined : undefined,
       scopeFranchiseeId: f.dataScope === 'FRANCHISEE' ? f.scopeFranchiseeId || undefined : undefined,
     };
-    submit(() => (f.id ? put(`/admin/users/${f.id}`, body) : post('/admin/users', body)), () => setUserForm(null));
+    submit(
+      () => (f.id ? put<{ tempPassword?: string }>(`/admin/users/${f.id}`, body) : post<{ tempPassword?: string }>('/admin/users', body)),
+      (res) => {
+        setUserForm(null);
+        if (res?.tempPassword) {
+          setCopied(false);
+          setIssued({ name: f.name.trim(), email: f.email.trim(), password: res.tempPassword });
+        }
+      },
+    );
   }
 
   function saveRole() {
@@ -114,16 +163,20 @@ export default function UsersPage() {
       default: return 'كل الفروع';
     }
   };
+  const formRole = userForm ? roles.find((r) => r.id === userForm.roleId) : undefined;
+  const formKind = roleKind(formRole?.permissions ?? []);
+  const pinLong = !!formRole && (formRole.permissions.includes('*') || formRole.permissions.some((p) => ['orders.void', 'orders.refund', 'orders.discount', 'shift.cash'].includes(p)));
+  const u0 = userForm?.id ? users.find((u) => u.id === userForm.id) : undefined;
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   return (
     <Shell
       title="الموظفون والصلاحيات"
       actions={<>
-        <button className="btn" onClick={() => setRoleForm({ name: '', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] })}>+ دور</button>
+        <button className="btn" onClick={() => setRoleForm({ name: '', permissions: [] })}>+ دور</button>
         <button className="btn primary" onClick={() => setUserForm({
           code: '', name: '', email: '', password: '', pin: '', roleId: roles[0]?.id ?? '', branchIds: branches.map((b) => b.id), isActive: true,
-          dataScope: 'ALL', scopeRegionId: '', scopeFranchiseeId: '',
+          dataScope: 'ALL', scopeRegionId: '', scopeFranchiseeId: '', pwMode: 'TEMP', mustChange: true,
         })}>+ موظف</button>
       </>}
     >
@@ -139,13 +192,14 @@ export default function UsersPage() {
                 <td>{u.role.name}</td>
                 <td className="small">{u.branchIds.map(branchName).join('، ')}</td>
                 <td className="small">{scopeLabel(u)}</td>
-                <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
+                <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.mustChangePassword && <span className="badge b-warn" title="لم يغيّر كلمة المرور المؤقتة بعد"> مؤقتة</span>}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
                 <td>
                   <button className="btn small" onClick={() => setUserForm({
                     id: u.id, code: u.code ?? '', codeLocked: !!u.code, name: u.name, email: u.email ?? '', password: '', pin: '', roleId: u.roleId,
                     branchIds: u.branchIds, isActive: u.isActive, hasPin: u.hasPin, hasPassword: u.hasPassword,
                     dataScope: u.dataScope ?? 'ALL', scopeRegionId: u.scopeRegionId ?? '', scopeFranchiseeId: u.scopeFranchiseeId ?? '',
+                    pwMode: 'NONE', mustChange: true,
                   })}>تعديل</button>
                 </td>
               </tr>
@@ -162,7 +216,7 @@ export default function UsersPage() {
               <h2>{r.name}</h2>
               <button className="btn small" onClick={() => setRoleForm({ id: r.id, name: r.name, permissions: r.permissions })}>تعديل</button>
             </div>
-            <p className="muted small">{r._count?.users ?? 0} موظف</p>
+            <p className="muted small">{r._count?.users ?? 0} موظف · {kindText(r.permissions)}</p>
             <div className="chips">
               {r.permissions.includes('*')
                 ? <span className="chip on">كل الصلاحيات</span>
@@ -192,16 +246,52 @@ export default function UsersPage() {
                 {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </label>
-            <label>رمز PIN للكاشير (4–6 أرقام، و6 لمن يملك الإلغاء أو المرتجع أو الخصم أو النقد){userForm.hasPin && <span className="muted small"> — اتركه فارغًا لإبقاء الحالي</span>}
-              <input inputMode="numeric" dir="ltr" maxLength={6} value={userForm.pin}
-                onChange={(e) => setUserForm({ ...userForm, pin: e.target.value.replace(/\D/g, '') })} />
-            </label>
-            <div className="row-2">
-              <label>البريد (للوحة التحكم)<input type="email" dir="ltr" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} /></label>
-              <label>كلمة المرور{userForm.hasPassword && <span className="muted small"> — فارغ = بدون تغيير</span>}
-                <input type="password" dir="ltr" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} />
+            <p className="muted small" style={{ margin: 0 }}>{kindText(formRole?.permissions ?? [])}</p>
+            {formKind.cashier && (
+              <label>رمز PIN للكاشير ({pinLong ? '6 أرقام لأن الدور يملك الإلغاء أو المرتجع أو الخصم أو النقد' : '4–6 أرقام'}){userForm.hasPin && <span className="muted small"> — اتركه فارغًا لإبقاء الحالي</span>}
+                <input inputMode="numeric" dir="ltr" maxLength={6} value={userForm.pin}
+                  onChange={(e) => setUserForm({ ...userForm, pin: e.target.value.replace(/\D/g, '') })} />
               </label>
-            </div>
+            )}
+            {formKind.dashboard && (
+              <fieldset className="perm-group">
+                <legend><strong>الدخول للوحة التحكم</strong></legend>
+                <label>البريد الإلكتروني<input type="email" dir="ltr" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} /></label>
+                {userForm.pwMode === 'NONE' ? (
+                  <div className="inline">
+                    <span className="muted small">{userForm.hasPassword ? (u0?.mustChangePassword ? 'له كلمة مرور مؤقتة لم يغيّرها بعد' : 'له كلمة مرور') : 'لا يملك كلمة مرور بعد'}</span>
+                    <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, pwMode: 'TEMP' })}>
+                      {userForm.hasPassword ? 'إعادة تعيين كلمة المرور' : 'إنشاء كلمة مرور'}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <label className="inline check">
+                      <input type="radio" checked={userForm.pwMode === 'TEMP'} onChange={() => setUserForm({ ...userForm, pwMode: 'TEMP' })} />
+                      كلمة مرور مؤقتة يولّدها النظام (مستحسن) — تظهر لك مرة واحدة بعد الحفظ، ويغيّرها الموظف عند أول دخول
+                    </label>
+                    <label className="inline check">
+                      <input type="radio" checked={userForm.pwMode === 'SET'} onChange={() => setUserForm({ ...userForm, pwMode: 'SET' })} />
+                      أكتبها بنفسي
+                    </label>
+                    {userForm.pwMode === 'SET' && (
+                      <>
+                        <label>كلمة المرور (8 أحرف على الأقل)
+                          <input type="text" dir="ltr" autoComplete="new-password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} />
+                        </label>
+                        <label className="inline check">
+                          <input type="checkbox" checked={userForm.mustChange} onChange={(e) => setUserForm({ ...userForm, mustChange: e.target.checked })} />
+                          يغيّرها الموظف عند أول دخول
+                        </label>
+                      </>
+                    )}
+                    {userForm.id && (
+                      <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, pwMode: 'NONE', password: '' })}>تراجع — بلا تغيير</button>
+                    )}
+                  </>
+                )}
+              </fieldset>
+            )}
             <div>
               <div className="label">الفروع التي يعمل بها</div>
               <div className="chips">
@@ -214,7 +304,7 @@ export default function UsersPage() {
                 ))}
               </div>
             </div>
-            <div className="row-2">
+            {formKind.dashboard && <div className="row-2">
               <label>نطاق البيانات في لوحة التحكم
                 <select value={userForm.dataScope} onChange={(e) => setUserForm({ ...userForm, dataScope: e.target.value as UserForm['dataScope'] })}>
                   <option value="ALL">كل الفروع (الإدارة المركزية)</option>
@@ -239,14 +329,32 @@ export default function UsersPage() {
                   </select>
                 </label>
               )}
-            </div>
-            {userForm.dataScope !== 'ALL' && (
+            </div>}
+            {formKind.dashboard && userForm.dataScope !== 'ALL' && (
               <p className="muted small" style={{ margin: 0 }}>
                 يرى التقارير ونهاية اليوم والمخزون والمستحقات لفروع نطاقه فقط، ولا يعدّل المنيو والأسعار والمستخدمين والإعدادات (للإدارة المركزية).
               </p>
             )}
             <label className="inline check">
               <input type="checkbox" checked={userForm.isActive} onChange={(e) => setUserForm({ ...userForm, isActive: e.target.checked })} /> نشط
+            </label>
+          </div>
+        </Modal>
+      )}
+
+      {issued && (
+        <Modal title="كلمة المرور المؤقتة" onClose={() => setIssued(null)}
+          footer={<button className="btn primary" onClick={() => setIssued(null)}>تم</button>}>
+          <div className="fields">
+            <p style={{ margin: 0 }}>سلّم هذه البيانات لـ<strong>{issued.name}</strong>. لن تظهر كلمة المرور مرة أخرى؛ وعند أول دخول يُطلب منه اختيار كلمة مرور خاصة به.</p>
+            <label>البريد<input readOnly dir="ltr" value={issued.email} /></label>
+            <label>كلمة المرور المؤقتة
+              <div className="inline">
+                <input readOnly dir="ltr" className="mono" value={issued.password} onFocus={(e) => e.target.select()} />
+                <button type="button" className="btn small" onClick={() => {
+                  navigator.clipboard?.writeText(issued.password).then(() => setCopied(true)).catch(() => undefined);
+                }}>{copied ? 'نُسخت ✓' : 'نسخ'}</button>
+              </div>
             </label>
           </div>
         </Modal>
@@ -260,7 +368,21 @@ export default function UsersPage() {
             <button className="btn primary" disabled={busy} onClick={saveRole}>حفظ</button>
           </>}>
           <div className="fields">
+            {!roleForm.id && (
+              <div>
+                <div className="label">ابدأ من قالب (تعدّله قبل الحفظ)</div>
+                <div className="chips">
+                  {ROLE_TEMPLATES.map((t) => (
+                    <button key={t.name} type="button" className="chip"
+                      onClick={() => setRoleForm({ ...roleForm, name: roleForm.name || t.name, permissions: t.permissions.filter((p) => p in perms) })}>
+                      {t.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <label>اسم الدور *<input value={roleForm.name} onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })} /></label>
+            <p className="muted small" style={{ margin: 0 }}>{kindText(roleForm.permissions)}</p>
             <label className="inline check">
               <input type="checkbox" checked={roleForm.permissions.includes('*')}
                 onChange={(e) => setRoleForm({ ...roleForm, permissions: e.target.checked ? ['*'] : [] })} />

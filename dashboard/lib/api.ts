@@ -10,6 +10,8 @@ export interface Session {
   user: {
     id: string; name: string; email: string; role: string; permissions: string[];
     locale?: 'ar' | 'en'; lastLoginAt?: string | null;
+    /** كلمة مرور مؤقتة: يُطلب تغييرها قبل أي شاشة */
+    mustChangePassword?: boolean;
     /** نطاق البيانات: ALL = كل الفروع */
     scope?: { type: 'ALL' | 'REGION' | 'FRANCHISEE' | 'BRANCHES'; label: string; branchCount: number | null; franchiseeId: string | null };
   };
@@ -272,6 +274,7 @@ export interface User {
   role: Role;
   isActive: boolean;
   hasPassword: boolean;
+  mustChangePassword?: boolean;
   hasPin: boolean;
   legacyPin?: boolean;
   branchIds: string[];

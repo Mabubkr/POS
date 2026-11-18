@@ -121,7 +121,7 @@ export class AuthController {
     const state = await companyState(this.prisma, user.companyId);
     if (state.suspended) throw new ForbiddenException(state.reason ?? 'حساب المنشأة موقوف');
     const permissions = normalizePermissions(user.role.permissions);
-    const token = signJwt({ sub: user.id, companyId: user.companyId, permissions, tv: user.tokenVersion });
+    const token = signJwt({ sub: user.id, companyId: user.companyId, permissions, tv: user.tokenVersion, ...(user.mustChangePassword ? { mcp: true } : {}) });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login', label: 'تسجيل دخول للوحة التحكم', entity: 'user', entityId: user.id, entityName: user.name, ip });
     return { token, ...(await this.sessionOf(user.id)) };
@@ -135,7 +135,7 @@ export class AuthController {
     return {
       user: {
         id: user.id, name: user.name, email: user.email, role: user.role.name, permissions: normalizePermissions(user.role.permissions),
-        locale: user.locale, lastLoginAt: user.lastLoginAt,
+        locale: user.locale, lastLoginAt: user.lastLoginAt, mustChangePassword: user.mustChangePassword,
         // نطاق البيانات: الواجهة تخفي ما لا يخص فروعه
         scope: { type: scope.scope, label: scope.label, branchCount: scope.branchIds?.length ?? null, franchiseeId: scope.franchiseeId },
       },
@@ -174,7 +174,8 @@ export class AuthController {
     const u = await this.prisma.user.findUniqueOrThrow({ where: { id: admin.userId } });
     if (!verifyPassword(dto.current, u.passwordHash)) throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
     if (dto.current === dto.next) throw new BadRequestException('اختر كلمة مرور مختلفة عن الحالية');
-    return this.revokeAndReissue(admin, { passwordHash: hashPassword(dto.next) });
+    // تغيير المؤقتة يفتح باقي الشاشات (الرمز الجديد بلا mcp)
+    return this.revokeAndReissue(admin, { passwordHash: hashPassword(dto.next), mustChangePassword: false });
   }
 
   /** الخروج من كل الأجهزة الأخرى */
@@ -191,7 +192,7 @@ export class AuthController {
     return FEATURES;
   }
 
-  private async revokeAndReissue(admin: AdminContext, data: { passwordHash?: string }) {
+  private async revokeAndReissue(admin: AdminContext, data: { passwordHash?: string; mustChangePassword?: boolean }) {
     const u = await this.prisma.user.update({ where: { id: admin.userId }, data: { ...data, tokenVersion: { increment: 1 } } });
     forgetUser(u.id);
     return { token: signJwt({ sub: u.id, companyId: u.companyId, permissions: admin.permissions, tv: u.tokenVersion }) };
