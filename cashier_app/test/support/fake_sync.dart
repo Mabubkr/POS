@@ -73,6 +73,12 @@ class FakeDb extends Fake implements LocalDb {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> ordersSince(String isoTime) async =>
+      [for (final o in orders.values) if ((o['createdAt'] as String).compareTo(isoTime) >= 0) _json(o)];
+  @override
+  Future<List<Map<String, dynamic>>> cashMovementsOf(String shiftId) async =>
+      [for (final m in cashMoves) if (m['shiftId'] == shiftId) _json(m)];
+  @override
   Future<void> saveCashMovement(Map<String, dynamic> m) async => cashMoves.add(_json(m));
   @override
   Future<void> saveShift(Map<String, dynamic> s) async => shifts.add(_json(s));

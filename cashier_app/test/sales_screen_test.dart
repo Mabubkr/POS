@@ -70,9 +70,14 @@ Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user}) async {
   final db = FakeDb();
   final sync = fakeSync(testMenu(), db: db);
   final shift = {'id': 'shift-1', 'userId': (user ?? manager).id, 'openedAt': DateTime.now().toUtc().toIso8601String(), 'openingCash': 50000};
+  // شاشة البيع فوق «شاشة الدخول» كما في التطبيق: إغلاق الوردية يرجع إليها
+  final nav = GlobalKey<NavigatorState>();
   await tester.pumpWidget(MaterialApp(
-    home: Directionality(textDirection: TextDirection.rtl, child: SalesScreen(sync: sync, user: user ?? manager, shift: shift)),
+    navigatorKey: nav,
+    builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+    home: const Scaffold(body: Text('شاشة الدخول')),
   ));
+  nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => SalesScreen(sync: sync, user: user ?? manager, shift: shift)));
   await tester.pumpAndSettle();
   // إزالة الشاشة في النهاية توقف مؤقّتها الدوري
   addTearDown(() => tester.pumpWidget(const SizedBox()));
@@ -279,5 +284,40 @@ void main() {
     expect(move['amount'], 10000);
     expect(move['shiftId'], 'shift-1');
     expect(find.textContaining('المتوقع في الدرج الآن 400.00 ر.س'), findsOneWidget);
+  });
+
+  testWidgets('إغلاق الوردية: تقرير Z بالمبيعات وحركات النقد والعجز، ثم الرجوع لشاشة الدخول', (tester) async {
+    final db = await openSales(tester);
+    await tapProduct(tester, 'إسبريسو');
+    await tapText(tester, 'نقدًا');
+    await tapText(tester, 'طلب جديد');
+    // إخراج 10 ريالات من الدرج
+    await tester.tap(find.byTooltip('حركة نقد: إيداع، مصروف نثري، فكة'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'المبلغ (ريال)'), '10');
+    await tester.pumpAndSettle();
+    await tapText(tester, 'إخراج');
+
+    await tester.tap(find.byTooltip('إغلاق الوردية'));
+    await tester.pumpAndSettle();
+    // المتوقع: 500 افتتاحي + 10 مبيعات نقدية − 10 إخراج = 500؛ المعدود 495
+    expect(find.text('النقد المتوقع في الدرج: 500.00 ر.س'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'النقد المعدود فعليًا (ريال)'), '495');
+    await tester.tap(find.widgetWithText(FilledButton, 'إغلاق'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('تقرير إغلاق الوردية (Z)'), findsOneWidget);
+    Finder row(String label) => find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
+    expect(find.descendant(of: row('عدد الطلبات المدفوعة'), matching: find.text('1')), findsOneWidget);
+    expect(find.descendant(of: row('المبيعات النقدية'), matching: find.text('10.00 ر.س')), findsOneWidget);
+    expect(find.descendant(of: row('إيداع بنكي'), matching: find.text('-10.00 ر.س')), findsOneWidget);
+    expect(find.descendant(of: row('النقد المعدود'), matching: find.text('495.00 ر.س')), findsOneWidget);
+    expect(find.descendant(of: row('عجز في الصندوق'), matching: find.text('-5.00 ر.س')), findsOneWidget);
+    expect(find.text('أُرسلت كل بيانات الجهاز للخادم'), findsOneWidget);
+    final closed = db.shifts.single;
+    expect([closed['closingCash'], closed['expectedCash']], [49500, 50000]);
+
+    await tapText(tester, 'تم');
+    expect(find.text('شاشة الدخول'), findsOneWidget);
   });
 }

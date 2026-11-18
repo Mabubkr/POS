@@ -13,6 +13,7 @@ import '../printing/escpos.dart';
 import '../printing/receipt.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
+import 'shift_summary.dart';
 import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
 
@@ -531,10 +532,31 @@ class _SalesScreenState extends State<SalesScreen> {
       'expectedCash': expected,
       if (endsDay) 'endsDay': true,
     });
+    // تقرير Z قبل الخروج لشاشة الدخول: أرقام الوردية والفرق، وحالة إرسالها للخادم
+    final totals = await ShiftTotals.load(widget.sync, widget.shift);
     widget.sync.pushNow();
     if (!mounted) return;
-    final diff = counted - expected;
-    _snack(diff == 0 ? tr('الصندوق مطابق') : tr('فرق الصندوق: {0}', [formatSar(diff)]));
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('تقرير إغلاق الوردية (Z)')),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Align(alignment: AlignmentDirectional.centerStart, child: Text(_shiftLabel(), style: Theme.of(ctx).textTheme.bodySmall)),
+              const SizedBox(height: 8),
+              ShiftSummary(totals, counted: counted),
+              const Divider(),
+              SyncLine(widget.sync),
+            ]),
+          ),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('تم')))],
+      ),
+    );
+    if (!mounted) return;
     Navigator.of(context).pop();
   }
 

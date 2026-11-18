@@ -4,10 +4,10 @@ import 'package:uuid/uuid.dart';
 
 import '../core/money.dart';
 import '../core/permissions.dart';
-import '../models/cash.dart';
 import '../models/menu.dart';
 import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
+import 'shift_summary.dart';
 import '../core/i18n.dart';
 import '../zatca/device_signer.dart';
 
@@ -178,54 +178,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
     if (approver == null || !mounted) return;
 
-    final shiftOrders = _orders.where((o) => o['shiftId'] == widget.shift['id']).toList();
-    final paid = shiftOrders.where((o) => o['status'] == 'PAID').toList();
-    final voided = shiftOrders.where((o) => o['status'] == 'VOIDED').toList();
-    final refunds = shiftOrders.where((o) => o['status'] == 'REFUNDED').toList();
-    int sum(Iterable<Map<String, dynamic>> list, String key) =>
-        list.fold(0, (s, o) => s + (o[key] as int));
-    // حسب طريقة الدفع بكودها (مدى، فيزا…)، والنقد للدرج بتصنيفه
-    final byMethod = <String, int>{};
-    var cash = 0;
-    for (final o in [...paid, ...refunds]) {
-      final sign = o['status'] == 'REFUNDED' ? -1 : 1;
-      for (final p in o['payments'] as List) {
-        final name = tr((p['name'] ?? _methodLabels[p['method']] ?? p['method']) as String);
-        byMethod[name] = (byMethod[name] ?? 0) + sign * (p['amount'] as int);
-        if (p['method'] == 'CASH') cash += sign * (p['amount'] as int);
-      }
-    }
-    final opening = widget.shift['openingCash'] as int;
     final moves = await widget.sync.db.cashMovementsOf(widget.shift['id'] as String);
-    final movesNet = moves.fold<int>(0, (s, m) => s + (m['type'] == 'OUT' ? -1 : 1) * (m['amount'] as int));
+    final totals = ShiftTotals.of(_orders, widget.shift, moves);
     if (!mounted) return;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(tr('تقرير الوردية (X)')),
-        content: SizedBox(
-          width: 360,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _row(tr('عدد الطلبات المدفوعة'), '${paid.length}'),
-            _row(tr('إجمالي المبيعات'), formatSar(sum(paid, 'total'))),
-            if (refunds.isNotEmpty) _row(tr('المرتجعات ({0})', [refunds.length]), formatSar(-sum(refunds, 'total'))),
-            if (refunds.isNotEmpty) _row(tr('صافي المبيعات'), formatSar(sum(paid, 'total') - sum(refunds, 'total')), bold: true),
-            _row(tr('الصافي قبل الضريبة'), formatSar(sum(paid, 'subtotal') - sum(refunds, 'subtotal'))),
-            _row(tr('ضريبة القيمة المضافة'), formatSar(sum(paid, 'vatAmount') - sum(refunds, 'vatAmount'))),
-            _row(tr('الخصومات (صافي)'), formatSar(sum(paid, 'discount'))),
-            const Divider(),
-            for (final e in byMethod.entries) _row(e.key, formatSar(e.value)),
-            const Divider(),
-            _row(tr('طلبات ملغاة'), '${voided.length} — ${formatSar(sum(voided, 'total'))}'),
-            const Divider(),
-            _row(tr('النقد الافتتاحي'), formatSar(opening)),
-            for (final m in moves)
-              _row('${tr(cashReasons[m['reason']] ?? m['reason'])}${m['reference'] != null ? ' #${m['reference']}' : ''}',
-                  formatSar((m['type'] == 'OUT' ? -1 : 1) * (m['amount'] as int))),
-            _row(tr('النقد المتوقع في الدرج'), formatSar(opening + cash + movesNet), bold: true),
-          ]),
-        ),
+        content: SizedBox(width: 360, child: SingleChildScrollView(child: ShiftSummary(totals))),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إغلاق')))],
       ),
     );
