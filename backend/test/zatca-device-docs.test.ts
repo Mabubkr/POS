@@ -12,6 +12,7 @@ import { seal } from '../src/zatca/secret-box';
 import { signDocument } from '../src/zatca/signer';
 import { INITIAL_PIH, UblDocument, UblSeller } from '../src/zatca/ubl';
 import { ZatcaService } from '../src/zatca/zatca.service';
+import { documentXml } from '../src/zatca/document-xml';
 
 const ca = generateKeyPairSync('ec', { namedCurve: 'secp256k1' }).privateKey;
 const utc = (d: Date) => tlv(0x17, Buffer.from(d.toISOString().replace(/[-:T]/g, '').slice(2, 14) + 'Z'));
@@ -128,8 +129,15 @@ describe('فواتير موقّعة على جهاز الكاشير', () => {
     const doc = await c.prisma.zatcaDocument.findUniqueOrThrow({ where: { orderId_type: { orderId: first.id, type: 'INVOICE' } } });
     assert.equal(doc.status, 'PENDING', doc.lastError ?? '');
     assert.equal(doc.signedOnDevice, true);
-    assert.equal(doc.xml, firstDoc.signed.xml);
+    // ح5: الملف لا يُخزَّن — يُعاد بناؤه من بيانات الجهاز وتوقيعه وشهادته، مطابقًا بايتًا ببايت
+    assert.equal(doc.xml, null);
+    assert.equal(doc.signature, firstDoc.doc.signature);
+    assert.ok(doc.certificateId);
+    assert.equal(await documentXml(c.prisma, doc), firstDoc.signed.xml);
     assert.equal(doc.qrCode, firstDoc.signed.qr);
+    const order = await c.prisma.order.findUniqueOrThrow({ where: { id: first.id } });
+    assert.ok(order.postedAt, 'عولج الطلب');
+    assert.equal(order.zatcaDeviceDocs, null, 'النسخة المؤقتة على الطلب تُمسح بعد حفظ المستند');
     assert.equal(doc.icv, 1);
     const dev = await c.prisma.device.findUniqueOrThrow({ where: { id: f.deviceId } });
     assert.equal(dev.invoiceCounter, 1);
@@ -143,6 +151,8 @@ describe('فواتير موقّعة على جهاز الكاشير', () => {
     assert.equal(after.status, 'REPORTED', after.lastError ?? JSON.stringify(after.response));
     const sent = reported.find((x) => x.uuid === doc.id);
     assert.equal(sent?.xml, firstDoc.signed.xml);
+    // ح5: المقبول يُحفظ معه الحالة والتحذيرات فقط، لا رد الهيئة كاملًا
+    assert.equal((after.response as Record<string, unknown>).raw, undefined);
   });
 
   it('إلغاء الطلب: إشعار دائن موقّع على الجهاز', async () => {
@@ -201,10 +211,45 @@ describe('فواتير موقّعة على جهاز الكاشير', () => {
     await call('POST', '/sync/push', { shifts: [], orders: [], zatcaSignatures: [{ id: doc.id, signature, signingTime: new Date().toISOString() }] }, H);
     const signed = await c.prisma.zatcaDocument.findUniqueOrThrow({ where: { id: doc.id } });
     assert.equal(signed.signedOnDevice, true);
-    assert.ok(signed.xml.includes(`<ds:SignatureValue>${signature}</ds:SignatureValue>`));
+    assert.ok(signed.xml?.includes(`<ds:SignatureValue>${signature}</ds:SignatureValue>`));
     await zatca.submit(signed);
     assert.equal((await c.prisma.zatcaDocument.findUniqueOrThrow({ where: { id: doc.id } })).status, 'REPORTED');
     const m2 = await call('GET', '/sync/menu', undefined, H);
     assert.deepEqual(m2.j.store.zatca.backlog, []);
   });
+
+  it('ح5: إعادة إرسال طلب وصل لا تكرر المستند، والشهادة تُخزَّن مرة واحدة', async () => {
+    // السلسلة تكمل من آخر ما سجّله الخادم (صدر مستند عند الخادم في الاختبار السابق)
+    const dev = await c.prisma.device.findUniqueOrThrow({ where: { id: f.deviceId } });
+    chain = { icv: dev.invoiceCounter, pih: dev.lastInvoiceHash ?? INITIAL_PIH };
+    const o2 = paidOrder(f, shiftRow.id, { gross: 1150 });
+    const d2 = deviceSign(o2, 'INVOICE');
+    const push = () => call('POST', '/sync/push', { shifts: [], orders: [{ ...o2, zatca: [d2.doc] }] }, H);
+    assert.equal((await push()).j.orders[0].result, 'accepted');
+    assert.equal((await push()).j.orders[0].result, 'duplicate');
+    assert.equal(await c.prisma.zatcaDocument.count({ where: { orderId: o2.id } }), 1);
+    const certs = await c.prisma.zatcaCertificate.findMany({ where: { deviceId: f.deviceId } });
+    assert.equal(certs.length, 1);
+    const doc2 = await c.prisma.zatcaDocument.findUniqueOrThrow({ where: { orderId_type: { orderId: o2.id, type: 'INVOICE' } } });
+    assert.equal(doc2.certificateId, certs[0].id);
+    assert.equal(await documentXml(c.prisma, doc2), d2.signed.xml);
+  });
+
+  it('ح5: بيانات معدّلة بعد الحفظ تُكشف عند إعادة البناء ولا يُرسل ملف لا يطابق تجزئته', async () => {
+    const o = paidOrder(f, shiftRow.id, { gross: 2300 });
+    const d = deviceSign(o, 'INVOICE');
+    await call('POST', '/sync/push', { shifts: [], orders: [{ ...o, zatca: [d.doc] }] }, H);
+    const doc = await c.prisma.zatcaDocument.findUniqueOrThrow({ where: { orderId_type: { orderId: o.id, type: 'INVOICE' } } });
+    const ubl = doc.deviceUbl as Record<string, unknown>;
+    const bad = await c.prisma.zatcaDocument.update({ where: { id: doc.id }, data: { deviceUbl: { ...ubl, total: 1 } } });
+    await assert.rejects(documentXml(c.prisma, bad), /التجزئة لا تطابق/);
+    const before = reported.length;
+    await zatca.submit(bad);
+    assert.equal(reported.length, before, 'لم يُرسل شيء للهيئة');
+    const after = await c.prisma.zatcaDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    assert.equal(after.status, 'PENDING');
+    assert.match(after.lastError ?? '', /التجزئة لا تطابق/);
+    await c.prisma.zatcaDocument.update({ where: { id: doc.id }, data: { deviceUbl: ubl as never } });
+  });
+
 });

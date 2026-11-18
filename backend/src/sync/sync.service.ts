@@ -479,12 +479,13 @@ export class SyncService {
         return { id: o.id, result: 'accepted' };
       }
       // إعادة إرسال طلب وصل: قد يحمل مستندًا موقّعًا لم يُحفظ في المرة السابقة
+      // (ح5: مستندات الطلب تُمسح بعد حفظها، فالمعيار وجود المستند نفسه لا المقارنة بالنسخة المؤقتة)
       if (o.zatca?.length) {
-        const cur = await this.prisma.order.findUnique({ where: { id: o.id }, select: { zatcaDeviceDocs: true } });
-        if (JSON.stringify(cur?.zatcaDeviceDocs ?? null) !== JSON.stringify(o.zatca)) {
+        const have = await this.prisma.zatcaDocument.findMany({ where: { orderId: o.id }, select: { type: true } });
+        if (o.zatca.some((d) => !have.some((h) => h.type === d.type))) {
           await this.prisma.order.update({ where: { id: o.id }, data: { zatcaDeviceDocs: o.zatca as unknown as Prisma.InputJsonValue, postedAt: null } });
+          await this.post.process(o.id);
         }
-        await this.post.process(o.id);
       }
       return { id: o.id, result: 'duplicate' };
     }

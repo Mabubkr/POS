@@ -26,6 +26,11 @@ class ZatcaState {
   /// المفتاح الخاص على الجهاز (الربط الجديد) — ومفتاحه العام كما سجّله الخادم
   bool get keyOnDevice => j['keyOnDevice'] == true;
   String? get deviceKey => j['deviceKey'] as String?;
+  /// م8: الشهادة منتهية أو تنتهي خلال 30 يومًا (من الخادم) — null إن كانت بعيدة
+  Map<String, dynamic>? get _cert => j['certExpiry'] as Map<String, dynamic>?;
+  /// expired | urgent | soon
+  String? get certLevel => _cert?['level'] as String?;
+  int? get certDays => (_cert?['days'] as num?)?.toInt();
 }
 
 String _d(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -238,6 +243,25 @@ class _ZatcaLinkDialogState extends State<ZatcaLinkDialog> {
       const SizedBox(height: 12),
       if (s.onboardedAt != null) Text(tr('تاريخ الربط: {0}', [_d(s.onboardedAt!)])),
       if (s.expiresAt != null) Text(tr('الشهادة صالحة حتى: {0}', [_d(s.expiresAt!)])),
+      if (s.certLevel != null) ...[
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: (s.certLevel == 'soon' ? Colors.orange : Colors.red).withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(children: [
+            Icon(Icons.warning_amber, color: s.certLevel == 'soon' ? Colors.orange.shade800 : Colors.red.shade700),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(s.certLevel == 'expired'
+                  ? tr('انتهت الشهادة — الفواتير لا تصل للهيئة. اضغط «إعادة الربط» وأدخل رمز OTP جديدًا من بوابة فاتورة.')
+                  : tr('تنتهي الشهادة خلال {0} يوم. اضغط «إعادة الربط» وأدخل رمز OTP جديدًا من بوابة فاتورة قبل انتهائها.', [s.certDays ?? 0])),
+            ),
+          ]),
+        ),
+      ],
     ]);
   }
 

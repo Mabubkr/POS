@@ -36,7 +36,7 @@ function How({ items }: { items: string[] }) {
 
 // ───────────── إنذار المزامنة ─────────────
 interface SyncData { at: string; devices: { total: number; online: number; pending: number }; alerts: { severity: 'high' | 'medium'; kind: string; branch: string; device?: string; text: string }[] }
-const KIND: Record<string, string> = { pending: 'طلبات عالقة', silent: 'جهاز غير متصل', low: 'مبيعات أقل من المعتاد', gap: 'أيام بلا بيانات' };
+const KIND: Record<string, string> = { pending: 'طلبات عالقة', silent: 'جهاز غير متصل', low: 'مبيعات أقل من المعتاد', gap: 'أيام بلا بيانات', cert: 'شهادة الفوترة' };
 
 export function SyncView() {
   const [n, setN] = useState(0);
@@ -67,6 +67,7 @@ export function SyncView() {
         'جهاز غير متصل: لم يتصل منذ أكثر من ساعة، والفرع باع في هذه الساعة في 3 من آخر 4 أسابيع على الأقل (نفس اليوم).',
         'مبيعات أقل من المعتاد: طلبات اليوم حتى الآن أقل من 30% من متوسط نفس اليوم وبنفس الوقت في الأسابيع الأربعة السابقة.',
         'أيام بلا بيانات: يوم خلال آخر 28 يومًا لا طلبات فيه، والفرع باع في نفس اليوم من الأسابيع السابقة. راجعه قبل إقفال الشهر: إغلاق فعلي أم بيانات لم تصل؟',
+        'شهادة الفوترة: شهادة جهاز الكاشير لدى هيئة الزكاة تنتهي خلال 30 يومًا (عاجل قبل 7 أيام) أو انتهت. بعد انتهائها لا تصل فواتير الجهاز للهيئة حتى يُعاد ربطه برمز OTP جديد.',
       ]} />
     </>
   );

@@ -9,6 +9,7 @@ import { companyState } from '../auth/access';
 import { AuditService } from '../audit/audit.service';
 import { ZatcaService } from './zatca.service';
 import { finishDeviceOnboarding, startDeviceOnboarding, submitDeviceCsr } from './device-onboarding';
+import { certExpiry } from './cert-expiry';
 
 class DeviceAuthDto {
   @IsUUID() userId: string;
@@ -67,6 +68,8 @@ export class ZatcaDeviceController {
       status: dev.zatcaStatus, // NONE | COMPLIANCE | ACTIVE | FAILED
       onboardedAt: dev.zatcaOnboardedAt,
       expiresAt: dev.zatcaCsidExpires,
+      /** م8: تنبيه قرب انتهاء الشهادة (null إن كانت بعيدة) */
+      certExpiry: certExpiry(dev),
       /** المفتاح الخاص على الجهاز، ومفتاحه العام (ليتأكد الكاشير أن المفتاح لديه) */
       keyOnDevice: dev.zatcaKeyOnDevice,
       deviceKey: dev.zatcaDeviceKey,

@@ -570,11 +570,19 @@ class _SalesScreenState extends State<SalesScreen> {
             onPressed: _cashMove,
           ),
           // يظهر فقط عند تفعيل الربط المباشر؛ برتقالي حتى يُربط الجهاز
+          // م8: أحمر عند انتهاء الشهادة أو قربه الشديد، وبرتقالي قبل 30 يومًا
           if (_zatca?.enabled == true)
             IconButton(
-              tooltip: _zatca!.linked ? tr('الجهاز مربوط بالهيئة') : tr('ربط الجهاز بالهيئة (فاتورة)'),
-              icon: Icon(_zatca!.linked ? Icons.verified : Icons.shield_outlined,
-                  color: _zatca!.linked ? Colors.green.shade700 : Colors.orange),
+              tooltip: _zatca!.certLevel != null
+                  ? tr('شهادة الهيئة تحتاج تجديدًا — اضغط لإعادة الربط')
+                  : _zatca!.linked ? tr('الجهاز مربوط بالهيئة') : tr('ربط الجهاز بالهيئة (فاتورة)'),
+              icon: Icon(
+                  _zatca!.certLevel != null ? Icons.gpp_maybe : _zatca!.linked ? Icons.verified : Icons.shield_outlined,
+                  color: switch (_zatca!.certLevel) {
+                    'expired' || 'urgent' => Colors.red.shade700,
+                    'soon' => Colors.orange,
+                    _ => _zatca!.linked ? Colors.green.shade700 : Colors.orange,
+                  }),
               onPressed: _zatcaLink,
             ),
           IconButton(

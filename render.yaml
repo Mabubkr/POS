@@ -34,6 +34,9 @@ services:
       # يشفّر مفاتيح أجهزة الفوترة — لا تغيّره بعد الإنشاء، واحتفظ بنسخة منه
       - key: DATA_KEY
         generateValue: true
+      # حد مساحة قاعدة البيانات في الخطة (ميجابايت): صفحة «موارد الخادم» تحسب منه النسبة وتنبّه قبل الامتلاء
+      - key: DB_SIZE_LIMIT_MB
+        value: "1024"
       - key: INITIAL_COMPANY_NAME
         value: "قهوة كيان"
       - key: INITIAL_ADMIN_EMAIL

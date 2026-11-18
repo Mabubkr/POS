@@ -70,7 +70,8 @@ export class OrderPostService implements OnModuleInit, OnModuleDestroy {
           id, status: order.status, postedAt: null,
           zatcaDeviceDocs: order.zatcaDeviceDocs == null ? { equals: Prisma.DbNull } : { equals: order.zatcaDeviceDocs as Prisma.InputJsonValue },
         },
-        data: { postedAt: new Date() },
+        // ح5: مستندات الجهاز على الطلب نسخة مؤقتة — حُفظت في ZatcaDocument، فلا حاجة لها بعد الختم
+        data: { postedAt: new Date(), zatcaDeviceDocs: Prisma.DbNull },
       });
       await this.prisma.order.update({ where: { id }, data: { postClaimAt: null } });
       return stamped.count === 1;

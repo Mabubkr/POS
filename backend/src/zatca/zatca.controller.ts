@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, UseGuards,
 } from '@nestjs/common';
 import { Prisma, ZatcaDocStatus } from '@prisma/client';
@@ -8,6 +9,8 @@ import type { Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { ZatcaService } from './zatca.service';
+import { documentXml } from './document-xml';
+import { certExpiry } from './cert-expiry';
 
 class SettingsDto {
   @IsIn(['OFF', 'SIMULATION', 'DIRECT', 'PROVIDER']) mode: string;
@@ -77,11 +80,12 @@ export class ZatcaController {
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, name: true, zatcaStatus: true, zatcaEnv: true, zatcaCsidExpires: true, zatcaOnboardedAt: true,
-        zatcaLog: true, invoiceCounter: true, branch: { select: { name: true } },
+        zatcaLog: true, invoiceCounter: true, zatcaKeyOnDevice: true, branch: { select: { name: true } },
         _count: { select: { zatcaDocuments: { where: { status: 'PENDING' } } } },
       },
     });
-    return list.map(({ _count, ...d }) => ({ ...d, pendingDocuments: _count.zatcaDocuments }));
+    // م8: تنبيه انتهاء الشهادة قبل 30 يومًا
+    return list.map(({ _count, ...d }) => ({ ...d, pendingDocuments: _count.zatcaDocuments, certExpiry: certExpiry(d) }));
   }
 
   /** ربط جهاز: OTP من بوابة فاتورة (في بوابة المطورين يُقبل 123345) */
@@ -129,11 +133,17 @@ export class ZatcaController {
   /** تنزيل ملف XML للمستند */
   @Get('documents/:id/xml')
   async xml(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
-    const doc = await this.prisma.zatcaDocument.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, select: { xml: true, number: true } });
+    const doc = await this.prisma.zatcaDocument.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
     if (!doc) throw new NotFoundException();
+    let xml: string;
+    try {
+      xml = await documentXml(this.prisma, doc); // ح5: ما وقّعه الجهاز يُعاد بناؤه
+    } catch (e) {
+      throw new ConflictException((e as Error).message);
+    }
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${doc.number}.xml"`);
-    res.send(doc.xml);
+    res.send(xml);
   }
 
   @Post('documents/:id/retry')

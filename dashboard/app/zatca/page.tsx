@@ -12,6 +12,9 @@ interface ZDevice {
   zatcaStatus: 'NONE' | 'COMPLIANCE' | 'ACTIVE' | 'FAILED';
   zatcaEnv: string | null;
   zatcaCsidExpires: string | null;
+  zatcaKeyOnDevice?: boolean;
+  /** م8: الشهادة منتهية أو تنتهي خلال 30 يومًا */
+  certExpiry?: { level: 'expired' | 'urgent' | 'soon'; days: number; text: string } | null;
   zatcaOnboardedAt: string | null;
   zatcaLog: { step: string; ok: boolean; detail?: string }[] | null;
   invoiceCounter: number;
@@ -215,6 +218,16 @@ export default function ZatcaPage() {
                 كل جهاز كاشير وحدة إصدار مستقلة (EGS) لها شهادة خاصة. للحصول على OTP: بوابة فاتورة ← تسجيل وحدة جديدة.
                 في بوابة المطورين استخدم 123345.
               </p>
+              {devices.some((d) => d.certExpiry) && (
+                <div className="warn-box">
+                  <strong>شهادات أجهزة تحتاج تجديدًا:</strong>
+                  <ul className="cert-list">
+                    {devices.filter((d) => d.certExpiry).map((d) => (
+                      <li key={d.id}><strong>{d.name}</strong> ({d.branch.name}): {d.certExpiry!.text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <table>
                 <thead><tr><th>الجهاز</th><th>الحالة</th><th>البيئة</th><th>الشهادة حتى</th><th>آخر فاتورة</th><th>معلّقة</th><th></th></tr></thead>
                 <tbody>
@@ -227,7 +240,14 @@ export default function ZatcaPage() {
                         <td><span className={`badge ${st.cls}`}>{st.label}</span>
                           {envMismatch && <div className="warn-text small">مربوط ببيئة أخرى</div>}</td>
                         <td className="small">{ENVS.find((e) => e.v === d.zatcaEnv)?.label ?? '—'}</td>
-                        <td className="small">{d.zatcaCsidExpires ? d.zatcaCsidExpires.slice(0, 10) : '—'}</td>
+                        <td className="small">
+                          {d.zatcaCsidExpires ? d.zatcaCsidExpires.slice(0, 10) : '—'}
+                          {d.certExpiry && (
+                            <div className={d.certExpiry.level === 'soon' ? 'warn-text small' : 'danger-text small'}>
+                              {d.certExpiry.level === 'expired' ? 'منتهية' : `باقي ${d.certExpiry.days} يوم`}
+                            </div>
+                          )}
+                        </td>
                         <td className="small">{d.invoiceCounter}</td>
                         <td className="small">{d.pendingDocuments}</td>
                         <td>

@@ -362,6 +362,8 @@ td.r, th.r { text-align: end; }
 .ok-box { background: var(--ok-soft); color: var(--ok); padding: 9px 12px; border-radius: var(--radius-sm); margin: 8px 0; font-size: 13.5px; }
 .warn-box { background: var(--warn-soft); color: var(--warn-text); padding: 10px 14px; border-radius: var(--radius-sm); margin: 0 0 16px; font-size: 13.5px; border: 1px solid color-mix(in srgb, var(--warn) 25%, transparent); }
 .warn-text { color: var(--warn); margin-top: 2px; }
+.danger-text { color: var(--danger); font-weight: 600; margin-top: 2px; }
+.cert-list { margin: 6px 0 0; padding-inline-start: 18px; line-height: 1.8; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip {

@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { businessDateOf, ymd } from '../org/business-day';
 import { aggregateSql, F } from '../reports/engine';
 import type { Scope } from './insights.service';
+import { certExpiry } from '../zatca/cert-expiry';
 
 /**
  * التحليلات الذكية (الدفعة الثانية):
@@ -82,7 +83,10 @@ export class InsightsWatchService {
       this.branches(s),
       this.prisma.device.findMany({
         where: { type: 'CASHIER', apiTokenHash: { not: null }, branch: { companyId: s.companyId, isActive: true, status: 'ACTIVE' }, ...(s.branchIds ? { branchId: { in: s.branchIds } } : {}) },
-        select: { id: true, name: true, branchId: true, lastSeenAt: true, lastSyncAt: true, pendingCount: true, oldestPendingAt: true },
+        select: {
+          id: true, name: true, branchId: true, lastSeenAt: true, lastSyncAt: true, pendingCount: true, oldestPendingAt: true,
+          zatcaStatus: true, zatcaCsidExpires: true, zatcaKeyOnDevice: true,
+        },
       }),
       // كم يومًا من نفس اليوم في الأسابيع الأربعة باع الفرع في هذه الساعة؟
       this.prisma.$queryRaw<{ bid: string; days: number }[]>`
@@ -168,6 +172,12 @@ export class InsightsWatchService {
         severity: g.days.length >= 2 ? 'high' : 'medium', kind: 'gap', branch: g.branch,
         text: `لا توجد أي مبيعات في ${g.days.length === 1 ? 'يوم' : `${g.days.length} أيام`}: ${g.days.join('، ')}، رغم أن الفرع يبيع عادةً في هذه الأيام. تأكد قبل إقفال الشهر: إغلاق فعلي أم بيانات لم تصل؟`,
       });
+    }
+    // هـ) م8: شهادة جهاز الفوترة منتهية أو تنتهي خلال 30 يومًا
+    for (const d of devices) {
+      if (!bName.has(d.branchId)) continue;
+      const c = certExpiry(d, now);
+      if (c) alerts.push({ severity: c.level === 'soon' ? 'medium' : 'high', kind: 'cert', branch: bName.get(d.branchId)!, device: d.name, text: c.text });
     }
     alerts.sort((a, b) => (a.severity === b.severity ? a.branch.localeCompare(b.branch, 'ar') : a.severity === 'high' ? -1 : 1));
     return {

@@ -302,6 +302,7 @@ model Device {
   branch      Branch     @relation(fields: [branchId], references: [id])
   orders      Order[]
   zatcaDocuments ZatcaDocument[]
+  zatcaCertificates ZatcaCertificate[]
 
   @@index([branchId])
 }
@@ -729,7 +730,13 @@ model ZatcaDocument {
   icv          Int            // Invoice Counter Value
   hash         String         // Base64(SHA-256) للمستند
   previousHash String         // PIH
-  xml          String
+  /// الملف الموقّع. ح5: لا يُخزَّن لما وقّعه الجهاز — يُعاد بناؤه بايتًا ببايت من deviceUbl
+  /// والتوقيع ووقته والشهادة (ويُتحقق من تجزئته). يبقى للمستندات التي وقّعها الخادم والفاشلة.
+  xml          String?
+  /// توقيع الجهاز (ECDSA Base64) ووقته والشهادة التي وقّع بها — لإعادة بناء الملف
+  signature    String?
+  signingTime  DateTime?
+  certificateId String?       @db.Uuid
   qrCode       String?
   total        Int
   vatAmount    Int
@@ -749,11 +756,28 @@ model ZatcaDocument {
   branch       Branch         @relation(fields: [branchId], references: [id])
   device       Device         @relation(fields: [deviceId], references: [id])
   order        Order          @relation(fields: [orderId], references: [id])
+  certificate  ZatcaCertificate? @relation(fields: [certificateId], references: [id])
 
   @@unique([orderId, type])
   @@unique([deviceId, icv])
   @@index([companyId, status])
   @@index([status, nextAttemptAt])
+}
+
+/// شهادات أجهزة الفوترة (مرة لكل شهادة لا لكل مستند): يُعاد بها بناء الملفات الموقّعة على الجهاز
+model ZatcaCertificate {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  deviceId    String   @db.Uuid
+  fingerprint String   @unique // SHA-256 للشهادة (hex)
+  certificate String   // DER Base64
+  validTo     DateTime?
+  createdAt   DateTime @default(now())
+
+  device      Device   @relation(fields: [deviceId], references: [id])
+  documents   ZatcaDocument[]
+
+  @@index([deviceId])
 }
 
 // ═════════════════════════ المخزون والمشتريات ═════════════════════════

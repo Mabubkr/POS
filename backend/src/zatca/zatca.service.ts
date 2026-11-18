@@ -12,7 +12,8 @@ import {
 } from './providers';
 import { onboardDevice } from './onboarding';
 import { DeviceDocInput, isB64Hash, ublFromDevice } from './device-documents';
-import { assembleSigned, CertParts, certificateFromToken, certificateInfo } from './signer';
+import { assembleSigned, CertParts, certificateFromToken } from './signer';
+import { certificateRef, certParts, documentXml } from './document-xml';
 
 const PAYMENT_MEANS: Record<string, string> = { CASH: '10', CARD: '48', ONLINE: '30', OTHER: '1' };
 const SUBMIT_BATCH = 200;
@@ -64,9 +65,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   /** شهادة الجهاز الحالية (عامة) ومفتاحه العام */
   private deviceCert(device: { zatcaToken: string | null }): CertParts | null {
     if (!device.zatcaToken) return null;
-    const certificateBase64 = certificateFromToken(device.zatcaToken);
-    const info = certificateInfo(certificateBase64);
-    return { certificateBase64, issuer: info.issuer, serial: info.serial, publicKeyDer: Buffer.from(info.publicKeyDer), signature: info.signature };
+    return certParts(certificateFromToken(device.zatcaToken));
   }
 
   /**
@@ -88,6 +87,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     const key = createPublicKey({ key: Buffer.from(device.zatcaDeviceKey, 'base64'), format: 'der', type: 'spki' });
     const cert = this.deviceCert(device);
     if (!cert) return;
+    const certificateId = await certificateRef(this.prisma, order.companyId, device.id, cert.certificateBase64);
 
     for (const d of docs) {
       const allowed = d.type === 'INVOICE' ? ['PAID', 'VOIDED'] : d.type === 'CREDIT_NOTE' ? ['VOIDED', 'REFUNDED'] : [];
@@ -135,7 +135,11 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
               icv: ubl.icv,
               hash: d.hash,
               previousHash: ubl.previousHash,
-              xml: signed && !problems.length ? signed.xml : finalXml(canonical),
+              // ح5: الملف الموقّع يُعاد بناؤه عند الحاجة؛ يُخزَّن (غير موقّع) للمستند الفاشل فقط ليُراجع
+              xml: problems.length ? finalXml(canonical) : null,
+              signature: d.signature,
+              signingTime: Number.isNaN(signingTime.getTime()) ? null : signingTime,
+              certificateId,
               qrCode: d.qr ?? signed?.qr ?? null,
               total: ubl.total,
               vatAmount: ubl.vatAmount,
@@ -440,7 +444,9 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     // نعيد بناء بيانات المستند كما صدر (نفس الرقم والـ UUID والتاريخ)
     const ubl = await this.ublOf(doc);
     try {
-      const res = await provider.submit({ doc, ubl, device, company });
+      // ح5: ملف ما وقّعه الجهاز يُعاد بناؤه (ويُتحقق من تجزئته)؛ مستند لم يُوقّع بعد لا ملف له
+      const xml = doc.xml ?? (doc.signedOnDevice ? await documentXml(this.prisma, doc) : null);
+      const res = await provider.submit({ doc, ubl, device, company, xml });
       await this.prisma.zatcaDocument.update({
         where: { id: doc.id },
         data: {
