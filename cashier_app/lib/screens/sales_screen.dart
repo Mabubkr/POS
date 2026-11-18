@@ -598,6 +598,12 @@ class _SalesScreenState extends State<SalesScreen> {
     final menu = widget.sync.menu;
     return Scaffold(
       appBar: AppBar(
+        // الرجوع لشاشة الرمز لتبديل الكاشير؛ الوردية لا تُغلق (الإغلاق من زر القفل)
+        leading: IconButton(
+          tooltip: tr('تبديل الكاشير — الوردية تبقى مفتوحة'),
+          icon: const BackButtonIcon(),
+          onPressed: () => Navigator.maybePop(context),
+        ),
         title: Row(children: [
           if (widget.sync.logo != null) ...[
             Image.memory(widget.sync.logo!, height: 36, fit: BoxFit.contain),

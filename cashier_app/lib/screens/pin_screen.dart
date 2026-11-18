@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/money.dart';
@@ -37,6 +38,44 @@ class _PinScreenState extends State<PinScreen> {
   void dispose() {
     widget.sync.removeListener(_refresh);
     super.dispose();
+  }
+
+  void _back() => setState(() => _pin = _pin.isEmpty ? '' : _pin.substring(0, _pin.length - 1));
+
+  /// لوحة المفاتيح (أرقام الصف العلوي أو اللوحة الرقمية) تعمل كلوحة الشاشة
+  KeyEventResult _onKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.backspace) {
+      _back();
+    } else if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (_pin.isNotEmpty) _submit();
+    } else {
+      final d = _digitOf(e);
+      if (d == null) return KeyEventResult.ignored;
+      _tap(d);
+    }
+    return KeyEventResult.handled;
+  }
+
+  static final _digitKeys = <LogicalKeyboardKey, String>{
+    for (var i = 0; i < 10; i++) ...{
+      [LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4,
+          LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8, LogicalKeyboardKey.digit9][i]: '$i',
+      [LogicalKeyboardKey.numpad0, LogicalKeyboardKey.numpad1, LogicalKeyboardKey.numpad2, LogicalKeyboardKey.numpad3, LogicalKeyboardKey.numpad4,
+          LogicalKeyboardKey.numpad5, LogicalKeyboardKey.numpad6, LogicalKeyboardKey.numpad7, LogicalKeyboardKey.numpad8, LogicalKeyboardKey.numpad9][i]: '$i',
+    },
+  };
+
+  /// رقم المفتاح: الصف العلوي أو اللوحة الرقمية، أو حرف رقمي (ومنه العربي الهندي من لوحة مفاتيح عربية)
+  static String? _digitOf(KeyEvent e) {
+    final byKey = _digitKeys[e.logicalKey];
+    if (byKey != null) return byKey;
+    final ch = e.character;
+    if (ch == null || ch.length != 1) return null;
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    if (ar.contains(ch)) return '${ar.indexOf(ch)}';
+    return RegExp(r'^[0-9]$').hasMatch(ch) ? ch : null;
   }
 
   void _tap(String d) {
@@ -177,7 +216,10 @@ class _PinScreenState extends State<PinScreen> {
         automaticallyImplyLeading: false,
         actions: [Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: LangButton(db: widget.sync.db))],
       ),
-      body: Center(
+      body: Focus(
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -204,7 +246,7 @@ class _PinScreenState extends State<PinScreen> {
                 for (final row in const [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']])
                   Row(mainAxisSize: MainAxisSize.min, children: [for (final d in row) key(d, () => _tap(d))]),
                 Row(mainAxisSize: MainAxisSize.min, children: [
-                  key('⌫', () => setState(() => _pin = _pin.isEmpty ? '' : _pin.substring(0, _pin.length - 1))),
+                  key('⌫', _back),
                   key('0', () => _tap('0')),
                   key('✓', _submit),
                 ]),
@@ -212,6 +254,7 @@ class _PinScreenState extends State<PinScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
