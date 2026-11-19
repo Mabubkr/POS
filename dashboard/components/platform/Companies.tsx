@@ -301,7 +301,7 @@ export default function Companies({ me }: { me: PMe }) {
           <div className="row-3">
             <label>الاسم *<input value={create.adminName} onChange={(e) => setCreate({ ...create, adminName: e.target.value })} /></label>
             <label>البريد الإلكتروني *<input dir="ltr" type="email" value={create.adminEmail} onChange={(e) => setCreate({ ...create, adminEmail: e.target.value })} /></label>
-            <label>كلمة المرور * (10 أحرف على الأقل)
+            <label>كلمة مرور مؤقتة * (يغيّرها عند أول دخول)
               <div className="unit-select">
                 <input dir="ltr" value={create.adminPassword} onChange={(e) => setCreate({ ...create, adminPassword: e.target.value })} />
                 <button type="button" className="btn small" onClick={() => setCreate({ ...create, adminPassword: strongPassword() })}>توليد</button>
@@ -326,7 +326,7 @@ export default function Companies({ me }: { me: PMe }) {
 
       {created && (
         <Modal title="تم إنشاء المنشأة" onClose={() => setCreated(null)} footer={<button className="btn primary" onClick={() => setCreated(null)}>تم</button>}>
-          <p>أرسل بيانات الدخول هذه لمدير <strong>{created.name}</strong> بطريقة آمنة، واطلب منه تغيير كلمة المرور من «حسابي» بعد أول دخول:</p>
+          <p>أرسل بيانات الدخول هذه لمدير <strong>{created.name}</strong> بطريقة آمنة، وسيُطلب منه اختيار كلمة مرور خاصة به عند أول دخول قبل أي شاشة:</p>
           <div className="secret">
             <div><span className="muted small">رابط الدخول</span><code>{typeof window !== 'undefined' ? `${window.location.origin}/login` : '/login'}</code></div>
             <div><span className="muted small">البريد</span><code>{created.email}</code></div>
@@ -367,7 +367,7 @@ export default function Companies({ me }: { me: PMe }) {
               <button className="btn primary" disabled={busy || reset.password.length < 10} onClick={submitReset}>تعيين كلمة المرور</button></>}>
           {reset.done ? (
             <>
-              <p>تم تعيين كلمة المرور الجديدة، وخرجت جلساته المفتوحة. أرسلها للمدير بطريقة آمنة:</p>
+              <p>تم تعيين كلمة مرور مؤقتة، وخرجت جلساته المفتوحة. أرسلها للمدير بطريقة آمنة، وسيغيّرها عند دخوله التالي:</p>
               <div className="secret">
                 <div><span className="muted small">البريد</span><code>{reset.done}</code></div>
                 <div><span className="muted small">كلمة المرور</span><code>{reset.password}</code></div>

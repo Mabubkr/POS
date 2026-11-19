@@ -39,8 +39,9 @@ import {
 
 /**
  * أول مالك للمنصة عند التشغيل إن لم يوجد:
- *  1) PLATFORM_ADMIN_EMAIL + PLATFORM_ADMIN_PASSWORD من متغيرات البيئة، أو
- *  2) مدير المنشأة الأولى (INITIAL_ADMIN_EMAIL أو admin@pos.local محليًا) بنفس كلمة مروره.
+ *  - الإنتاج: PLATFORM_ADMIN_EMAIL + PLATFORM_ADMIN_PASSWORD فقط — حساب مستقل عن أي منشأة،
+ *    كلمة مروره مؤقتة يغيّرها عند أول دخول ثم يعدّ التحقق الثنائي. بدونهما لا يُنشأ مالك.
+ *  - التطوير المحلي: إن غابا يُنسخ مدير المنشأة الأولى (admin@pos.local) للتجربة.
  */
 @Injectable()
 export class PlatformBootstrap implements OnModuleInit {
@@ -50,13 +51,20 @@ export class PlatformBootstrap implements OnModuleInit {
     if (await this.prisma.platformAdmin.count()) return;
     const email = process.env.PLATFORM_ADMIN_EMAIL?.trim().toLowerCase();
     const password = process.env.PLATFORM_ADMIN_PASSWORD;
-    if (email && password && password.length >= 10) {
-      await this.prisma.platformAdmin.create({ data: { name: 'مالك المنصة', email, passwordHash: hashPassword(password), role: 'OWNER' } });
-      this.log.warn(`Platform owner created: ${email}`);
+    if (email && password) {
+      if (password.length < 10) {
+        this.log.error('PLATFORM_ADMIN_PASSWORD must be at least 10 characters — platform owner NOT created');
+        return;
+      }
+      await this.prisma.platformAdmin.create({ data: { name: 'مالك المنصة', email, passwordHash: hashPassword(password), role: 'OWNER', mustChangePassword: true } });
+      this.log.warn(`Platform owner created: ${email} — temporary password, change it at first login, then remove PLATFORM_ADMIN_PASSWORD`);
       return;
     }
-    const fromEmail = (process.env.INITIAL_ADMIN_EMAIL ?? (process.env.NODE_ENV === 'production' ? '' : 'admin@pos.local')).trim().toLowerCase();
-    if (!fromEmail) return;
+    if (process.env.NODE_ENV === 'production') {
+      this.log.error('No platform owner exists. Set PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD, then restart.');
+      return;
+    }
+    const fromEmail = (process.env.INITIAL_ADMIN_EMAIL ?? 'admin@pos.local').trim().toLowerCase();
     // مدير المنشأة قد يُنشأ في نفس التشغيل (AdminBootstrap) — ننتظر لحظة
     for (let i = 0; i < 10; i++) {
       const u = await this.prisma.user.findFirst({ where: { email: fromEmail, passwordHash: { not: null } }, orderBy: { createdAt: 'asc' } });
@@ -125,9 +133,15 @@ class MemberDto {
   @IsOptional() @IsBoolean() resetTwoFactor?: boolean;
 }
 
-/** رمز دخول المنصة: التحقق الثنائي إلزامي لكل الفريق، فمن لم يُعدّه يُسمح له بالإعداد فقط */
-const platformToken = (a: { id: string; tokenVersion: number; totpEnabledAt: Date | null }) =>
-  signJwt({ sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion, ...(a.totpEnabledAt ? {} : { tfs: true }) }, 8);
+/**
+ * رمز دخول المنصة بقيود الحساب الحالية: كلمة مرور مؤقتة تُغيَّر أولًا (mcp)،
+ * ثم التحقق الثنائي الإلزامي لكل الفريق (tfs) — قبلهما لا يُتاح إلا تغييرهما.
+ */
+const platformToken = (a: { id: string; tokenVersion: number; totpEnabledAt: Date | null; mustChangePassword: boolean }) =>
+  signJwt({
+    sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion,
+    ...(a.mustChangePassword ? { mcp: true } : {}), ...(a.totpEnabledAt ? {} : { tfs: true }),
+  }, 8);
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
 
@@ -173,10 +187,11 @@ export class PlatformController {
     return { token: platformToken(a), admin: this.meOf(a) };
   }
 
-  private meOf(a: { name: string; email: string; role: string; totpEnabledAt?: Date | null; totpRecovery?: string[] }) {
+  private meOf(a: { name: string; email: string; role: string; mustChangePassword?: boolean; totpEnabledAt?: Date | null; totpRecovery?: string[] }) {
     const role = a.role as PlatformRole;
     return {
       name: a.name, email: a.email, role, roleLabel: ROLE_LABELS[role], abilities: ROLE_ABILITIES[role] ?? [],
+      mustChangePassword: !!a.mustChangePassword,
       twoFactor: { enabled: !!a.totpEnabledAt, required: true, recoveryLeft: a.totpRecovery?.length ?? 0 },
     };
   }
@@ -216,9 +231,10 @@ export class PlatformController {
   async changePassword(@CurrentPlatform() p: PlatformCtx, @Body() dto: ChangeOwnPasswordDto) {
     const a = await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } });
     if (!verifyPassword(dto.current, a.passwordHash)) throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
-    const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { passwordHash: hashPassword(dto.next), tokenVersion: { increment: 1 } } });
+    if (dto.current === dto.next) throw new BadRequestException('اختر كلمة مرور جديدة غير الحالية');
+    const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { passwordHash: hashPassword(dto.next), mustChangePassword: false, tokenVersion: { increment: 1 } } });
     forgetPlatformAdmin(a.id);
-    return { token: platformToken(u) };
+    return { token: platformToken(u), admin: this.meOf(u) };
   }
 
   // ───────────── الشركات وملخص استخدامها ─────────────
@@ -354,7 +370,8 @@ export class PlatformController {
       await tx.branch.create({ data: { companyId: c.id, name: dto.branchName?.trim() || 'الفرع الرئيسي' } });
       const owner = await tx.role.create({ data: { companyId: c.id, name: 'مدير النظام', permissions: ['*'] } });
       await tx.role.create({ data: { companyId: c.id, name: 'كاشير', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] } });
-      await tx.user.create({ data: { companyId: c.id, roleId: owner.id, name: dto.adminName.trim(), email, passwordHash: hashPassword(dto.adminPassword) } });
+      // كلمة وضعها فريق المنصة: يغيّرها مدير المنشأة عند أول دخول
+      await tx.user.create({ data: { companyId: c.id, roleId: owner.id, name: dto.adminName.trim(), email, passwordHash: hashPassword(dto.adminPassword), mustChangePassword: true } });
       return { id: c.id, name: c.name };
     });
   }
@@ -395,7 +412,7 @@ export class PlatformController {
       where: { companyId: id, role: { permissions: { has: '*' } }, email: { not: null } }, orderBy: { createdAt: 'asc' },
     });
     if (!owner) throw new NotFoundException('لا يوجد مدير بالبريد لهذه المنشأة');
-    await this.prisma.user.update({ where: { id: owner.id }, data: { passwordHash: hashPassword(dto.password), isActive: true, tokenVersion: { increment: 1 } } });
+    await this.prisma.user.update({ where: { id: owner.id }, data: { passwordHash: hashPassword(dto.password), mustChangePassword: true, isActive: true, tokenVersion: { increment: 1 } } });
     // يظهر للمنشأة في سجل التدقيق
     await this.audit.record({
       companyId: id, userId: null, userName: `${p.name} (فريق المنصة)`, action: 'platform.reset_password',
@@ -424,7 +441,7 @@ export class PlatformController {
     if (await this.prisma.platformAdmin.findUnique({ where: { email } })) throw new BadRequestException('هذا البريد مسجّل في الفريق');
     if (!dto.password) throw new BadRequestException('كلمة المرور مطلوبة للعضو الجديد');
     const a = await this.prisma.platformAdmin.create({
-      data: { name: dto.name.trim(), email, phone: dto.phone?.trim() || null, role: dto.role, passwordHash: hashPassword(dto.password) },
+      data: { name: dto.name.trim(), email, phone: dto.phone?.trim() || null, role: dto.role, passwordHash: hashPassword(dto.password), mustChangePassword: true },
     });
     return { id: a.id };
   }
@@ -449,7 +466,7 @@ export class PlatformController {
       where: { id },
       data: {
         name: dto.name.trim(), email, phone: dto.phone?.trim() || null, role: dto.role, isActive: dto.isActive ?? a.isActive,
-        ...(dto.password ? { passwordHash: hashPassword(dto.password) } : {}),
+        ...(dto.password ? { passwordHash: hashPassword(dto.password), mustChangePassword: id !== p.adminId } : {}),
         ...(resetTfa ? TFA_OFF : {}),
         ...(revoke && id !== p.adminId ? { tokenVersion: { increment: 1 } } : {}),
       },

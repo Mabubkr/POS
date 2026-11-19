@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ErrorBox, Modal } from '../Shell';
 import { PMe, ago, papi, ppost, pput, strongPassword } from '../../lib/platform';
 
-interface Member { id: string; name: string; email: string; phone: string | null; role: string; roleLabel: string; isActive: boolean; lastLoginAt: string | null; createdAt: string; twoFactor?: boolean }
+interface Member { id: string; name: string; email: string; phone: string | null; role: string; roleLabel: string; isActive: boolean; lastLoginAt: string | null; createdAt: string; twoFactor?: boolean; mustChangePassword?: boolean }
 interface Form { id?: string; name: string; email: string; phone: string; role: string; password: string; isActive: boolean; tfa?: boolean; resetTfa?: boolean }
 
 const ROLES: { key: string; label: string; desc: string }[] = [
@@ -54,7 +54,7 @@ export default function Team({ me }: { me: PMe }) {
           <tbody>
             {team.map((m) => (
               <tr key={m.id} className={m.isActive ? '' : 'dim'}>
-                <td>{m.name}{m.email === me.email && <span className="badge b-wait">أنت</span>}{!m.isActive && <span className="badge b-err">موقوف</span>}{m.twoFactor ? <span className="badge b-ok">تحقق ثنائي</span> : <span className="badge b-warn" title="يُطلب منه إعداده عند دخوله التالي">بلا تحقق ثنائي</span>}<div className="faint small" dir="ltr" style={{ textAlign: 'start' }}>{m.phone ?? ''}</div></td>
+                <td>{m.name}{m.email === me.email && <span className="badge b-wait">أنت</span>}{!m.isActive && <span className="badge b-err">موقوف</span>}{m.mustChangePassword && <span className="badge b-warn" title="لم يغيّر الكلمة التي وضعتها له بعد">كلمة مؤقتة</span>}{m.twoFactor ? <span className="badge b-ok">تحقق ثنائي</span> : <span className="badge b-warn" title="يُطلب منه إعداده عند دخوله التالي">بلا تحقق ثنائي</span>}<div className="faint small" dir="ltr" style={{ textAlign: 'start' }}>{m.phone ?? ''}</div></td>
                 <td dir="ltr" style={{ textAlign: 'start' }}>{m.email}</td>
                 <td>{m.roleLabel}</td>
                 <td className="small">{ago(m.lastLoginAt, 'لم يدخل')}</td>

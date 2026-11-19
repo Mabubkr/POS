@@ -1263,6 +1263,8 @@ model PlatformAdmin {
   tokenVersion Int      @default(0)
   lastLoginAt  DateTime?
   createdAt    DateTime @default(now())
+  /// كلمة مرور وضعها غيره (التشغيل الأول أو المالك): يغيّرها قبل أي شاشة
+  mustChangePassword Boolean @default(false)
   // التحقق الثنائي (TOTP): السر مشفّر، والمعلّق ينتظر أول رمز، ورموز الاسترداد مُجزّأة
   totpSecret    String?
   totpPending   String?

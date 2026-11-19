@@ -1,10 +1,10 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { FormEvent, Suspense, useCallback, useEffect, useState } from 'react';
 import Icon from '../../components/Icon';
 import { ErrorBox, Modal } from '../../components/Shell';
-import { PMe, canDo, needsTfa, papi, platformLogout, platformToken, ppost, pput, setPlatformToken } from '../../lib/platform';
+import { PMe, canDo, needsSetup, needsTfa, papi, platformLogout, platformToken, ppost, pput, setPlatformToken } from '../../lib/platform';
 import { TwoFactorSetup } from '../../components/TwoFactor';
 import Overview from '../../components/platform/Overview';
 import Companies from '../../components/platform/Companies';
@@ -46,7 +46,7 @@ function Console() {
 
   // الشارات: تذاكر تنتظر الرد، وطلبات ديمو جديدة
   const loadBadges = useCallback(async () => {
-    if (!me || needsTfa(me)) return;
+    if (!me || needsSetup(me)) return;
     const [s, d, c] = await Promise.all([
       canDo(me, 'support') ? papi<{ needsUs: number }>('/support/badge').catch(() => ({ needsUs: 0 })) : { needsUs: 0 },
       canDo(me, 'demo') ? papi<{ requests: { status: string }[] }>('/demo').then((r) => ({ n: r.requests.filter((x) => x.status === 'NEW').length })).catch(() => ({ n: 0 })) : { n: 0 },
@@ -60,7 +60,7 @@ function Console() {
     return () => clearInterval(t);
   }, [loadBadges]);
 
-  const tabs = me && needsTfa(me) ? [] : TABS.filter((t) => !t.ability || canDo(me, t.ability));
+  const tabs = me && needsSetup(me) ? [] : TABS.filter((t) => !t.ability || canDo(me, t.ability));
   const current = tabs.find((t) => t.key === tab) ? tab : 'overview';
 
   const changePassword = async () => {
@@ -99,7 +99,15 @@ function Console() {
         })}
       </nav>
       <main className="platform-body">
-        {me && needsTfa(me) ? (
+        {me?.mustChangePassword ? (
+          <section className="card narrow-card">
+            <h2>غيّر كلمة المرور المؤقتة</h2>
+            <p className="muted" style={{ marginTop: 0 }}>
+              كلمة المرور الحالية وضعها غيرك (عند تشغيل الخادم أول مرة أو من مالك المنصة). اختر كلمة خاصة بك، ثم تفعّل التحقق الثنائي.
+            </p>
+            <TempPassword onDone={(token, admin) => { setPlatformToken(token); setMe(admin); }} />
+          </section>
+        ) : me && needsTfa(me) ? (
           <section className="card narrow-card">
             <h2>فعّل التحقق الثنائي للمتابعة</h2>
             <p className="muted" style={{ marginTop: 0 }}>
@@ -143,4 +151,35 @@ function Console() {
 
 export default function PlatformPage() {
   return <Suspense fallback={null}><Console /></Suspense>;
+}
+
+/** تغيير كلمة المرور المؤقتة قبل أي شاشة في المنصة */
+function TempPassword({ onDone }: { onDone: (token: string, admin: PMe) => void }) {
+  const [f, setF] = useState({ current: '', next: '', confirm: '' });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const mismatch = !!f.confirm && f.next !== f.confirm;
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await pput<{ token: string; admin: PMe }>('/me/password', { current: f.current, next: f.next });
+      onDone(r.token, r.admin);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="fields" onSubmit={save}>
+      <label>كلمة المرور المؤقتة<input type="password" dir="ltr" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></label>
+      <label>كلمة المرور الجديدة (10 أحرف على الأقل)<input type="password" dir="ltr" autoComplete="new-password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></label>
+      <label>تأكيدها<input type="password" dir="ltr" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></label>
+      {mismatch && <p className="warn-text small" style={{ margin: 0 }}>التأكيد لا يطابق الكلمة الجديدة</p>}
+      <ErrorBox error={error} />
+      <div><button className="btn primary" disabled={busy || !f.current || f.next.length < 10 || f.next !== f.confirm}>{busy ? 'جارٍ الحفظ…' : 'حفظ والمتابعة'}</button></div>
+    </form>
+  );
 }

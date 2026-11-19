@@ -90,14 +90,16 @@ export class AdminBootstrap implements OnModuleInit {
       }
       const role = (await this.prisma.role.findFirst({ where: { companyId: company.id, permissions: { has: '*' } } }))
         ?? (await this.prisma.role.create({ data: { companyId: company.id, name: 'مدير النظام', permissions: ['*'] } }));
-      await this.prisma.user.create({ data: { companyId: company.id, roleId: role.id, name: 'مدير النظام', email, passwordHash: hashPassword(password) } });
-      this.log.warn(`First admin created: ${email} (company: ${company.name})`);
+      // كلمة من متغيرات البيئة: مؤقتة، يغيّرها المدير عند أول دخول
+      await this.prisma.user.create({ data: { companyId: company.id, roleId: role.id, name: 'مدير النظام', email, passwordHash: hashPassword(password), mustChangePassword: true } });
+      this.log.warn(`First admin created: ${email} (company: ${company.name}) — temporary password, change it at first login, then remove INITIAL_ADMIN_PASSWORD`);
       return;
     }
 
     // التطوير المحلي فقط: تفعيل admin@pos.local / admin123 لأول مدير
     if (process.env.NODE_ENV === 'production') {
-      this.log.error('No dashboard admin exists. Set INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD, then restart.');
+      // المسار المعتاد في الإنتاج: المنشآت تُنشأ من لوحة المنصة، فلا منشأة من متغيرات البيئة
+      this.log.log('No company admin yet — create companies from the platform console (Companies → New company).');
       return;
     }
     const owner = await this.prisma.user.findFirst({

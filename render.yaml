@@ -1,6 +1,7 @@
 # نشر نظام نقاط البيع على Render (Blueprint) — خدمة واحدة: الخادم + لوحة التحكم
 # Render → New → Blueprint → اختر مستودع Mabubkr/POS → Apply
-# يُطلب منك عند الإنشاء: INITIAL_ADMIN_EMAIL و INITIAL_ADMIN_PASSWORD (10 أحرف على الأقل)
+# يُطلب منك عند الإنشاء: PLATFORM_ADMIN_EMAIL و PLATFORM_ADMIN_PASSWORD — مالك لوحة المنصة (10 أحرف على الأقل).
+# المنشآت (كيان وغيرها) تُنشأ بعدها من لوحة المنصة. الخطوات كاملة في docs/DEPLOY.md
 
 databases:
   - name: pos-db
@@ -37,9 +38,16 @@ services:
       # حد مساحة قاعدة البيانات في الخطة (ميجابايت): صفحة «موارد الخادم» تحسب منه النسبة وتنبّه قبل الامتلاء
       - key: DB_SIZE_LIMIT_MB
         value: "1024"
-      - key: INITIAL_COMPANY_NAME
-        value: "قهوة كيان"
-      - key: INITIAL_ADMIN_EMAIL
+      # مالك لوحة المنصة (حسابك أنت): يُنشأ مرة واحدة على قاعدة فارغة بكلمة مؤقتة يغيّرها عند أول دخول،
+      # ثم يعدّ التحقق الثنائي. احذف PLATFORM_ADMIN_PASSWORD من Render بعد أول دخول.
+      - key: PLATFORM_ADMIN_EMAIL
         sync: false
-      - key: INITIAL_ADMIN_PASSWORD
+      - key: PLATFORM_ADMIN_PASSWORD
         sync: false
+      # اختياري ونادر: منشأة أولى ومديرها مع الخادم (بكلمة مؤقتة كذلك). المعتاد: أنشئها من لوحة المنصة.
+      # - key: INITIAL_COMPANY_NAME
+      #   value: "قهوة كيان"
+      # - key: INITIAL_ADMIN_EMAIL
+      #   sync: false
+      # - key: INITIAL_ADMIN_PASSWORD
+      #   sync: false

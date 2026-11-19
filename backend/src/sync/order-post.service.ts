@@ -84,8 +84,11 @@ export class OrderPostService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** دورة الطابور: أقدم الطلبات المنتظرة أولًا. [force] يتجاهل مهلة إعادة المحاولة (للاختبار والمنصة) */
-  async drain(force = false) {
+  /**
+   * دورة الطابور: أقدم الطلبات المنتظرة أولًا. [force] يتجاهل مهلة إعادة المحاولة (للاختبار والمنصة)،
+   * و[companyId] يقصرها على منشأة واحدة (الاختبارات على قاعدة مشتركة فيها طوابير منشآت أخرى).
+   */
+  async drain(force = false, companyId?: string) {
     if (this.running) return 0;
     this.running = true;
     let done = 0;
@@ -93,6 +96,7 @@ export class OrderPostService implements OnModuleInit, OnModuleDestroy {
       const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
         SELECT id::text FROM "Order"
         WHERE "postedAt" IS NULL AND (${force} OR "postClaimAt" IS NULL OR "postClaimAt" < now() - ${`${CLAIM_MS / 1000} seconds`}::interval)
+          AND (${companyId ?? null}::uuid IS NULL OR "companyId" = ${companyId ?? null}::uuid)
         ORDER BY "syncedAt" LIMIT ${BATCH}`);
       this.lastError = null;
       for (const r of rows) if (await this.process(r.id, force)) done++;

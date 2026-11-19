@@ -14,20 +14,31 @@ test.describe('إدارة المنصة', () => {
   const prisma = new PrismaClient();
 
   test.beforeAll(async () => {
-    await prisma.platformAdmin.create({ data: { name: 'مالك الاختبار', email: admin.email, passwordHash: hashPassword(admin.password), role: 'OWNER' } });
+    // كما يُنشأ عند تشغيل خادم جديد: كلمة مؤقتة من متغيرات البيئة
+    await prisma.platformAdmin.create({ data: { name: 'مالك الاختبار', email: admin.email, passwordHash: hashPassword(admin.password), role: 'OWNER', mustChangePassword: true } });
   });
   test.afterAll(async () => {
     await prisma.platformAdmin.deleteMany({ where: { email: admin.email } });
     await prisma.$disconnect();
   });
 
-  test('أول دخول يشترط التحقق الثنائي، ثم الدخول بخطوتين وكل التبويبات تعمل', async ({ page }) => {
+  test('أول دخول: كلمة المرور المؤقتة ثم التحقق الثنائي، ثم الدخول بخطوتين وكل التبويبات تعمل', async ({ page }) => {
     await page.goto('/platform/login');
     await page.getByLabel('البريد الإلكتروني').fill(admin.email);
     await page.getByLabel('كلمة المرور').fill(admin.password);
     await page.getByRole('button', { name: 'دخول', exact: true }).click();
 
-    // لا تبويبات قبل الإعداد
+    // أولًا: الكلمة المؤقتة، ولا تبويبات قبلها
+    await expect(page.getByRole('heading', { name: 'غيّر كلمة المرور المؤقتة' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'أقسام المنصة' }).getByRole('button')).toHaveCount(0);
+    const mine = 'Platform#Mine2026';
+    await page.getByLabel('كلمة المرور المؤقتة').fill(admin.password);
+    await page.getByLabel(/^كلمة المرور الجديدة/).fill(mine);
+    await page.getByLabel('تأكيدها').fill(mine);
+    await page.getByRole('button', { name: 'حفظ والمتابعة' }).click();
+    admin.password = mine;
+
+    // ثانيًا: التحقق الثنائي
     await expect(page.getByRole('heading', { name: 'فعّل التحقق الثنائي للمتابعة' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'أقسام المنصة' }).getByRole('button')).toHaveCount(0);
     await page.getByRole('button', { name: 'إعداد التحقق الثنائي' }).click();

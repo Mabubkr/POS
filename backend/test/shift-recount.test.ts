@@ -3,7 +3,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { bearer, cleanup, client, Ctx, Fixture, paidOrder, seed, shift, startApp } from './helpers';
+import { bearer, cleanup, client, Ctx, Fixture, paidOrder, sameBusinessDayAgo, seed, shift, startApp } from './helpers';
 import { signJwt } from '../src/auth/crypto';
 
 describe('تصحيح النقد المعدود والعدّ الأعمى', () => {
@@ -23,7 +23,7 @@ describe('تصحيح النقد المعدود والعدّ الأعمى', () =>
   });
 
   // وردية: بيع نقدي 168 ريالًا، وأُغلقت والحقل فارغ (صفر) فظهر عجز وهمي
-  const s = () => shift(f, new Date(Date.now() - 3600_000).toISOString());
+  const s = () => shift(f, sameBusinessDayAgo(3600_000));
   let sh: ReturnType<typeof shift>;
   let closed: Record<string, unknown>;
   let dayId: string;

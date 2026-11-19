@@ -123,6 +123,18 @@ export function paidOrder(f: Fixture, shiftId: string, opts: { productId?: strin
   };
 }
 
+/**
+ * وقت «قبل مدة» لا يعبر بداية يوم العمل الحالي (4:00 ص بتوقيت الرياض = 01:00 UTC)،
+ * وإلا وقعت الوردية في يوم والطلبات في اليوم التالي إذا شُغّلت الاختبارات بعد الرابعة فجرًا بقليل.
+ */
+export function sameBusinessDayAgo(ms: number) {
+  const now = Date.now();
+  const start = new Date(now);
+  start.setUTCHours(1, 0, 0, 0);
+  if (start.getTime() > now) start.setUTCDate(start.getUTCDate() - 1);
+  return new Date(Math.max(now - ms, start.getTime() + 1000)).toISOString();
+}
+
 export function shift(f: Fixture, openedAt = new Date().toISOString()) {
   return { id: randomUUID(), userId: f.ownerId, openedAt, openingCash: 0 };
 }

@@ -55,9 +55,13 @@ export interface PCompany {
 export interface PMe {
   name: string; email: string; role: 'OWNER' | 'MANAGER' | 'SUPPORT' | 'SALES'; roleLabel: string; abilities: string[];
   twoFactor?: { enabled: boolean; required: boolean; recoveryLeft: number };
+  /** كلمة مرور وضعها غيره (التشغيل الأول أو المالك): تُغيَّر قبل أي شاشة */
+  mustChangePassword?: boolean;
 }
 /** التحقق الثنائي إلزامي لفريق المنصة ولم يُفعَّل بعد */
 export const needsTfa = (me: PMe) => !!me.twoFactor?.required && !me.twoFactor.enabled;
+/** قبل الشاشات: كلمة المرور المؤقتة ثم التحقق الثنائي */
+export const needsSetup = (me: PMe) => !!me.mustChangePassword || needsTfa(me);
 export const canDo = (me: PMe | null, ability: string) => !!me?.abilities.includes(ability);
 
 export interface PPlan {

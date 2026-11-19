@@ -59,7 +59,7 @@ describe('طابور ما بعد مزامنة الطلب', () => {
     assert.equal((await docs(o.id)).length, 0);
     assert.equal((await order(o.id)).postedAt, null);
     assert.ok((await post.backlog()).n >= 1);
-    await post.drain(true);
+    await post.drain(true, f.companyId);
     assert.equal((await docs(o.id)).length, 1);
     assert.ok((await order(o.id)).postedAt);
   });
@@ -69,7 +69,7 @@ describe('طابور ما بعد مزامنة الطلب', () => {
     const o = paidOrder(f, s.id, { createdAt: old });
     await withZatcaDown(() => push(o));
     assert.equal((await docs(o.id)).length, 0);
-    await post.drain(true);
+    await post.drain(true, f.companyId);
     assert.equal((await docs(o.id)).length, 1);
   });
 
@@ -79,7 +79,7 @@ describe('طابور ما بعد مزامنة الطلب', () => {
     const voided = { ...o, status: 'VOIDED', voidedById: f.ownerId, voidReason: 'خطأ', voidedAt: new Date().toISOString(), payments: [] };
     await withZatcaDown(() => push(voided));
     assert.equal((await order(o.id)).postedAt, null);
-    await post.drain(true);
+    await post.drain(true, f.companyId);
     const types = (await docs(o.id)).map((d) => d.type).sort();
     assert.deepEqual(types, ['CREDIT_NOTE', 'INVOICE']);
   });
