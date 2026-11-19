@@ -1,5 +1,6 @@
 // نسخة محلية من المنيو كما تأتي من /sync/menu
 import '../core/i18n.dart';
+import '../core/money.dart';
 import 'promotions.dart';
 import '../zatca/device_signer.dart';
 
@@ -154,6 +155,8 @@ class StoreInfo {
   final ZatcaStoreInfo? zatca;
   /// العدّ الأعمى: لا يُعرض النقد المتوقع عند إغلاق الوردية قبل إدخال المعدود
   final bool blindCashCount;
+  /// بلد الفرع: العملة ومنازلها والضريبة، وهل تُصدر فواتير الهيئة
+  final StoreCountry country;
   StoreInfo.fromJson(Map<String, dynamic>? j)
       : companyName = j?['companyName'] ?? '',
         brandName = j?['brandName'] ?? j?['companyName'] ?? '',
@@ -170,7 +173,8 @@ class StoreInfo {
         invoiceTemplate = j?['invoiceTemplate'],
         lastInvoiceSeq = j?['lastInvoiceSeq'] ?? 0,
         zatca = ZatcaStoreInfo.fromJson(j?['zatca'] as Map<String, dynamic>?),
-        blindCashCount = j?['blindCashCount'] == true;
+        blindCashCount = j?['blindCashCount'] == true,
+        country = StoreCountry.fromJson(j?['country'] as Map<String, dynamic>?);
 }
 
 /// مزود توصيل (هنقرستيشن، جاهز…)

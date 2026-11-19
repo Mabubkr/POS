@@ -43,8 +43,8 @@ export class BusinessDayService {
    * يوم العمل لوردية جديدة: يوم وقت فتحها بعد إزاحة بداية اليوم، إلا إذا أُقفل ذلك اليوم
    * بآخر وردية قبل فتحها (مثل إقفال الساعة 2 فجرًا) فتتبع اليوم التالي.
    */
-  async shiftDate(branchId: string, openedAt: Date, cutoffMinutes: number): Promise<Date> {
-    const base = businessDateOf(openedAt, cutoffMinutes);
+  async shiftDate(branchId: string, openedAt: Date, cutoffMinutes: number, tz?: string): Promise<Date> {
+    const base = businessDateOf(openedAt, cutoffMinutes, tz);
     const closed = await this.prisma.businessDay.findFirst({
       where: { branchId, date: { gte: base }, closeRequestedAt: { lte: openedAt } },
       orderBy: { date: 'desc' },
@@ -215,7 +215,7 @@ export class BusinessDayService {
   }
 
   /** سبب بقاء الأيام المفتوحة دفعة واحدة (نفس قواعد blocker) */
-  async blockers(days: { branchId: string; date: Date; closeRequestedAt: Date | null }[], cutoffOf: (branchId: string) => number, now = new Date()) {
+  async blockers(days: { branchId: string; date: Date; closeRequestedAt: Date | null }[], cutoffOf: (branchId: string) => number, tzOf?: (branchId: string) => string, now = new Date()) {
     const out = new Map<string, string | null>();
     if (!days.length) return out;
     const vals = Prisma.join(days.map((x) => Prisma.sql`(${x.branchId}::uuid, ${ymd(x.date)}::date)`));
@@ -229,7 +229,7 @@ export class BusinessDayService {
     ]);
     for (const x of days) {
       const k = `${x.branchId}|${ymd(x.date)}`;
-      const { end } = dayBounds(x.date, cutoffOf(x.branchId));
+      const { end } = dayBounds(x.date, cutoffOf(x.branchId), tzOf?.(x.branchId));
       const open = openShifts.find((r) => r.b === x.branchId && r.d === ymd(x.date))?.n ?? 0;
       const pend = pending.find((r) => r.branchId === x.branchId)?._count ?? 0;
       out.set(k, !x.closeRequestedAt && now < end ? 'اليوم لم ينتهِ بعد'
@@ -286,7 +286,7 @@ export class BusinessDayService {
         for (const companyId of [...new Set(open.map((d) => d.companyId))]) {
           const cutoffs = await branchCutoffs(this.prisma, companyId);
           const mine = open.filter((d) => d.companyId === companyId);
-          const waits = await this.blockers(mine, cutoffs.of, now);
+          const waits = await this.blockers(mine, cutoffs.of, cutoffs.tz, now);
           const ready = mine.filter((d) => !waits.get(`${d.branchId}|${ymd(d.date)}`));
           if (!ready.length) continue;
           const snaps = await this.snapshotMany(companyId, ready);
@@ -324,11 +324,11 @@ export class BusinessDayService {
     const openDays = days.filter((d) => d.status !== 'CLOSED');
     const [live, waits] = await Promise.all([
       this.snapshotMany(companyId, openDays),
-      this.blockers(openDays, cutoffs.of),
+      this.blockers(openDays, cutoffs.of, cutoffs.tz),
     ]);
     const rows = days.map((d) => {
       const k = `${d.branchId}|${ymd(d.date)}`;
-      const { start, end } = dayBounds(d.date, cutoffs.of(d.branchId));
+      const { start, end } = dayBounds(d.date, cutoffs.of(d.branchId), cutoffs.tz(d.branchId));
       return {
         id: d.id, branchId: d.branchId, date: ymd(d.date), status: d.status, closedAt: d.closedAt, lateOrders: d.lateOrders,
         dayStart: start, dayEnd: end,

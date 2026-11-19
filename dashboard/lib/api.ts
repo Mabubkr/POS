@@ -220,6 +220,14 @@ export interface Branch {
   paymentProvider: string | null;
   /** بداية يوم العمل لهذا الفرع بالدقائق (null = إعداد المنشأة) */
   dayCutoffMinutes?: number | null;
+  /** دولة الفرع (SA افتراضيًا) وعملته ومنطقته الزمنية */
+  countryCode?: string;
+  currency?: string;
+  timezone?: string;
+  /** نسبة الضريبة بنقاط الأساس (null = 15% في السعودية) */
+  taxRateBp?: number | null;
+  /** للفرع طلبات: لا تتغير دولته ولا منطقته */
+  hasOrders?: boolean;
   status: 'ACTIVE' | 'SUSPENDED' | 'CLOSED';
   region?: { id: string; code: string; name: string } | null;
   franchisee?: { id: string; code: string; name: string } | null;

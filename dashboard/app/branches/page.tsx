@@ -20,13 +20,18 @@ interface BranchForm {
   costCenter: string; warehouseCode: string; cashAccount: string; paymentProvider: string;
   /** '' = إعداد المنشأة */
   dayCutoff: string;
+  /** الدولة والمنطقة الزمنية ونسبة الضريبة (%؛ '' = 15% في السعودية) */
+  countryCode: string; timezone: string; taxPercent: string; countryLocked: boolean;
 }
 const emptyBranch: BranchForm = {
   code: '', codeLocked: false, name: '', nameEn: '', address: '', status: 'ACTIVE', regionId: '', ownership: 'OWNED', franchiseeId: '',
   city: '', district: '', street: '', buildingNumber: '', postalCode: '',
   costCenter: '', warehouseCode: '', cashAccount: '', paymentProvider: '',
-  dayCutoff: '',
+  dayCutoff: '', countryCode: 'SA', timezone: '', taxPercent: '', countryLocked: false,
 };
+
+/** دولة يُفتح فيها فرع (من الخادم) */
+interface Country { code: string; nameAr: string; currency: string; symbolAr: string; timezone: string; defaultTaxBp?: number; zatca: boolean }
 
 interface RegionForm { id?: string; code: string; name: string; nameEn: string; parentId: string; level: RegionLevel; sortOrder: string; isActive: boolean }
 
@@ -62,6 +67,7 @@ export default function BranchesPage() {
   const [list, setList] = useState<Branch[]>([]);
   const [regions, setRegions] = useState<Region[]>([]);
   const [franchisees, setFranchisees] = useState<Franchisee[]>([]);
+  const [countries, setCountries] = useState<Country[]>([]);
   const [form, setForm] = useState<BranchForm | null>(null);
   const [regionForm, setRegionForm] = useState<RegionForm | null>(null);
   const [frForm, setFrForm] = useState<FranchiseeForm | null>(null);
@@ -78,6 +84,7 @@ export default function BranchesPage() {
     api<Branch[]>('/admin/branches').then(setList).catch((e) => setError(e.message));
     api<Region[]>('/admin/regions').then(setRegions).catch(() => {});
     api<Franchisee[]>('/admin/franchisees').then(setFranchisees).catch(() => {});
+    api<Country[]>('/admin/countries').then(setCountries).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
@@ -116,6 +123,9 @@ export default function BranchesPage() {
       .sort((a, b) => (a.code ?? '~').localeCompare(b.code ?? '~') || a.name.localeCompare(b.name, 'ar'));
   }, [list, q, fRegion, regionScope, fOwn, fStatus]);
 
+  const countryName = (code: string) => countries.find((c) => c.code === code)?.nameAr ?? code;
+  const formCountry = countries.find((c) => c.code === form?.countryCode);
+
   // ───── الفروع ─────
 
   const editBranch = (b: Branch) => setForm({
@@ -124,12 +134,17 @@ export default function BranchesPage() {
     city: b.city ?? '', district: b.district ?? '', street: b.street ?? '', buildingNumber: b.buildingNumber ?? '', postalCode: b.postalCode ?? '',
     costCenter: b.costCenter ?? '', warehouseCode: b.warehouseCode ?? '', cashAccount: b.cashAccount ?? '', paymentProvider: b.paymentProvider ?? '',
     dayCutoff: b.dayCutoffMinutes == null ? '' : String(b.dayCutoffMinutes),
+    countryCode: b.countryCode ?? 'SA', timezone: b.timezone ?? '', taxPercent: b.taxRateBp == null ? '' : String(b.taxRateBp / 100),
+    countryLocked: !!b.hasOrders,
   });
 
   async function saveBranch() {
     if (!form) return;
     if (!form.name.trim()) return setError('اسم الفرع مطلوب');
     if (form.ownership === 'FRANCHISE' && !form.franchiseeId) return setError('اختر شركة الامتياز');
+    const tax = form.taxPercent.trim();
+    if (tax !== '' && !(Number(tax) >= 0 && Number(tax) <= 50)) return setError('نسبة الضريبة بين 0 و50%');
+    if (form.countryCode !== 'SA' && tax === '') return setError('حدد نسبة الضريبة لفرع خارج السعودية');
     const body = {
       name: form.name.trim(), nameEn: t(form.nameEn), address: t(form.address), status: form.status,
       ...(form.codeLocked ? {} : { code: t(form.code) }),
@@ -137,6 +152,8 @@ export default function BranchesPage() {
       city: t(form.city), district: t(form.district), street: t(form.street), buildingNumber: t(form.buildingNumber), postalCode: t(form.postalCode),
       costCenter: form.costCenter.trim(), warehouseCode: form.warehouseCode.trim(), cashAccount: form.cashAccount.trim(), paymentProvider: form.paymentProvider.trim(),
       dayCutoffMinutes: form.dayCutoff === '' ? null : Number(form.dayCutoff),
+      countryCode: form.countryCode, timezone: form.timezone.trim(),
+      taxRateBp: form.taxPercent.trim() === '' ? null : Math.round(Number(form.taxPercent) * 100),
     };
     if (await run(() => (form.id ? put(`/admin/branches/${form.id}`, body) : post('/admin/branches', body)))) setForm(null);
   }
@@ -245,7 +262,8 @@ export default function BranchesPage() {
                       <td>
                         <strong>{b.name}</strong>
                         <div className="muted small">{b.city ?? 'بدون مدينة'}</div>
-                        {!addressDone(b) && <div className="warn-text small">العنوان الوطني ناقص (مطلوب في الفاتورة)</div>}
+                        {(b.countryCode ?? 'SA') !== 'SA' && <div className="small"><span className="badge">{countryName(b.countryCode!)} · {b.currency}</span></div>}
+                        {(b.countryCode ?? 'SA') === 'SA' && !addressDone(b) && <div className="warn-text small">العنوان الوطني ناقص (مطلوب في الفاتورة)</div>}
                         {b.ownership === 'OWNED' && !b.costCenter && <div className="muted small">بلا مركز تكلفة</div>}
                       </td>
                       <td className="small">{b.region?.name ?? <span className="muted">—</span>}</td>
@@ -387,8 +405,33 @@ export default function BranchesPage() {
               </label>
             )}
 
+            <h3>الدولة والضريبة</h3>
+            <div className="row-2">
+              <label>الدولة
+                <select value={form.countryCode} disabled={form.countryLocked}
+                  onChange={(e) => setForm({ ...form, countryCode: e.target.value, timezone: '', taxPercent: '' })}>
+                  {(countries.length ? countries : [{ code: 'SA', nameAr: 'السعودية', currency: 'SAR' } as Country]).map((c) =>
+                    <option key={c.code} value={c.code}>{c.nameAr} ({c.currency})</option>)}
+                </select>
+              </label>
+              <label>نسبة الضريبة %{form.countryCode !== 'SA' ? ' *' : ''}
+                <input dir="ltr" inputMode="decimal" value={form.taxPercent} placeholder={form.countryCode === 'SA' ? '15' : ''}
+                  onChange={(e) => setForm({ ...form, taxPercent: e.target.value.replace(/[^\d.]/g, '') })} />
+              </label>
+            </div>
+            <label>المنطقة الزمنية
+              <input dir="ltr" value={form.timezone} disabled={form.countryLocked} placeholder={formCountry?.timezone ?? 'Asia/Riyadh'}
+                onChange={(e) => setForm({ ...form, timezone: e.target.value })} />
+              <span className="muted small">
+                {form.countryLocked
+                  ? 'لا تتغير الدولة ولا المنطقة الزمنية بعد أول بيع في الفرع.'
+                  : `العملة ${formCountry?.currency ?? 'SAR'}. اترك المنطقة فارغة لتكون منطقة الدولة، وحدّدها في الدول متعددة المناطق (الولايات المتحدة مثلًا: America/Chicago).`}
+                {formCountry && !formCountry.zatca && ' لا تُرسل فواتير هذا الفرع لهيئة الزكاة.'}
+              </span>
+            </label>
+
             <label>العنوان المختصر (يظهر في رأس الفاتورة)<input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
-            <h3>العنوان الوطني (مطلوب في الفاتورة الإلكترونية)</h3>
+            <h3>{form.countryCode === 'SA' ? 'العنوان الوطني (مطلوب في الفاتورة الإلكترونية)' : 'العنوان'}</h3>
             <div className="row-2">
               <label>المدينة<input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></label>
               <label>الحي<input value={form.district} onChange={(e) => setForm({ ...form, district: e.target.value })} /></label>

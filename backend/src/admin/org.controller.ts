@@ -48,6 +48,7 @@ import { hashToken } from '../auth/device-auth.guard';
 import { forgetUser } from '../auth/access';
 import { forgetCutoffs } from '../org/cutoff';
 import { TFA_OFF } from '../auth/two-factor';
+import { COUNTRIES, countryOf, validTimezone } from '../org/countries';
 
 export { PERMISSIONS } from '../auth/permissions';
 
@@ -114,6 +115,11 @@ class BranchDto {
   @IsOptional() @IsIn(['ACTIVE', 'SUSPENDED', 'CLOSED']) status?: string;
   // بداية يوم العمل لهذا الفرع (دقائق بعد منتصف الليل)، null = إعداد المنشأة
   @IsOptional() @IsInt() @Min(0) @Max(720) dayCutoffMinutes?: number | null;
+  // الدولة: تختار العملة والمنطقة الزمنية الافتراضيتين، ويمكن تغيير المنطقة (دول بأكثر من منطقة)
+  @IsOptional() @IsIn(COUNTRIES.map((c) => c.code)) countryCode?: string;
+  @IsOptional() @IsString() timezone?: string;
+  /** نسبة الضريبة بنقاط الأساس (500 = 5%)، إلزامية خارج السعودية؛ null = نسبة الصنف */
+  @IsOptional() @IsInt() @Min(0) @Max(5000) taxRateBp?: number | null;
 }
 
 class DeviceDto {
@@ -227,7 +233,13 @@ export class OrgAdminController {
 
   @RequirePermission() // أسماء الفروع تحتاجها كل الصفحات
   @Get('branches')
-  branches(@CurrentAdmin() a: AdminContext) {
+  async branches(@CurrentAdmin() a: AdminContext) {
+    // الفروع التي باعت: لا تتغير دولتها ولا منطقتها (EXISTS على فهرس الفرع، بلا عدّ الطلبات)
+    const sold = new Set(
+      (await this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT b.id::text AS id FROM "Branch" b
+        WHERE b."companyId" = ${a.companyId}::uuid AND EXISTS (SELECT 1 FROM "Order" o WHERE o."branchId" = b.id)`).map((r) => r.id),
+    );
     return this.prisma.branch.findMany({
       where: { companyId: a.companyId, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) },
       orderBy: { createdAt: 'asc' },
@@ -243,6 +255,7 @@ export class OrgAdminController {
     }).then((list) =>
       list.map((b) => ({
         ...b,
+        hasOrders: sold.has(b.id),
         devices: b.devices.map(({ apiTokenHash, ...d }) => ({ ...d, active: !!apiTokenHash })),
       })),
     );
@@ -327,8 +340,12 @@ export class OrgAdminController {
   }
 
   /** يتحقق من حقول الهيكل التنظيمي ويحوّل الحالة إلى isActive (المغلق فقط غير نشط) */
-  private async branchData(a: AdminContext, dto: BranchDto, existing: { code: string | null; ownership: string; franchiseeId: string | null; status: string } | null) {
-    const { status: st, isActive, code, regionId, franchiseeId, ownership, ...rest } = dto;
+  private async branchData(
+    a: AdminContext,
+    dto: BranchDto,
+    existing: { id: string; code: string | null; ownership: string; franchiseeId: string | null; status: string; countryCode: string; timezone: string; taxRateBp: number | null } | null,
+  ) {
+    const { status: st, isActive, code, regionId, franchiseeId, ownership, countryCode, timezone, taxRateBp, ...rest } = dto;
     const empty = (v?: string | null) => (v === undefined ? undefined : v?.trim() || null);
     // كود الفرع ثابت: يُعيَّن مرة ولا يتغير (تحمله القيود والتقارير)
     const newCode = empty(code)?.toUpperCase();
@@ -345,8 +362,10 @@ export class OrgAdminController {
       if (!(await this.prisma.franchisee.count({ where: { id: fr, companyId: a.companyId } }))) throw new BadRequestException('شركة امتياز غير صحيحة');
     }
     const status = st ?? (isActive === undefined ? undefined : isActive ? (existing?.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE') : 'CLOSED');
+    const country = await this.countryData(dto, existing, { countryCode, timezone, taxRateBp });
     return {
       ...rest,
+      ...country,
       ...(newCode !== undefined && !existing?.code ? { code: newCode } : {}),
       ...(regionId !== undefined ? { regionId: regionId || null } : {}),
       ownership: own,
@@ -357,6 +376,36 @@ export class OrgAdminController {
       paymentProvider: empty(dto.paymentProvider),
       ...(status ? { status, isActive: status !== 'CLOSED' } : {}),
     };
+  }
+
+  /**
+   * دولة الفرع: العملة منها، والمنطقة الزمنية منها ما لم تُحدَّد، والضريبة إلزامية خارج السعودية.
+   * لا تتغير الدولة ولا المنطقة بعد أول بيع: تتغير معهما العملة وأيام العمل لطلبات مسجّلة.
+   */
+  private async countryData(
+    dto: BranchDto,
+    existing: { id: string; countryCode: string; timezone: string; taxRateBp: number | null } | null,
+    v: { countryCode?: string; timezone?: string; taxRateBp?: number | null },
+  ) {
+    if (v.countryCode === undefined && v.timezone === undefined && v.taxRateBp === undefined) return {};
+    const c = countryOf(v.countryCode ?? existing?.countryCode ?? 'SA');
+    const tz = v.timezone?.trim() || (v.countryCode && v.countryCode !== existing?.countryCode ? c.timezone : existing?.timezone ?? c.timezone);
+    if (!validTimezone(tz)) throw new BadRequestException('منطقة زمنية غير صحيحة');
+    const tax = v.taxRateBp === undefined ? existing?.taxRateBp ?? null : v.taxRateBp;
+    if (c.code !== 'SA' && tax == null) throw new BadRequestException(`حدد نسبة الضريبة لفرع في ${c.nameAr}`);
+    if (existing && (c.code !== existing.countryCode || tz !== existing.timezone)) {
+      if (await this.prisma.order.count({ where: { branchId: existing.id } })) {
+        throw new BadRequestException('لا تتغير دولة الفرع أو منطقته الزمنية بعد أول بيع — أنشئ فرعًا جديدًا للدولة الأخرى');
+      }
+    }
+    return { countryCode: c.code, currency: c.currency, timezone: tz, taxRateBp: c.code === 'SA' && tax === c.defaultTaxBp ? null : tax };
+  }
+
+  /** الدول المدعومة لنموذج الفرع (العملة والمنطقة الافتراضيتان) */
+  @RequirePermission('org.branches')
+  @Get('countries')
+  countries() {
+    return COUNTRIES;
   }
 
   // ───────────── الطاولات ─────────────

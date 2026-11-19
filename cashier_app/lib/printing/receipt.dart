@@ -59,8 +59,11 @@ class ReceiptView extends StatelessWidget {
   Widget build(BuildContext context) {
     final created = DateTime.parse(order['createdAt']).toLocal();
     final date = '${created.year}-${_2(created.month)}-${_2(created.day)}  ${_2(created.hour)}:${_2(created.minute)}';
-    // المرحلة الثانية: QR الموقّع على الجهاز (الوسوم 1–9)، وإلا رمز المرحلة الأولى (1–5)
-    final qr = signedQrFor(order) ?? zatcaQr(
+    final country = store.country;
+    final zatca = country.zatca;
+    final tax = country.salesTax ? 'ضريبة المبيعات ${country.ratePercent}%\nSales tax ${country.ratePercent}%' : 'ضريبة القيمة المضافة ${country.ratePercent}%\nVAT ${country.ratePercent}%';
+    // المرحلة الثانية: QR الموقّع على الجهاز (الوسوم 1–9)، وإلا رمز المرحلة الأولى (1–5). رمز الهيئة للسعودية فقط
+    final qr = !zatca ? null : signedQrFor(order) ?? zatcaQr(
       sellerName: store.companyName,
       vatNumber: store.vatNumber ?? '',
       timestamp: DateTime.parse(order['createdAt']),
@@ -113,8 +116,8 @@ class ReceiptView extends StatelessWidget {
         if (store.vatNumber != null) Text('الرقم الضريبي VAT No: ${store.vatNumber}', textAlign: TextAlign.center, style: base),
         if (store.crNumber != null) Text('س.ت CR: ${store.crNumber}', textAlign: TextAlign.center, style: base),
         const SizedBox(height: 6),
-        Text(refund ? 'إشعار دائن (مرتجع)' : 'فاتورة ضريبية مبسّطة', textAlign: TextAlign.center, style: bold),
-        Text(refund ? 'Credit Note (Refund)' : 'Simplified Tax Invoice', textAlign: TextAlign.center, style: base),
+        Text(refund ? 'إشعار دائن (مرتجع)' : zatca ? 'فاتورة ضريبية مبسّطة' : 'فاتورة ضريبية', textAlign: TextAlign.center, style: bold),
+        Text(refund ? 'Credit Note (Refund)' : zatca ? 'Simplified Tax Invoice' : 'Tax Invoice', textAlign: TextAlign.center, style: base),
         if (order['invoiceNumber'] != null)
           Text('${refund ? 'رقم الإشعار Note No' : 'رقم الفاتورة Invoice No'}: ${order['invoiceNumber']}', textAlign: TextAlign.center, style: bold),
         if (refund && order['refundOfInvoice'] != null)
@@ -142,7 +145,7 @@ class ReceiptView extends StatelessWidget {
           row('عرض Offer: ${p['name']}', _sar(-(p['amount'] as int))),
         if (discount > 0) row('الخصم Discount (صافي Net)', _sar(-discount)),
         row('الإجمالي قبل الضريبة\nTotal excl. VAT', _sar(order['subtotal'])),
-        row('ضريبة القيمة المضافة 15%\nVAT 15%', _sar(order['vatAmount'])),
+        row(tax, _sar(order['vatAmount'])),
         row('الإجمالي شامل الضريبة\nTotal incl. VAT', _sar(order['total']),
             style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold)),
         for (final p in order['payments'] as List) ...[
@@ -153,6 +156,7 @@ class ReceiptView extends StatelessWidget {
             row('${refund ? 'المُعاد Refund' : 'الدفع Paid'}: ${p['name'] ?? _methodLabels[p['method']] ?? p['method']}${p['reference'] != null ? ' #${p['reference']}' : ''}',
                 _sar(p['amount'])),
         ],
+        if (qr != null) ...[
         const SizedBox(height: 10),
         Center(
           child: QrImageView(
@@ -163,6 +167,7 @@ class ReceiptView extends StatelessWidget {
             dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Colors.black),
           ),
         ),
+        ],
         const SizedBox(height: 6),
         Text(refund ? 'تم رد المبلغ أعلاه للعميل' : 'شكرًا لزيارتكم', textAlign: TextAlign.center, style: bold),
         Text(refund ? 'Amount above refunded to customer' : 'Thank you for your visit', textAlign: TextAlign.center, style: base),

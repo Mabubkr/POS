@@ -177,6 +177,12 @@ model Branch {
   warehouseCode String?  // المستودع (Plant / Storage Location)
   cashAccount   String?  // حساب صندوق الفرع
   paymentProvider String? // مزود أجهزة الشبكة
+  // الدولة: عملتها ومنطقتها الزمنية وضريبتها. الفوترة الإلكترونية لهيئة الزكاة للسعودية فقط
+  countryCode   String   @default("SA")
+  currency      String   @default("SAR")
+  timezone      String   @default("Asia/Riyadh")
+  /// نسبة الضريبة للأصناف الخاضعة في هذا الفرع (null = نسبة الصنف، 15% في السعودية)
+  taxRateBp     Int?
   // بداية يوم العمل لهذا الفرع بالدقائق بعد منتصف الليل (null = إعداد المنشأة)
   dayCutoffMinutes Int?
   status        String   @default("ACTIVE") // ACTIVE | SUSPENDED (موقوف مؤقتًا) | CLOSED — لا يُحذف فرع

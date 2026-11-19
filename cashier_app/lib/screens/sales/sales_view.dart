@@ -394,7 +394,7 @@ extension _SalesView on _SalesScreenState {
               ),
           ],
           _totalRow(tr('الصافي'), cart.subtotal),
-          _totalRow(tr('ضريبة القيمة المضافة 15%'), cart.vat),
+          _totalRow(taxLabel(), cart.vat),
           _totalRow(tr('الإجمالي'), cart.total, bold: true),
           const SizedBox(height: 8),
           SizedBox(

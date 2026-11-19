@@ -1,9 +1,24 @@
-/** توقيت الرياض ثابت (UTC+3، بلا توقيت صيفي) */
+/** المنطقة الزمنية الافتراضية: الرياض (UTC+3، بلا توقيت صيفي). الفروع خارج المملكة تحمل منطقتها. */
+export const DEFAULT_TZ = 'Asia/Riyadh';
 const RIYADH_MS = 3 * 3600_000;
+const formats = new Map<string, Intl.DateTimeFormat>();
 
-/** تاريخ يوم العمل (منتصف ليل UTC ليُخزَّن في عمود DATE) لوقتٍ ما، بعد إزاحة بداية اليوم */
-export function businessDateOf(at: Date, cutoffMinutes: number): Date {
-  const shifted = new Date(at.getTime() + RIYADH_MS - cutoffMinutes * 60_000);
+/** فرق التوقيت المحلي عن UTC لمنطقة زمنية في لحظة معينة (يراعي التوقيت الصيفي حيث يوجد) */
+export function tzOffsetMs(at: Date, tz: string = DEFAULT_TZ): number {
+  if (tz === DEFAULT_TZ) return RIYADH_MS;
+  let f = formats.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    formats.set(tz, f);
+  }
+  const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, x.value]));
+  const local = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return local - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** تاريخ يوم العمل (منتصف ليل UTC ليُخزَّن في عمود DATE) لوقتٍ ما، بتوقيت الفرع وبعد إزاحة بداية اليوم */
+export function businessDateOf(at: Date, cutoffMinutes: number, tz: string = DEFAULT_TZ): Date {
+  const shifted = new Date(at.getTime() + tzOffsetMs(at, tz) - cutoffMinutes * 60_000);
   return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()));
 }
 
@@ -11,10 +26,14 @@ export function businessDateOf(at: Date, cutoffMinutes: number): Date {
 export const dateOnly = (ymd: string) => new Date(`${ymd}T00:00:00Z`);
 export const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
-/** حدود يوم العمل بالوقت الفعلي: من بداية اليوم حتى بداية التالي */
-export function dayBounds(date: Date, cutoffMinutes: number) {
-  const start = new Date(date.getTime() - RIYADH_MS + cutoffMinutes * 60_000);
-  return { start, end: new Date(start.getTime() + 24 * 3600_000) };
+/** حدود يوم العمل بالوقت الفعلي بتوقيت الفرع: من بداية اليوم حتى بداية التالي */
+export function dayBounds(date: Date, cutoffMinutes: number, tz: string = DEFAULT_TZ) {
+  const local = (d: Date) => {
+    // الفرق عند بداية اليوم نفسها (يختلف عن منتصف الليل في أيام تغيّر التوقيت الصيفي)
+    const guess = new Date(d.getTime() + cutoffMinutes * 60_000 - tzOffsetMs(d, tz));
+    return new Date(d.getTime() + cutoffMinutes * 60_000 - tzOffsetMs(guess, tz));
+  };
+  return { start: local(date), end: local(new Date(date.getTime() + 24 * 3600_000)) };
 }
 
 /** «4:00 ص» لعرض بداية اليوم */

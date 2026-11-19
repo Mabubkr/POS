@@ -16,6 +16,10 @@ import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
 import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
 import { branchCutoffs } from '../org/cutoff';
+import { countryOf } from '../org/countries';
+
+/** يوم عمل الفرع: بدايته بالدقائق بعد منتصف الليل، ومنطقته الزمنية */
+type DayRule = { minutes: number; tz: string };
 
 export type OrderSyncResult =
   | { id: string; result: 'accepted' | 'duplicate' }
@@ -45,9 +49,10 @@ export class SyncService {
 
   private transferCheck = new Map<string, number>();
 
-  /** بداية يوم العمل لفرع الجهاز (إعداد الفرع، وإلا إعداد المنشأة) */
-  private async cutoffOf(companyId: string, branchId: string) {
-    return (await branchCutoffs(this.prisma, companyId)).of(branchId);
+  /** يوم عمل فرع الجهاز: بدايته (إعداد الفرع، وإلا المنشأة) ومنطقته الزمنية */
+  private async cutoffOf(companyId: string, branchId: string): Promise<DayRule> {
+    const c = await branchCutoffs(this.prisma, companyId);
+    return { minutes: c.of(branchId), tz: c.tz(branchId) };
   }
 
   /**
@@ -113,6 +118,7 @@ export class SyncService {
           orderBy: { createdAt: 'asc' },
         }),
       ]);
+    const country = countryOf(branch.countryCode);
 
     return {
       serverTime: new Date().toISOString(),
@@ -137,7 +143,13 @@ export class SyncService {
           device: await deviceNumber(this.prisma, device.deviceId, device.branchId),
         }),
         lastInvoiceSeq: (await this.prisma.order.aggregate({ where: { deviceId: device.deviceId }, _max: { invoiceSeq: true } }))._max.invoiceSeq ?? 0,
-        zatca: await this.zatcaForDevice(device.deviceId, branch),
+        // الفوترة الإلكترونية للهيئة في فروع السعودية فقط
+        zatca: country.zatca ? await this.zatcaForDevice(device.deviceId, branch) : null,
+        // الدولة: العملة على الإيصال والشاشات، ونسبة الضريبة في عناوينها، والمنطقة الزمنية
+        country: {
+          code: country.code, currency: country.currency, symbolAr: country.symbolAr, symbolEn: country.symbolEn,
+          decimals: country.decimals, timezone: branch.timezone, taxRateBp: branch.taxRateBp ?? country.defaultTaxBp ?? 0, zatca: country.zatca,
+        },
       },
       categories,
       products: products
@@ -146,6 +158,8 @@ export class SyncService {
           return {
             ...p,
             price: override?.price ?? p.price,
+            // نسبة ضريبة الفرع (خارج السعودية) للأصناف الخاضعة؛ المعفى يبقى معفى
+            taxRateBp: branch.taxRateBp != null && p.taxRateBp > 0 ? branch.taxRateBp : p.taxRateBp,
             isAvailable: override?.isAvailable ?? true,
             modifierGroupIds: links.map((l) => l.groupId),
             // أسعار حسب نوع الطلب ومزود التوصيل
@@ -241,7 +255,7 @@ export class SyncService {
         endsDay: s.endsDay === true,
       };
       // يوم الوردية: بعد إقفال اليوم بآخر وردية، أي وردية تُفتح بعده تتبع اليوم التالي ولو قبل بداية اليوم
-      const businessDate = owner?.businessDate ?? (await this.days.shiftDate(device.branchId, new Date(s.openedAt), cutoff));
+      const businessDate = owner?.businessDate ?? (await this.days.shiftDate(device.branchId, new Date(s.openedAt), cutoff.minutes, cutoff.tz));
       await this.prisma.shift.upsert({
         where: { id: s.id },
         create: {
@@ -430,7 +444,7 @@ export class SyncService {
   private async pushOrder(
     device: DeviceContext,
     o: SyncOrderDto,
-    cutoff: number,
+    cutoff: DayRule,
     touched: Touched,
   ): Promise<OrderSyncResult> {
     const pays = toPayments(o, await this.tendersOf(device.companyId));
@@ -503,7 +517,7 @@ export class SyncService {
     const shift = o.shiftId
       ? await this.prisma.shift.findFirst({ where: { id: o.shiftId, branchId: device.branchId }, select: { businessDate: true } })
       : null;
-    const businessDate = shift?.businessDate ?? businessDateOf(new Date(o.createdAt), cutoff);
+    const businessDate = shift?.businessDate ?? businessDateOf(new Date(o.createdAt), cutoff.minutes, cutoff.tz);
     // الشهر يُقفل بأيام العمل: ظهر يوم العمل بتوقيت الرياض يقع داخل حدود شهره
     const lateSync = await this.inClosedPeriod(device.branchId, new Date(businessDate.getTime() + 9 * 3600_000));
     try {

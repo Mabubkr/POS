@@ -8,6 +8,7 @@ import '../data/api_client.dart';
 import '../data/local_db.dart';
 import '../models/menu.dart';
 import '../core/i18n.dart';
+import '../core/money.dart';
 import '../zatca/device_signer.dart';
 import '../zatca/key_store.dart';
 
@@ -57,6 +58,7 @@ class SyncService extends ChangeNotifier {
   Future<void> start() async {
     final cached = await db.get('menu');
     if (cached != null) menu = Menu.fromJson(jsonDecode(cached));
+    if (menu != null) activeCountry = menu!.store.country;
     final logoB64 = await db.get('logo_bytes');
     if (logoB64 != null && logoB64.isNotEmpty) logo = base64Decode(logoB64);
     await pullMenu();
@@ -92,6 +94,7 @@ class SyncService extends ChangeNotifier {
       final json = await api.getMenu();
       await db.set('menu', jsonEncode(json));
       menu = Menu.fromJson(json);
+      activeCountry = menu!.store.country;
       await db.bumpInvoiceSeq(menu!.store.lastInvoiceSeq);
       await _syncLogo(menu!.store.logoUrl);
       state = SyncState.online;

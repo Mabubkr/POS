@@ -150,7 +150,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
             child: TextField(
               controller: _amount,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(suffixText: tr('ر.س'), errorText: _error),
+              decoration: InputDecoration(suffixText: currencySymbol(), errorText: _error),
               onSubmitted: (_) => _fixed(),
             ),
           ),

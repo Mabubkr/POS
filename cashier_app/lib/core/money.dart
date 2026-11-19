@@ -1,13 +1,86 @@
 import '../core/i18n.dart';
-/// كل المبالغ بالهللة (int). 1 ريال = 100 هللة.
-/// arabic: دائمًا «ر.س» (للإيصال المطبوع)، وإلا بلغة الواجهة
-String formatSar(int halalas, {bool arabic = false}) {
-  final sign = halalas < 0 ? '-' : '';
-  final abs = halalas.abs();
-  final riyals = abs ~/ 100;
-  final rest = (abs % 100).toString().padLeft(2, '0');
-  return arabic ? '$sign$riyals.$rest ر.س' : tr('{0}{1}.{2} ر.س', [sign, riyals, rest]);
+
+/// عملة الفرع وضريبته كما يرسلها الخادم في المنيو (store.country).
+/// المبالغ مخزّنة دائمًا بجزء من مئة من الوحدة (int)؛ عدد المنازل للعرض فقط.
+class StoreCountry {
+  final String code;
+  final String currency;
+  final String symbolAr;
+  final String symbolEn;
+  /// منازل العرض: 2 (ريال، درهم، دولار) أو 3 (دينار بحريني وكويتي وأردني، ريال عماني) أو 0 (دينار عراقي)
+  final int decimals;
+  /// نسبة الضريبة بنقاط الأساس: 1500 = 15%
+  final int taxRateBp;
+  /// فوترة هيئة الزكاة (السعودية فقط)
+  final bool zatca;
+  const StoreCountry({
+    this.code = 'SA',
+    this.currency = 'SAR',
+    this.symbolAr = 'ر.س',
+    this.symbolEn = 'SAR',
+    this.decimals = 2,
+    this.taxRateBp = 1500,
+    this.zatca = true,
+  });
+  static const saudi = StoreCountry();
+
+  factory StoreCountry.fromJson(Map<String, dynamic>? j) => j == null
+      ? saudi
+      : StoreCountry(
+          code: j['code'] ?? 'SA',
+          currency: j['currency'] ?? 'SAR',
+          symbolAr: j['symbolAr'] ?? 'ر.س',
+          symbolEn: j['symbolEn'] ?? 'SAR',
+          decimals: j['decimals'] ?? 2,
+          taxRateBp: j['taxRateBp'] ?? 1500,
+          zatca: j['zatca'] ?? (j['code'] ?? 'SA') == 'SA',
+        );
+
+  /// الولايات المتحدة: ضريبة مبيعات، وغيرها ضريبة قيمة مضافة
+  bool get salesTax => code == 'US';
+
+  /// النسبة للعرض: 15 أو 7.5 أو 8.875
+  String get ratePercent {
+    final p = taxRateBp / 100;
+    return p == p.roundToDouble() ? p.toInt().toString() : p.toString();
+  }
 }
+
+/// بلد الفرع الحالي؛ يُضبط عند تحميل المنيو (السعودية حتى ذلك الحين)
+StoreCountry activeCountry = StoreCountry.saudi;
+
+/// رمز العملة بلغة الواجهة
+String currencySymbol({bool arabic = false}) =>
+    arabic || !isEn ? activeCountry.symbolAr : activeCountry.symbolEn;
+
+/// الرقم وحده بمنازل عملة الفرع (بلا رمز)
+String formatAmount(int minor, {StoreCountry? country}) {
+  final c = country ?? activeCountry;
+  final sign = minor < 0 ? '-' : '';
+  final abs = minor.abs();
+  switch (c.decimals) {
+    case 0:
+      return '$sign${(abs + 50) ~/ 100}';
+    case 3:
+      return '$sign${abs ~/ 100}.${((abs % 100) * 10).toString().padLeft(3, '0')}';
+    default:
+      return '$sign${abs ~/ 100}.${(abs % 100).toString().padLeft(2, '0')}';
+  }
+}
+
+/// مبلغ بعملة الفرع. المبالغ بجزء من مئة من الوحدة (هللة للريال).
+/// arabic: دائمًا بالرمز العربي (للإيصال المطبوع)، وإلا بلغة الواجهة.
+String formatSar(int minor, {bool arabic = false}) {
+  final n = formatAmount(minor);
+  if (arabic || !isEn) return '$n ${activeCountry.symbolAr}';
+  final s = activeCountry.symbolEn;
+  return s.length == 1 ? '$s$n' : '$s $n';
+}
+
+/// عنوان سطر الضريبة في الشاشة: «ضريبة القيمة المضافة 15%»
+String taxLabel() => activeCountry.salesTax
+    ? tr('ضريبة المبيعات {0}%', [activeCountry.ratePercent])
+    : tr('ضريبة القيمة المضافة {0}%', [activeCountry.ratePercent]);
 
 /// يحوّل مبلغًا شاملًا للضريبة إلى الصافي قبل الضريبة.
 /// taxRateBp بنقاط الأساس: 1500 = 15%.

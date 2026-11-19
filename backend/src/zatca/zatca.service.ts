@@ -12,6 +12,7 @@ import {
   DirectProvider, HttpProviderAdapter, NotReadyError, SimulationProvider, ZatcaProvider,
 } from './providers';
 import { onboardDevice } from './onboarding';
+import { countryOf } from '../org/countries';
 import { DeviceDocInput, isB64Hash, ublFromDevice } from './device-documents';
 import { assembleSigned, CertParts, certificateFromToken } from './signer';
 import { certificateRef, certParts, documentXml } from './document-xml';
@@ -240,6 +241,8 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     }).then((o) => (o ? this.atSaleOwner(o) : o));
     if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED' && order.status !== 'REFUNDED')) return;
     if (order.branch.company.zatcaMode === 'OFF') return;
+    // فواتير الهيئة للفروع في السعودية فقط
+    if (!countryOf(order.branch.countryCode).zatca) return;
     // الجهاز المربوط بمفتاحه يصدر مستنداته ويوقّعها بنفسه (سلسلة العدّاد ملكه): الخادم لا يصدر له
     const dev = await this.prisma.device.findUnique({ where: { id: order.deviceId }, select: { zatcaKeyOnDevice: true } });
     if (dev?.zatcaKeyOnDevice) return;

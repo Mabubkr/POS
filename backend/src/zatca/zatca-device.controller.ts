@@ -8,6 +8,7 @@ import { can } from '../auth/permissions';
 import { companyState } from '../auth/access';
 import { AuditService } from '../audit/audit.service';
 import { ZatcaService } from './zatca.service';
+import { countryOf } from '../org/countries';
 import { finishDeviceOnboarding, startDeviceOnboarding, submitDeviceCsr } from './device-onboarding';
 import { certExpiry } from './cert-expiry';
 
@@ -91,6 +92,8 @@ export class ZatcaDeviceController {
     ]);
     if (!state.features.includes('zatca')) throw new ForbiddenException('الفوترة الإلكترونية غير مفعّلة لهذه المنشأة');
     if (company.zatcaMode !== 'DIRECT') throw new BadRequestException('الربط المباشر بالهيئة غير مفعّل في إعدادات المنشأة');
+    const branch = await this.prisma.branch.findUniqueOrThrow({ where: { id: d.branchId }, select: { countryCode: true } });
+    if (!countryOf(branch.countryCode).zatca) throw new BadRequestException('الربط بهيئة الزكاة للفروع في السعودية فقط');
 
     const user = await this.prisma.user.findFirst({
       where: { id: dto.userId, companyId: d.companyId, isActive: true, branches: { some: { branchId: d.branchId } } },
