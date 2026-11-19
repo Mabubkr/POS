@@ -3,10 +3,12 @@ part of '../sales_screen.dart';
 // نوافذ الدفع: تقسيم الدفع بين وسائل الدفع، وحركات النقد في الدرج.
 
 class _PayDialog extends StatefulWidget {
-  const _PayDialog({required this.total, required this.tenders, required this.newId});
+  const _PayDialog({required this.total, required this.tenders, required this.newId, this.terminal});
   final int total;
   final List<Tender> tenders;
   final String Function() newId;
+  /// جهاز الشبكة المربوط: البطاقات تُرسل له بدل إدخال رقم العملية يدويًا
+  final PaymentTerminal? terminal;
 
   @override
   State<_PayDialog> createState() => _PayDialogState();
@@ -15,12 +17,100 @@ class _PayDialog extends StatefulWidget {
 class _PayDialogState extends State<_PayDialog> {
   late final _amount = {for (final t in widget.tenders) t: TextEditingController()};
   late final _ref = {for (final t in widget.tenders) t: TextEditingController()};
+  /// معرّف دفعة كل طريقة: يُرسل للجهاز فلا تُخصم الدفعة مرتين عند إعادة الإرسال
+  late final _payId = {for (final t in widget.tenders) t: widget.newId()};
+  /// عمليات الجهاز المعتمدة: المبلغ مقفل، ورقم العملية منها
+  final _approved = <Tender, TerminalResult>{};
+  /// آخر رسالة من الجهاز لكل طريقة (رفض، مهلة…)
+  final _termMsg = <Tender, String>{};
+  /// الطريقة التي تنتظر الجهاز الآن
+  Tender? _sending;
+  bool _voiding = false;
+
+  bool _viaTerminal(Tender t) => widget.terminal != null && t.kind == 'CARD';
 
   @override
   void initState() {
     super.initState();
     // طريقة واحدة (تطلب رقم العملية): المبلغ كامل جاهز
-    if (widget.tenders.length == 1) _amount[widget.tenders.first]!.text = _fmt(widget.total);
+    if (widget.tenders.length == 1) {
+      final t = widget.tenders.first;
+      _amount[t]!.text = _fmt(widget.total);
+      // ضغطة البطاقة مع جهاز مربوط: يُرسل المبلغ للجهاز مباشرة
+      if (_viaTerminal(t)) WidgetsBinding.instance.addPostFrameCallback((_) => _send(t));
+    }
+  }
+
+  Future<void> _send(Tender t) async {
+    final term = widget.terminal!;
+    final v = _val(t);
+    if (v <= 0 || _sending != null || !mounted) return;
+    setState(() {
+      _sending = t;
+      _termMsg.remove(t);
+    });
+    final r = await term.sale(TerminalRequest(amount: v, currency: activeCountry.currency, paymentId: _payId[t]!));
+    if (!mounted) {
+      // النافذة أُغلقت أثناء الانتظار: لا تبقى عملية معتمدة بلا طلب
+      if (r.approved) await term.voidSale(r);
+      return;
+    }
+    setState(() {
+      _sending = null;
+      if (r.approved) {
+        _approved[t] = r;
+        _ref[t]!.text = r.reference ?? '';
+      } else {
+        _termMsg[t] = switch (r.status) {
+          TerminalStatus.declined => tr('مرفوضة: {0}', [r.message ?? '']),
+          TerminalStatus.cancelled => tr('أُلغيت على الجهاز'),
+          TerminalStatus.timeout => tr('لم يرد الجهاز — تحقق من شاشته قبل إعادة الإرسال'),
+          _ => tr('تعذّر الاتصال بالجهاز: {0}', [r.message ?? '']),
+        };
+      }
+    });
+  }
+
+  /// إلغاء الدفع بعد عمليات معتمدة: تُعكس على الجهاز أولًا
+  Future<void> _cancel() async {
+    if (_sending != null) {
+      await widget.terminal!.cancel();
+      return;
+    }
+    if (_approved.isEmpty) {
+      Navigator.pop(context);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(tr('إلغاء الدفع')),
+        content: Text(tr('خُصم من بطاقة العميل {0}. يُلغى الخصم على الجهاز ثم تُغلق النافذة.', [formatSar(_approved.values.fold<int>(0, (s, r) => s + r.amount))])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('رجوع'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('إلغاء الخصم'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _voiding = true);
+    for (final e in _approved.entries.toList()) {
+      final r = await widget.terminal!.voidSale(e.value);
+      if (!mounted) return;
+      if (!r.approved) {
+        setState(() {
+          _voiding = false;
+          _termMsg[e.key] = tr('تعذّر إلغاء الخصم: {0}', [r.message ?? '']);
+        });
+        return;
+      }
+      setState(() {
+        _approved.remove(e.key);
+        _ref[e.key]!.clear();
+        _payId[e.key] = widget.newId();
+      });
+    }
+    if (mounted) Navigator.pop(context);
   }
 
   @override
@@ -44,13 +134,19 @@ class _PayDialogState extends State<_PayDialog> {
     if (_nonCash > widget.total) return tr('مبالغ البطاقات أكبر من الإجمالي');
     if (_remaining > 0) return tr('المتبقي {0}', [formatSar(_remaining)]);
     for (final t in widget.tenders) {
+      if (_viaTerminal(t)) {
+        if (_val(t) > 0 && !_approved.containsKey(t)) return tr('أرسل مبلغ {0} لجهاز الشبكة', [t.label]);
+        continue;
+      }
       if (t.requiresRef && _val(t) > 0 && _ref[t]!.text.trim().isEmpty) return tr('أدخل رقم العملية لـ {0}', [t.label]);
     }
+    if (_sending != null) return tr('بانتظار الجهاز…');
     if (widget.tenders.every((t) => _val(t) == 0)) return tr('أدخل المبالغ');
     return null;
   }
 
   void _fill(Tender t) {
+    if (_approved.containsKey(t)) return;
     final rest = widget.total - widget.tenders.where((x) => x != t).fold<int>(0, (s, x) => s + _val(x));
     setState(() => _amount[t]!.text = _fmt(rest < 0 ? 0 : rest));
   }
@@ -67,6 +163,9 @@ class _PayDialogState extends State<_PayDialog> {
         final applied = v < cashLeft ? v : cashLeft;
         cashLeft -= applied;
         if (applied > 0) out.add(t.payment(widget.newId(), applied, now, tendered: v));
+      } else if (_approved[t] case final r?) {
+        // المبلغ المعتمد على الجهاز، ومعرّف الدفعة نفسه الذي أُرسل له
+        out.add(t.payment(_payId[t]!, r.amount, now, reference: r.reference));
       } else {
         out.add(t.payment(widget.newId(), v, now, reference: _ref[t]!.text));
       }
@@ -78,7 +177,10 @@ class _PayDialogState extends State<_PayDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final problem = _problem;
-    return AlertDialog(
+    // خصم معتمد أو عملية جارية: لا تُغلق النافذة برجوع أو نقرة خارجها (الإلغاء يعكس الخصم أولًا)
+    return PopScope(
+      canPop: _approved.isEmpty && _sending == null,
+      child: AlertDialog(
       title: Text(tr('الدفع — {0}', [formatSar(widget.total)])),
       content: SizedBox(
         width: 420,
@@ -93,6 +195,7 @@ class _PayDialogState extends State<_PayDialog> {
                     Expanded(
                       child: TextField(
                         controller: _amount[t],
+                        readOnly: _approved.containsKey(t) || _sending == t,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         textDirection: TextDirection.ltr,
                         decoration: InputDecoration(
@@ -107,7 +210,12 @@ class _PayDialogState extends State<_PayDialog> {
                     const SizedBox(width: 6),
                     TextButton(onPressed: () => _fill(t), child: Text(tr('الباقي'))),
                   ]),
-                  if (t.requiresRef && _val(t) > 0)
+                  if (_viaTerminal(t) && (_val(t) > 0 || _approved.containsKey(t)))
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 110, top: 6),
+                      child: _terminalRow(t, theme),
+                    )
+                  else if (t.requiresRef && _val(t) > 0)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(start: 110, top: 6),
                       child: TextField(
@@ -137,10 +245,47 @@ class _PayDialogState extends State<_PayDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
-        FilledButton(onPressed: problem == null ? _done : null, child: Text(tr('تأكيد الدفع'))),
+        TextButton(onPressed: _voiding ? null : _cancel, child: Text(_sending != null ? tr('إلغاء العملية') : tr('إلغاء'))),
+        FilledButton(onPressed: problem == null && !_voiding ? _done : null, child: Text(tr('تأكيد الدفع'))),
       ],
+    ),
     );
+  }
+
+  /// حالة الجهاز لطريقة بطاقة: إرسال، انتظار، معتمدة، أو سبب الرفض
+  Widget _terminalRow(Tender t, ThemeData theme) {
+    final ok = _approved[t];
+    if (ok != null) {
+      return Row(children: [
+        Icon(Icons.check_circle, color: Colors.green.shade700, size: 20),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            tr('معتمدة {0} · رقم العملية {1}', [ok.maskedPan ?? ok.scheme ?? '', ok.reference ?? '']),
+            style: TextStyle(color: Colors.green.shade800),
+          ),
+        ),
+      ]);
+    }
+    if (_sending == t) {
+      return Row(children: [
+        const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        const SizedBox(width: 8),
+        Expanded(child: Text(tr('بانتظار العميل على جهاز الشبكة…'))),
+      ]);
+    }
+    final msg = _termMsg[t];
+    return Row(children: [
+      FilledButton.tonalIcon(
+        onPressed: _sending == null ? () => _send(t) : null,
+        icon: const Icon(Icons.contactless),
+        label: Text(msg == null ? tr('إرسال للجهاز') : tr('إعادة الإرسال')),
+      ),
+      if (msg != null) ...[
+        const SizedBox(width: 8),
+        Expanded(child: Text(msg, style: TextStyle(color: theme.colorScheme.error))),
+      ],
+    ]);
   }
 }
 

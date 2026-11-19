@@ -82,6 +82,11 @@ String taxLabel() => activeCountry.salesTax
     ? tr('ضريبة المبيعات {0}%', [activeCountry.ratePercent])
     : tr('ضريبة القيمة المضافة {0}%', [activeCountry.ratePercent]);
 
+/// جوال العميل: الصيغة السعودية في السعودية، وفي غيرها رقم دولي أو محلي من 7 إلى 15 رقمًا
+bool validPhone(String phone) => activeCountry.code == 'SA'
+    ? RegExp(r'^(\+?966|0)?5\d{8}$').hasMatch(phone)
+    : RegExp(r'^\+?\d{7,15}$').hasMatch(phone);
+
 /// يحوّل مبلغًا شاملًا للضريبة إلى الصافي قبل الضريبة.
 /// taxRateBp بنقاط الأساس: 1500 = 15%.
 int netFromGross(int gross, int taxRateBp) =>

@@ -11,6 +11,8 @@ import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import '../printing/escpos.dart';
 import '../printing/receipt.dart';
+import '../payments/terminal.dart';
+import 'terminal_settings_dialog.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
 import 'shift_summary.dart';
@@ -62,6 +64,9 @@ class _SalesScreenState extends State<SalesScreen> {
     });
     PrinterSettings.load(widget.sync.db).then((p) {
       if (mounted) setState(() => _printer = p);
+    });
+    TerminalSettings.load(widget.sync.db).then((t) {
+      if (mounted) setState(() => _useTerminal(t));
     });
   }
 
@@ -285,7 +290,7 @@ class _SalesScreenState extends State<SalesScreen> {
   /// ضغطة على طريقة: تدفع الإجمالي كاملًا بها، إلا إن طلبت رقم العملية فتفتح نافذة الدفع
   Future<void> _payWith(Tender t, Menu menu) async {
     if (cart.isEmpty) return;
-    if (t.requiresRef) return _split(menu, only: t);
+    if (t.requiresRef || (t.kind == 'CARD' && _terminal != null)) return _split(menu, only: t);
     await _pay([t.payment(_uuid.v4(), cart.total, DateTime.now().toUtc().toIso8601String())]);
   }
 
@@ -294,7 +299,9 @@ class _SalesScreenState extends State<SalesScreen> {
     if (cart.isEmpty) return;
     final pays = await showDialog<List<Map<String, dynamic>>>(
       context: context,
+      barrierDismissible: _terminal == null,
       builder: (_) => _PayDialog(
+        terminal: _terminal,
         total: cart.total,
         tenders: only != null ? [only] : menu.tenders.where((t) => t.kind != 'ONLINE' || cart.provider != null).toList(),
         newId: _uuid.v4,
@@ -310,8 +317,8 @@ class _SalesScreenState extends State<SalesScreen> {
       return;
     }
     final phone = cart.customerPhone.replaceAll(RegExp(r'\s'), '');
-    if (phone.isNotEmpty && !RegExp(r'^(\+?966|0)?5\d{8}$').hasMatch(phone)) {
-      _snack(tr('رقم الجوال غير صحيح (مثال: 0501234567)'));
+    if (phone.isNotEmpty && !validPhone(phone)) {
+      _snack(activeCountry.code == 'SA' ? tr('رقم الجوال غير صحيح (مثال: 0501234567)') : tr('رقم الجوال غير صحيح'));
       return;
     }
     final now = DateTime.now().toUtc().toIso8601String();
@@ -395,6 +402,24 @@ class _SalesScreenState extends State<SalesScreen> {
       builder: (_) => PrinterSettingsDialog(db: widget.sync.db, settings: _printer),
     );
     if (s != null) setState(() => _printer = s);
+  }
+
+  // ───── جهاز الشبكة ─────
+
+  TerminalSettings _terminalSettings = TerminalSettings();
+  PaymentTerminal? _terminal;
+
+  void _useTerminal(TerminalSettings t) {
+    _terminalSettings = t;
+    _terminal = t.create();
+  }
+
+  Future<void> _terminalSetup() async {
+    final s = await showDialog<TerminalSettings>(
+      context: context,
+      builder: (_) => TerminalSettingsDialog(db: widget.sync.db, settings: _terminalSettings),
+    );
+    if (s != null) setState(() => _useTerminal(s));
   }
 
   // ───── الخصم ─────
@@ -645,6 +670,11 @@ class _SalesScreenState extends State<SalesScreen> {
                   }),
               onPressed: _zatcaLink,
             ),
+          IconButton(
+            tooltip: tr('جهاز الشبكة'),
+            icon: Icon(Icons.contactless, color: _terminal == null ? null : Colors.green.shade700),
+            onPressed: _terminalSetup,
+          ),
           IconButton(
             tooltip: tr('إعدادات الطابعة'),
             icon: Icon(Icons.print, color: _printer.configured ? null : Colors.orange),

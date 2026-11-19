@@ -63,12 +63,12 @@ void ignoreTextOverflow() {
 }
 
 /// يفتح شاشة البيع بوردية نقدها الافتتاحي 500 ريال
-Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false}) async {
+Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false, Map<String, String> kv = const {}}) async {
   ignoreTextOverflow();
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final db = FakeDb();
+  final db = FakeDb()..kv.addAll(kv);
   final sync = fakeSync(testMenu(blind: blind), db: db);
   final shift = {'id': 'shift-1', 'userId': (user ?? manager).id, 'openedAt': DateTime.now().toUtc().toIso8601String(), 'openingCash': 50000};
   // شاشة البيع فوق «شاشة الدخول» كما في التطبيق: إغلاق الوردية يرجع إليها
@@ -357,5 +357,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('النقد المتوقع في الدرج'), findsNothing);
     expect(find.text('عُدّ النقد في الدرج وأدخل المبلغ. يظهر الفرق بعد الإدخال.'), findsOneWidget);
+  });
+
+  group('جهاز الشبكة (المحاكاة)', () {
+    const sim = {'terminal_type': 'simulator', 'terminal_sim': 'approve'};
+
+    testWidgets('ضغطة مدى ترسل المبلغ للجهاز، والموافقة تملأ رقم العملية ثم يُحفظ الطلب', (tester) async {
+      final db = await openSales(tester, kv: sim);
+      await tapProduct(tester, 'إسبريسو');
+      await tester.tap(find.text('مدى').last);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('بانتظار العميل على جهاز الشبكة…'), findsOneWidget);
+      expect(db.orders, isEmpty, reason: 'لا يُحفظ قبل رد الجهاز');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('معتمدة'), findsOneWidget);
+      await tapText(tester, 'تأكيد الدفع');
+      final pay = (onlyOrder(db)['payments'] as List).single as Map;
+      expect(pay['method'], 'CARD');
+      expect(pay['amount'], 1000);
+      expect(pay['reference'], matches(RegExp(r'^\d{12}$')));
+    });
+
+    testWidgets('الرفض يُعرض بسببه ولا يُحفظ الطلب', (tester) async {
+      final db = await openSales(tester, kv: {...sim, 'terminal_sim': 'decline'});
+      await tapProduct(tester, 'إسبريسو');
+      await tester.tap(find.text('مدى').last);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('مرفوضة'), findsOneWidget);
+      expect(find.text('إعادة الإرسال'), findsOneWidget);
+      final confirm = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'تأكيد الدفع'));
+      expect(confirm.onPressed, isNull);
+      await tapText(tester, 'إلغاء');
+      expect(db.orders, isEmpty);
+    });
+
+    testWidgets('إلغاء الدفع بعد الموافقة يعكس الخصم على الجهاز أولًا', (tester) async {
+      final db = await openSales(tester, kv: sim);
+      await tapProduct(tester, 'إسبريسو');
+      await tester.tap(find.text('مدى').last);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'إلغاء');
+      expect(find.text('إلغاء الدفع'), findsOneWidget);
+      await tapText(tester, 'إلغاء الخصم');
+      expect(find.text('تأكيد الدفع'), findsNothing, reason: 'أُغلقت نافذة الدفع');
+      expect(db.orders, isEmpty);
+    });
+
+    testWidgets('تقسيم: نقد ومدى، والبطاقة لا تُقبل قبل الجهاز', (tester) async {
+      final db = await openSales(tester, kv: sim);
+      await tapProduct(tester, 'إسبريسو');
+      await tapText(tester, 'تقسيم الدفع');
+      final fields = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
+      await tester.enterText(fields.at(0), '4');
+      await tester.enterText(fields.at(1), '6');
+      await tester.pumpAndSettle();
+      expect(find.text('أرسل مبلغ مدى لجهاز الشبكة'), findsOneWidget);
+      await tapText(tester, 'إرسال للجهاز');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'تأكيد الدفع');
+      final pays = (onlyOrder(db)['payments'] as List).cast<Map>();
+      expect(pays.map((p) => [p['method'], p['amount']]).toList(), [['CASH', 400], ['CARD', 600]]);
+    });
   });
 }
