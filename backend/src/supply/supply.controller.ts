@@ -1,0 +1,249 @@
+import { Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { SupplyStatus } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsArray, IsBoolean, IsDateString, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Max, Min, MinLength, ValidateNested,
+} from 'class-validator';
+import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+import { assertBranch } from '../auth/scope';
+import { Actor, SupplyService } from './supply.service';
+
+class LineDto {
+  @IsUUID() itemId: string;
+  @IsNumberString() quantity: string;
+  @IsOptional() @IsNumberString() suggestedQty?: string | null;
+}
+
+class RequestDto {
+  @IsUUID() branchId: string;
+  @IsOptional() @IsUUID() sourceId?: string | null;
+  @IsOptional() @IsBoolean() urgent?: boolean;
+  @IsOptional() @IsString() note?: string;
+  @IsOptional() @IsBoolean() submit?: boolean;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => LineDto) lines: LineDto[];
+}
+
+class DraftDto {
+  @IsOptional() @IsBoolean() urgent?: boolean;
+  @IsOptional() @IsString() note?: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => LineDto) lines: LineDto[];
+}
+
+class ApprovedLineDto {
+  @IsUUID() lineId: string;
+  @IsNumberString() approvedQty: string;
+}
+
+class ReviewDto {
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ApprovedLineDto) lines?: ApprovedLineDto[];
+  @IsOptional() @IsString() note?: string;
+}
+
+class RejectDto {
+  @IsString() @MinLength(2) reason: string;
+}
+
+class IssuedLineDto {
+  @IsUUID() lineId: string;
+  @IsNumberString() issuedQty: string;
+}
+
+class IssueDto {
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => IssuedLineDto) lines?: IssuedLineDto[];
+  @IsOptional() @IsString() handedTo?: string;
+}
+
+export class ReceivedLineDto {
+  @IsUUID() lineId: string;
+  @IsNumberString() receivedQty: string;
+  @IsOptional() @IsString() shortReason?: string;
+  @IsOptional() @IsDateString() expiryDate?: string;
+}
+
+export class ReceiveDto {
+  @IsArray() @ValidateNested({ each: true }) @Type(() => ReceivedLineDto) lines: ReceivedLineDto[];
+}
+
+class ParRowDto {
+  @IsUUID() itemId: string;
+  @IsOptional() @IsNumberString() minQty?: string | null;
+  @IsOptional() @IsNumberString() maxQty?: string | null;
+}
+
+class ParDto {
+  @IsArray() @ValidateNested({ each: true }) @Type(() => ParRowDto) rows: ParRowDto[];
+}
+
+class PriceDto {
+  @IsUUID() itemId: string;
+  @IsString() unitPrice: string;
+}
+
+class PriceListDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsUUID() franchiseeId?: string | null;
+  @IsDateString() validFrom: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => PriceDto) prices: PriceDto[];
+}
+
+class StagesDto {
+  @IsBoolean() review: boolean;
+  @IsBoolean() approve: boolean;
+}
+
+class CoverDto {
+  @IsInt() @Min(1) @Max(90) owned: number;
+  @IsInt() @Min(1) @Max(90) franchise: number;
+}
+
+class FlowDto {
+  @ValidateNested() @Type(() => StagesDto) owned: StagesDto;
+  @ValidateNested() @Type(() => StagesDto) franchise: StagesDto;
+  @ValidateNested() @Type(() => CoverDto) coverDays: CoverDto;
+}
+
+const actor = (a: AdminContext): Actor => ({ companyId: a.companyId, userId: a.userId, branchIds: a.branchIds ?? null, via: 'DASHBOARD' });
+
+/** التوريد للفروع: الطلب ← المراجعة (المبيعات) ← الاعتماد (المالية) ← الصرف (المستودع) ← الاستلام (الفرع) */
+@Controller('admin/supply')
+@UseGuards(AdminAuthGuard)
+export class SupplyController {
+  constructor(private readonly supply: SupplyService) {}
+
+  // ───── الإعدادات ─────
+
+  @RequirePermission('supply.settings', 'supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive')
+  @Get('flow')
+  flow(@CurrentAdmin() a: AdminContext) {
+    return this.supply.flow(a.companyId);
+  }
+
+  @RequirePermission('supply.settings')
+  @Put('flow')
+  setFlow(@CurrentAdmin() a: AdminContext, @Body() dto: FlowDto) {
+    if (a.branchIds) throw new ForbiddenException('مراحل الاعتماد للإدارة المركزية');
+    return this.supply.setFlow(a.companyId, dto);
+  }
+
+  @RequirePermission('supply.settings', 'supply.request')
+  @Get('par-levels/:branchId')
+  pars(@CurrentAdmin() a: AdminContext, @Param('branchId', ParseUUIDPipe) branchId: string) {
+    assertBranch(a, branchId);
+    return this.supply.parLevels(a.companyId, branchId);
+  }
+
+  @RequirePermission('supply.settings')
+  @Put('par-levels/:branchId')
+  setPars(@CurrentAdmin() a: AdminContext, @Param('branchId', ParseUUIDPipe) branchId: string, @Body() dto: ParDto) {
+    assertBranch(a, branchId);
+    return this.supply.setParLevels(a.companyId, branchId, dto.rows);
+  }
+
+  @RequirePermission('supply.settings', 'supply.review', 'supply.approve')
+  @Get('price-lists')
+  priceLists(@CurrentAdmin() a: AdminContext) {
+    return this.supply.priceLists(a.companyId);
+  }
+
+  @RequirePermission('supply.settings', 'supply.review', 'supply.approve')
+  @Get('price-lists/:listId')
+  priceList(@CurrentAdmin() a: AdminContext, @Param('listId', ParseUUIDPipe) id: string) {
+    return this.supply.priceList(a.companyId, id);
+  }
+
+  @RequirePermission('supply.settings')
+  @Post('price-lists')
+  createPriceList(@CurrentAdmin() a: AdminContext, @Body() dto: PriceListDto) {
+    if (a.branchIds) throw new ForbiddenException('قوائم الأسعار للإدارة المركزية');
+    return this.supply.savePriceList(a.companyId, null, dto);
+  }
+
+  @RequirePermission('supply.settings')
+  @Put('price-lists/:listId')
+  updatePriceList(@CurrentAdmin() a: AdminContext, @Param('listId', ParseUUIDPipe) id: string, @Body() dto: PriceListDto) {
+    if (a.branchIds) throw new ForbiddenException('قوائم الأسعار للإدارة المركزية');
+    return this.supply.savePriceList(a.companyId, id, dto);
+  }
+
+  // ───── الطلبات ─────
+
+  @RequirePermission('supply.request')
+  @Get('suggest/:branchId')
+  suggest(@CurrentAdmin() a: AdminContext, @Param('branchId', ParseUUIDPipe) branchId: string) {
+    assertBranch(a, branchId);
+    return this.supply.suggest(a.companyId, branchId);
+  }
+
+  @RequirePermission('supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive')
+  @Get('requests')
+  list(
+    @CurrentAdmin() a: AdminContext,
+    @Query('waiting') waiting?: string,
+    @Query('branchId') branchId?: string,
+    @Query('status') status?: SupplyStatus,
+  ) {
+    return this.supply.list(actor(a), { waiting, branchId, status });
+  }
+
+  @RequirePermission('supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive')
+  @Get('requests/:id')
+  get(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.supply.get(actor(a), id);
+  }
+
+  @RequirePermission('supply.request')
+  @Post('requests')
+  create(@CurrentAdmin() a: AdminContext, @Body() dto: RequestDto) {
+    return this.supply.create(actor(a), dto);
+  }
+
+  @RequirePermission('supply.request')
+  @Put('requests/:id')
+  update(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DraftDto) {
+    return this.supply.updateDraft(actor(a), id, dto);
+  }
+
+  @RequirePermission('supply.request')
+  @Post('requests/:id/submit')
+  submit(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.supply.submit(actor(a), id);
+  }
+
+  @RequirePermission('supply.request')
+  @Post('requests/:id/cancel')
+  cancel(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.supply.cancel(actor(a), id);
+  }
+
+  @RequirePermission('supply.review')
+  @Post('requests/:id/review')
+  review(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReviewDto) {
+    return this.supply.review(actor(a), id, dto);
+  }
+
+  @RequirePermission('supply.approve')
+  @Post('requests/:id/approve')
+  approve(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReviewDto) {
+    return this.supply.approve(actor(a), id, dto);
+  }
+
+  @RequirePermission('supply.review', 'supply.approve', 'supply.issue')
+  @Post('requests/:id/reject')
+  reject(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RejectDto) {
+    return this.supply.reject(actor(a), id, dto.reason);
+  }
+
+  @RequirePermission('supply.issue')
+  @Post('requests/:id/issue')
+  issue(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: IssueDto) {
+    return this.supply.issue(actor(a), id, dto);
+  }
+
+  @RequirePermission('supply.receive')
+  @Post('requests/:id/receive')
+  receive(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReceiveDto) {
+    return this.supply.receive(actor(a), id, dto);
+  }
+}
+

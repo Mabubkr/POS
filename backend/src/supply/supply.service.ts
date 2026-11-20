@@ -1,0 +1,547 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, SupplyStatus } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { Fx } from '../inventory/fx';
+import { JLine, journal, move, nextNumber } from '../inventory/ledger';
+import { countryOf } from '../org/countries';
+import { afterReview, afterSubmit, flowOf, OPEN, SupplyFlow, waitingFor } from './flow';
+
+const TX = { timeout: 60_000, maxWait: 10_000 };
+type Tx = Prisma.TransactionClient;
+
+/** من يعمل: مستخدم اللوحة بنطاق فروعه، أو جهاز كاشير في فرعه */
+export interface Actor {
+  companyId: string;
+  userId?: string | null;
+  /** null = كل الفروع */
+  branchIds: string[] | null;
+  via?: 'DASHBOARD' | 'CASHIER';
+}
+
+export interface LineInput { itemId: string; quantity: string; suggestedQty?: string | null }
+
+const inScope = (a: Actor, id: string) => !a.branchIds || a.branchIds.includes(id);
+const qtyOf = (l: { issuedQty: Prisma.Decimal | null; approvedQty: Prisma.Decimal | null; requestedQty: Prisma.Decimal }) =>
+  Fx.of(l.issuedQty ?? l.approvedQty ?? l.requestedQty);
+
+@Injectable()
+export class SupplyService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ═════════════ الإعدادات ═════════════
+
+  async flow(companyId: string): Promise<SupplyFlow> {
+    const c = await this.prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { supplyFlow: true } });
+    return flowOf(c.supplyFlow);
+  }
+
+  async setFlow(companyId: string, f: SupplyFlow) {
+    const clean = flowOf(f);
+    await this.prisma.company.update({ where: { id: companyId }, data: { supplyFlow: clean as unknown as Prisma.InputJsonValue } });
+    return clean;
+  }
+
+  /** مستويات التوريد لفرع: كل المواد الموردة من المستودع، مع المستوى إن وُجد */
+  async parLevels(companyId: string, branchId: string) {
+    const [items, pars] = await Promise.all([
+      this.prisma.inventoryItem.findMany({
+        where: { companyId, isActive: true, supplyMode: 'WAREHOUSE' },
+        select: { id: true, name: true, baseUnit: true, storageUnit: true, storageFactor: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.parLevel.findMany({ where: { branchId } }),
+    ]);
+    return items.map((i) => {
+      const p = pars.find((x) => x.itemId === i.id);
+      return { ...i, storageFactor: i.storageFactor.toString(), minQty: p?.minQty.toString() ?? null, maxQty: p?.maxQty.toString() ?? null };
+    });
+  }
+
+  async setParLevels(companyId: string, branchId: string, rows: { itemId: string; minQty?: string | null; maxQty?: string | null }[]) {
+    await this.branchOf(companyId, branchId);
+    await this.checkItems(companyId, rows.map((r) => r.itemId));
+    const set = rows.filter((r) => r.minQty != null && r.maxQty != null && r.minQty !== '' && r.maxQty !== '');
+    for (const r of set) {
+      const min = Fx.of(r.minQty!), max = Fx.of(r.maxQty!);
+      if (min.isNeg() || !max.isPos() || max.cmp(min) < 0) throw new BadRequestException('الحد الأعلى يجب أن يكون أكبر من الأدنى أو مساويًا له');
+    }
+    const cleared = rows.filter((r) => !set.includes(r)).map((r) => r.itemId);
+    await this.prisma.$transaction([
+      this.prisma.parLevel.deleteMany({ where: { branchId, itemId: { in: cleared } } }),
+      ...set.map((r) => this.prisma.parLevel.upsert({
+        where: { branchId_itemId: { branchId, itemId: r.itemId } },
+        create: { companyId, branchId, itemId: r.itemId, minQty: Fx.of(r.minQty!).toFixed(4), maxQty: Fx.of(r.maxQty!).toFixed(4) },
+        update: { minQty: Fx.of(r.minQty!).toFixed(4), maxQty: Fx.of(r.maxQty!).toFixed(4) },
+      })),
+    ]);
+    return this.parLevels(companyId, branchId);
+  }
+
+  // ───── قوائم أسعار الامتياز ─────
+
+  priceLists(companyId: string) {
+    return this.prisma.supplyPriceList.findMany({
+      where: { companyId },
+      orderBy: [{ isActive: 'desc' }, { validFrom: 'desc' }],
+      include: { _count: { select: { prices: true } } },
+    });
+  }
+
+  async priceList(companyId: string, id: string) {
+    const l = await this.prisma.supplyPriceList.findFirst({ where: { id, companyId }, include: { prices: true } });
+    if (!l) throw new NotFoundException();
+    return { ...l, prices: l.prices.map((p) => ({ itemId: p.itemId, unitPrice: p.unitPrice.toString() })) };
+  }
+
+  async savePriceList(
+    companyId: string,
+    id: string | null,
+    v: { name: string; franchiseeId?: string | null; validFrom: string; isActive?: boolean; prices: { itemId: string; unitPrice: string }[] },
+  ) {
+    if (v.franchiseeId && !(await this.prisma.franchisee.count({ where: { id: v.franchiseeId, companyId } }))) {
+      throw new BadRequestException('شركة الامتياز غير موجودة');
+    }
+    const prices = v.prices.filter((p) => p.unitPrice !== '' && Fx.of(p.unitPrice).isPos());
+    await this.checkItems(companyId, prices.map((p) => p.itemId));
+    const data = { name: v.name.trim(), franchiseeId: v.franchiseeId || null, validFrom: new Date(`${v.validFrom.slice(0, 10)}T00:00:00Z`), isActive: v.isActive ?? true };
+    const saved = await this.prisma.$transaction(async (tx) => {
+      let list;
+      if (id) {
+        if (!(await tx.supplyPriceList.count({ where: { id, companyId } }))) throw new NotFoundException();
+        list = await tx.supplyPriceList.update({ where: { id }, data });
+        await tx.supplyPrice.deleteMany({ where: { listId: id } });
+      } else {
+        list = await tx.supplyPriceList.create({ data: { companyId, ...data } });
+      }
+      await tx.supplyPrice.createMany({ data: prices.map((p) => ({ listId: list.id, itemId: p.itemId, unitPrice: Fx.of(p.unitPrice).toFixed(6) })) });
+      return list;
+    });
+    return this.priceList(companyId, saved.id);
+  }
+
+  /** سعر التوريد الساري لكل صنف: قائمة شركة الامتياز أولًا، ثم القائمة العامة؛ الأحدث سريانًا */
+  async pricesFor(db: Tx | PrismaService, companyId: string, franchiseeId: string | null, itemIds: string[], at = new Date()) {
+    const lists = await db.supplyPriceList.findMany({
+      where: { companyId, isActive: true, validFrom: { lte: at }, OR: [{ franchiseeId: null }, ...(franchiseeId ? [{ franchiseeId }] : [])] },
+      orderBy: { validFrom: 'desc' },
+      include: { prices: { where: { itemId: { in: itemIds } } } },
+    });
+    const ordered = [...lists.filter((l) => l.franchiseeId), ...lists.filter((l) => !l.franchiseeId)];
+    const out = new Map<string, Fx>();
+    for (const id of itemIds) {
+      for (const l of ordered) {
+        const p = l.prices.find((x) => x.itemId === id);
+        if (p) { out.set(id, Fx.of(p.unitPrice)); break; }
+      }
+    }
+    return out;
+  }
+
+  // ═════════════ الطلب المقترح ═════════════
+
+  /**
+   * لكل مادة: المتاح (الرصيد + ما في الطلبات المفتوحة) ومستوى التوريد ومتوسط الاستهلاك اليومي.
+   * مع مستوى: إن نزل المتاح عن الأدنى يُقترح ما يكمّله للأعلى.
+   * بدونه: استهلاك أيام التغطية (يومان للمملوك، 30 للامتياز) ناقص المتاح.
+   * يُقرّب لأعلى لوحدة التخزين (كرتون، صندوق).
+   */
+  async suggest(companyId: string, branchId: string) {
+    const branch = await this.branchOf(companyId, branchId);
+    const flow = await this.flow(companyId);
+    const cover = branch.ownership === 'FRANCHISE' ? flow.coverDays.franchise : flow.coverDays.owned;
+    const since = new Date(Date.now() - 28 * 86400_000);
+    const [items, levels, pars, used, open] = await Promise.all([
+      this.prisma.inventoryItem.findMany({
+        where: { companyId, isActive: true, supplyMode: 'WAREHOUSE' },
+        select: { id: true, name: true, baseUnit: true, storageUnit: true, storageFactor: true, purchaseUnit: true, purchaseFactor: true, franchisePolicy: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.stockLevel.findMany({ where: { branchId } }),
+      this.prisma.parLevel.findMany({ where: { branchId } }),
+      this.prisma.$queryRaw<{ itemId: string; qty: string }[]>`
+        SELECT "itemId"::text, (-SUM("quantity"))::text AS qty FROM "StockMovement"
+        WHERE "branchId" = ${branchId}::uuid AND "type" IN ('SALE', 'SALE_REVERSAL') AND "createdAt" >= ${since}
+        GROUP BY "itemId"`,
+      this.prisma.supplyRequestLine.findMany({
+        where: { request: { branchId, status: { in: OPEN } } },
+        select: { itemId: true, requestedQty: true, approvedQty: true, issuedQty: true },
+      }),
+    ]);
+    return {
+      branchId, coverDays: cover,
+      items: items.map((i) => {
+        const onHand = Fx.of(levels.find((l) => l.itemId === i.id)?.quantity ?? 0);
+        const pending = open.filter((l) => l.itemId === i.id).reduce((s, l) => s.add(qtyOf(l)), Fx.ZERO);
+        const available = onHand.add(pending);
+        const par = pars.find((p) => p.itemId === i.id);
+        const daily = Fx.of(used.find((u) => u.itemId === i.id)?.qty ?? 0).div(28);
+        let raw = Fx.ZERO;
+        if (par) {
+          if (available.cmp(par.minQty) <= 0) raw = Fx.of(par.maxQty).sub(available);
+        } else if (daily.isPos()) {
+          raw = daily.mul(cover).sub(available);
+        }
+        const pack = i.storageUnit ? Fx.of(i.storageFactor) : i.purchaseUnit ? Fx.of(i.purchaseFactor) : Fx.of(1);
+        const packs = raw.isPos() ? Math.ceil(raw.div(pack).toNumber() - 1e-9) : 0;
+        return {
+          itemId: i.id, name: i.name, baseUnit: i.baseUnit,
+          packUnit: i.storageUnit ?? i.purchaseUnit ?? null, packFactor: pack.toString(),
+          franchisePolicy: i.franchisePolicy,
+          onHand: onHand.toString(), pending: pending.toString(), dailyUse: daily.toFixed(4),
+          minQty: par?.minQty.toString() ?? null, maxQty: par?.maxQty.toString() ?? null,
+          suggested: pack.mul(packs).toString(),
+        };
+      }),
+    };
+  }
+
+  // ═════════════ الطلبات ═════════════
+
+  async list(a: Actor, f: { waiting?: string; branchId?: string; status?: SupplyStatus; limit?: number }) {
+    const where: Prisma.SupplyRequestWhereInput = { companyId: a.companyId };
+    if (a.branchIds) where.OR = [{ branchId: { in: a.branchIds } }, { sourceId: { in: a.branchIds } }];
+    if (f.branchId) where.AND = [{ OR: [{ branchId: f.branchId }, { sourceId: f.branchId }] }];
+    if (f.status) where.status = f.status;
+    const byWaiting: Record<string, SupplyStatus> = { REVIEW: 'SUBMITTED', APPROVE: 'REVIEWED', ISSUE: 'APPROVED', RECEIVE: 'ISSUED' };
+    if (f.waiting && byWaiting[f.waiting]) where.status = byWaiting[f.waiting];
+    const rows = await this.prisma.supplyRequest.findMany({
+      where, orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }], take: Math.min(f.limit ?? 200, 500),
+      include: { _count: { select: { lines: true } } },
+    });
+    const names = await this.branchNames(a.companyId, rows.flatMap((r) => [r.branchId, r.sourceId]));
+    return rows.map(({ _count, ...r }) => ({
+      ...r, lines: _count.lines, waitingFor: waitingFor(r.status),
+      branchName: names.get(r.branchId) ?? '', sourceName: names.get(r.sourceId) ?? '',
+    }));
+  }
+
+  async get(a: Actor, id: string) {
+    const r = await this.prisma.supplyRequest.findFirst({ where: { id, companyId: a.companyId }, include: { lines: true } });
+    if (!r) throw new NotFoundException('الطلب غير موجود');
+    if (!inScope(a, r.branchId) && !inScope(a, r.sourceId)) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');
+    const [items, names, users] = await Promise.all([
+      this.prisma.inventoryItem.findMany({
+        where: { id: { in: r.lines.map((l) => l.itemId) } },
+        select: { id: true, name: true, baseUnit: true, storageUnit: true, storageFactor: true, shelfLifeDays: true, sku: true, sapCode: true },
+      }),
+      this.branchNames(a.companyId, [r.branchId, r.sourceId]),
+      this.prisma.user.findMany({
+        where: { id: { in: [r.createdById, r.reviewedById, r.approvedById, r.issuedById, r.receivedById].filter((x): x is string => !!x) } },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const who = (id: string | null) => users.find((u) => u.id === id)?.name ?? null;
+    const flow = await this.flow(a.companyId);
+    return {
+      ...r,
+      waitingFor: waitingFor(r.status),
+      stages: r.franchiseeId ? flow.franchise : flow.owned,
+      branchName: names.get(r.branchId) ?? '', sourceName: names.get(r.sourceId) ?? '',
+      createdBy: who(r.createdById), reviewedBy: who(r.reviewedById), approvedBy: who(r.approvedById),
+      issuedBy: who(r.issuedById), receivedBy: who(r.receivedById),
+      lines: r.lines.map((l) => {
+        const i = items.find((x) => x.id === l.itemId);
+        return {
+          ...l,
+          name: i?.name ?? '', baseUnit: i?.baseUnit ?? '', storageUnit: i?.storageUnit ?? null,
+          storageFactor: i?.storageFactor.toString() ?? '1', shelfLifeDays: i?.shelfLifeDays ?? null,
+          sku: i?.sku ?? null, sapCode: i?.sapCode ?? null,
+          suggestedQty: l.suggestedQty?.toString() ?? null, requestedQty: l.requestedQty.toString(),
+          approvedQty: l.approvedQty?.toString() ?? null, issuedQty: l.issuedQty?.toString() ?? null,
+          receivedQty: l.receivedQty?.toString() ?? null, unitPrice: l.unitPrice?.toString() ?? null,
+        };
+      }),
+    };
+  }
+
+  /** طلب جديد من فرع: مسودة، أو يُرسل مباشرة */
+  async create(a: Actor, v: { branchId: string; sourceId?: string | null; urgent?: boolean; note?: string; lines: LineInput[]; submit?: boolean }) {
+    if (!inScope(a, v.branchId)) throw new ForbiddenException('هذا الفرع خارج نطاق صلاحيتك');
+    const branch = await this.branchOf(a.companyId, v.branchId);
+    if (branch.locationType !== 'STORE') throw new BadRequestException('الطلب من فرع بيع، لا من مستودع');
+    const sourceId = v.sourceId || branch.supplySourceId;
+    if (!sourceId) throw new BadRequestException('حدد المستودع الذي يورّد لهذا الفرع في بيانات الفرع');
+    const source = await this.branchOf(a.companyId, sourceId);
+    if (source.locationType === 'STORE' || source.id === branch.id) throw new BadRequestException('المورِّد يجب أن يكون مستودعًا أو مصنعًا');
+    const lines = await this.cleanLines(a.companyId, v.lines);
+    const flow = await this.flow(a.companyId);
+    const stages = branch.ownership === 'FRANCHISE' ? flow.franchise : flow.owned;
+    const created = await this.prisma.$transaction(async (tx) => {
+      const number = await nextNumber(tx, a.companyId, 'SUPPLY_REQUEST', 'SR');
+      return tx.supplyRequest.create({
+        data: {
+          companyId: a.companyId, number, branchId: branch.id, sourceId: source.id,
+          franchiseeId: branch.ownership === 'FRANCHISE' ? branch.franchiseeId : null,
+          deliveryMode: branch.deliveryMode, urgent: !!v.urgent, note: v.note?.trim() || null,
+          via: a.via ?? 'DASHBOARD', createdById: a.userId ?? null,
+          ...(v.submit ? { status: afterSubmit(stages), submittedAt: new Date() } : {}),
+          lines: { create: lines },
+        },
+      });
+    }, TX);
+    return this.get(a, created.id);
+  }
+
+  async updateDraft(a: Actor, id: string, v: { urgent?: boolean; note?: string; lines: LineInput[] }) {
+    const r = await this.load(a, id, 'branch');
+    if (r.status !== 'DRAFT') throw new BadRequestException('يُعدّل الطلب قبل إرساله فقط');
+    const lines = await this.cleanLines(a.companyId, v.lines);
+    await this.prisma.$transaction([
+      this.prisma.supplyRequestLine.deleteMany({ where: { requestId: id } }),
+      this.prisma.supplyRequest.update({ where: { id }, data: { urgent: !!v.urgent, note: v.note?.trim() || null, lines: { create: lines } } }),
+    ]);
+    return this.get(a, id);
+  }
+
+  async submit(a: Actor, id: string) {
+    const r = await this.load(a, id, 'branch');
+    const stages = await this.stagesOf(r);
+    await this.transition(id, 'DRAFT', { status: afterSubmit(stages), submittedAt: new Date() });
+    return this.get(a, id);
+  }
+
+  /** المبيعات: تعديل الكميات المعتمدة، وتسعير طلب الامتياز من قائمة الأسعار */
+  async review(a: Actor, id: string, v: { lines?: { lineId: string; approvedQty: string }[]; note?: string }) {
+    const r = await this.load(a, id, 'any');
+    if (r.status !== 'SUBMITTED') throw new ConflictException('الطلب ليس بانتظار المراجعة');
+    const stages = await this.stagesOf(r);
+    await this.prisma.$transaction(async (tx) => {
+      await this.applyApproved(tx, r.lines, v.lines);
+      await this.price(tx, r.id);
+      const n = await tx.supplyRequest.updateMany({
+        where: { id, status: 'SUBMITTED' },
+        data: { status: afterReview(stages), reviewedAt: new Date(), reviewedById: a.userId ?? null, ...(v.note ? { note: v.note } : {}) },
+      });
+      if (!n.count) throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
+    }, TX);
+    return this.get(a, id);
+  }
+
+  /** المالية: اعتماد الطلب (أمر البيع للامتياز) */
+  async approve(a: Actor, id: string, v: { lines?: { lineId: string; approvedQty: string }[] }) {
+    const r = await this.load(a, id, 'any');
+    if (r.status !== 'REVIEWED') throw new ConflictException('الطلب ليس بانتظار الاعتماد');
+    await this.prisma.$transaction(async (tx) => {
+      await this.applyApproved(tx, r.lines, v.lines);
+      await this.price(tx, r.id);
+      const n = await tx.supplyRequest.updateMany({ where: { id, status: 'REVIEWED' }, data: { status: 'APPROVED', approvedAt: new Date(), approvedById: a.userId ?? null } });
+      if (!n.count) throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
+    }, TX);
+    return this.get(a, id);
+  }
+
+  async reject(a: Actor, id: string, reason: string) {
+    const r = await this.load(a, id, 'any');
+    if (!['SUBMITTED', 'REVIEWED', 'APPROVED'].includes(r.status)) throw new ConflictException('لا يُرفض الطلب في حالته الحالية');
+    if (!reason?.trim()) throw new BadRequestException('اكتب سبب الرفض');
+    await this.transition(id, r.status, { status: 'REJECTED', rejectReason: reason.trim() });
+    return this.get(a, id);
+  }
+
+  async cancel(a: Actor, id: string) {
+    const r = await this.load(a, id, 'branch');
+    if (!['DRAFT', 'SUBMITTED', 'REVIEWED'].includes(r.status)) throw new ConflictException('يُلغى الطلب قبل اعتماده فقط');
+    await this.transition(id, r.status, { status: 'CANCELLED' });
+    return this.get(a, id);
+  }
+
+  /**
+   * المستودع: صرف الكميات الفعلية. تخرج من المستودع بمتوسط تكلفته.
+   * فرع مملوك: إلى «مخزون بالطريق» حتى يستلمه الفرع.
+   * فرع امتياز: بيع بفاتورة توريد وذمة على شركة الامتياز، وتكلفة مبيعات على المنشأة.
+   */
+  async issue(a: Actor, id: string, v: { lines?: { lineId: string; issuedQty: string }[]; handedTo?: string }) {
+    const pre = await this.load(a, id, 'any');
+    if (!inScope(a, pre.sourceId)) throw new ForbiddenException('الصرف من مستودع خارج نطاقك');
+    if (pre.status !== 'APPROVED') throw new ConflictException('الطلب ليس بانتظار الصرف');
+    if (pre.deliveryMode === 'PICKUP' && !v.handedTo?.trim()) throw new BadRequestException('اكتب اسم مستلم الفرع (السائق)');
+    await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "SupplyRequest" WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked?.status !== 'APPROVED') throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
+      const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const franchise = !!r.franchiseeId;
+      if (franchise) await this.price(tx, r.id);
+      const lines = franchise ? await tx.supplyRequestLine.findMany({ where: { requestId: id } }) : r.lines;
+      const base = { companyId: r.companyId, refType: 'SUPPLY', refId: r.id, userId: a.userId ?? null };
+      const jl: JLine[] = [];
+      let cost = 0, net = 0, issuedAny = false;
+      for (const l of lines) {
+        const given = v.lines?.find((x) => x.lineId === l.id);
+        const qty = given ? Fx.of(given.issuedQty) : Fx.of(l.approvedQty ?? l.requestedQty);
+        if (qty.isNeg()) throw new BadRequestException('كمية الصرف لا تكون سالبة');
+        let value = 0, amount = 0;
+        if (qty.isPos()) {
+          issuedAny = true;
+          const p = (await move(tx, { ...base, branchId: r.sourceId, itemId: l.itemId, refLineId: l.id, type: franchise ? 'SUPPLY_SALE' : 'TRANSFER_OUT' }, { kind: 'issueAvg', qty }))!;
+          value = -p.inventory;
+          jl.push({ account: '1300', amount: p.inventory, branchId: r.sourceId, itemId: l.itemId });
+          jl.push({ account: franchise ? '5100' : '1310', amount: value, branchId: r.sourceId });
+          if (franchise) {
+            if (!l.unitPrice) throw new BadRequestException('صنف بلا سعر في قائمة أسعار التوريد');
+            amount = Fx.of(l.unitPrice).mul(qty).round();
+          }
+        }
+        cost += value;
+        net += amount;
+        await tx.supplyRequestLine.update({ where: { id: l.id }, data: { issuedQty: qty.toFixed(4), issuedValue: value, lineAmount: amount } });
+      }
+      if (!issuedAny) throw new BadRequestException('لا كمية للصرف');
+      let invoice: { taxRateBp: number; netAmount: number; vatAmount: number; totalAmount: number; invoiceNumber: string } | null = null;
+      if (franchise) {
+        const source = await tx.branch.findUniqueOrThrow({ where: { id: r.sourceId }, select: { countryCode: true, taxRateBp: true } });
+        const taxRateBp = source.taxRateBp ?? countryOf(source.countryCode).defaultTaxBp ?? 0;
+        const vat = Math.round((net * taxRateBp) / 10000);
+        jl.push({ account: '1200', amount: net + vat, branchId: r.branchId, franchiseeId: r.franchiseeId! });
+        jl.push({ account: '4200', amount: -net, branchId: r.sourceId });
+        jl.push({ account: '2200', amount: -vat, branchId: r.sourceId });
+        invoice = { taxRateBp, netAmount: net, vatAmount: vat, totalAmount: net + vat, invoiceNumber: await nextNumber(tx, r.companyId, 'SUPPLY_INVOICE', 'SI') };
+      }
+      await journal(tx, {
+        companyId: r.companyId, branchId: r.sourceId, date: new Date(), refType: 'SUPPLY', refId: r.id,
+        memo: `${franchise ? `فاتورة توريد ${invoice!.invoiceNumber} — طلب` : 'صرف طلب توريد'} ${r.number}`,
+        lines: jl,
+      });
+      await tx.supplyRequest.update({
+        where: { id },
+        data: { status: 'ISSUED', issuedAt: new Date(), issuedById: a.userId ?? null, handedTo: v.handedTo?.trim() || null, costValue: cost, ...(invoice ?? {}) },
+      });
+    }, TX);
+    return this.get(a, id);
+  }
+
+  /**
+   * الفرع: استلام ما وصل فعلًا. النقص يحتاج سببًا.
+   * مملوك: يدخل رصيد الفرع بتكلفة الصرف، والنقص عجز نقل على المنشأة.
+   * امتياز: يدخل رصيد الفرع بسعر التوريد (تكلفة شركة الامتياز)، والنقص يبقى نزاعًا مسجّلًا على الطلب.
+   */
+  async receive(a: Actor, id: string, v: { lines: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string }[] }) {
+    const pre = await this.load(a, id, 'branch');
+    if (pre.status !== 'ISSUED') throw new ConflictException('الطلب ليس بانتظار الاستلام');
+    await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "SupplyRequest" WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked?.status !== 'ISSUED') throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
+      const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const franchise = !!r.franchiseeId;
+      const items = await tx.inventoryItem.findMany({ where: { id: { in: r.lines.map((l) => l.itemId) } }, select: { id: true, shelfLifeDays: true } });
+      const base = { companyId: r.companyId, refType: 'SUPPLY', refId: r.id, userId: a.userId ?? null };
+      const jl: JLine[] = [];
+      const now = new Date();
+      for (const l of r.lines) {
+        const issued = Fx.of(l.issuedQty ?? 0);
+        if (!issued.isPos()) continue;
+        const given = v.lines.find((x) => x.lineId === l.id);
+        const got = given ? Fx.of(given.receivedQty) : issued;
+        if (got.isNeg() || got.cmp(issued) > 0) throw new BadRequestException('الكمية المستلمة بين صفر والمصروف');
+        const short = got.cmp(issued) < 0;
+        if (short && !given?.shortReason?.trim()) throw new BadRequestException('اكتب سبب النقص لكل صنف وصل أقل من المصروف');
+        const share = (total: number) => (got.cmp(issued) === 0 ? total : got.mul(total).div(issued).round());
+        if (got.isPos()) {
+          const amount = franchise ? share(l.lineAmount) : share(l.issuedValue);
+          const p = (await move(
+            tx,
+            { ...base, branchId: r.branchId, itemId: l.itemId, refLineId: l.id, type: franchise ? 'SUPPLY_RECEIPT' : 'TRANSFER_IN' },
+            { kind: 'receive', qty: got, unitCost: Fx.of(amount).div(got), exactCounterpart: amount },
+          ))!;
+          if (!franchise) {
+            jl.push({ account: '1300', amount: p.inventory, branchId: r.branchId, itemId: l.itemId });
+            jl.push({ account: '5400', amount: p.variance, branchId: r.branchId });
+          }
+        }
+        if (!franchise) {
+          jl.push({ account: '5250', amount: l.issuedValue - share(l.issuedValue), branchId: r.branchId });
+          jl.push({ account: '1310', amount: -l.issuedValue, branchId: r.sourceId });
+        }
+        const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
+        const expiry = given?.expiryDate ? new Date(`${given.expiryDate.slice(0, 10)}T00:00:00Z`) : shelf ? new Date(now.getTime() + shelf * 86400_000) : null;
+        await tx.supplyRequestLine.update({
+          where: { id: l.id },
+          data: { receivedQty: got.toFixed(4), shortReason: short ? given!.shortReason!.trim() : null, expiryDate: expiry },
+        });
+      }
+      if (!franchise) {
+        await journal(tx, { companyId: r.companyId, branchId: r.branchId, date: now, refType: 'SUPPLY_RECEIPT', refId: r.id, memo: `استلام طلب توريد ${r.number}`, lines: jl });
+      }
+      await tx.supplyRequest.update({ where: { id }, data: { status: 'RECEIVED', receivedAt: now, receivedById: a.userId ?? null } });
+    }, TX);
+    return this.get(a, id);
+  }
+
+  // ═════════════ أدوات ═════════════
+
+  private async load(a: Actor, id: string, side: 'branch' | 'any') {
+    const r = await this.prisma.supplyRequest.findFirst({ where: { id, companyId: a.companyId }, include: { lines: true } });
+    if (!r) throw new NotFoundException('الطلب غير موجود');
+    const ok = side === 'branch' ? inScope(a, r.branchId) : inScope(a, r.branchId) || inScope(a, r.sourceId);
+    if (!ok) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');
+    return r;
+  }
+
+  private async stagesOf(r: { companyId: string; franchiseeId: string | null }) {
+    const flow = await this.flow(r.companyId);
+    return r.franchiseeId ? flow.franchise : flow.owned;
+  }
+
+  private async transition(id: string, from: SupplyStatus, data: Prisma.SupplyRequestUpdateManyMutationInput) {
+    const n = await this.prisma.supplyRequest.updateMany({ where: { id, status: from }, data });
+    if (!n.count) throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
+  }
+
+  private async applyApproved(tx: Tx, lines: { id: string }[], given?: { lineId: string; approvedQty: string }[]) {
+    for (const g of given ?? []) {
+      if (!lines.some((l) => l.id === g.lineId)) throw new BadRequestException('سطر لا يتبع هذا الطلب');
+      const q = Fx.of(g.approvedQty);
+      if (q.isNeg()) throw new BadRequestException('الكمية لا تكون سالبة');
+      await tx.supplyRequestLine.update({ where: { id: g.lineId }, data: { approvedQty: q.toFixed(4) } });
+    }
+  }
+
+  /** تسعير طلب الامتياز من قائمة الأسعار السارية (لا شيء للفرع المملوك) */
+  private async price(tx: Tx, requestId: string) {
+    const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id: requestId }, include: { lines: true } });
+    if (!r.franchiseeId) return;
+    const prices = await this.pricesFor(tx, r.companyId, r.franchiseeId, r.lines.map((l) => l.itemId));
+    const missing = r.lines.filter((l) => !prices.has(l.itemId));
+    if (missing.length) {
+      const names = await tx.inventoryItem.findMany({ where: { id: { in: missing.map((m) => m.itemId) } }, select: { name: true } });
+      throw new BadRequestException(`لا سعر توريد ساري لـ: ${names.map((n) => n.name).join('، ')}`);
+    }
+    let net = 0;
+    for (const l of r.lines) {
+      const unit = prices.get(l.itemId)!;
+      const amount = unit.mul(qtyOf(l)).round();
+      net += amount;
+      await tx.supplyRequestLine.update({ where: { id: l.id }, data: { unitPrice: unit.toFixed(6), lineAmount: amount } });
+    }
+    await tx.supplyRequest.update({ where: { id: requestId }, data: { netAmount: net } });
+  }
+
+  private async cleanLines(companyId: string, lines: LineInput[]) {
+    const clean = lines.filter((l) => Fx.of(l.quantity).isPos());
+    if (!clean.length) throw new BadRequestException('أضف صنفًا واحدًا على الأقل بكمية');
+    if (new Set(clean.map((l) => l.itemId)).size !== clean.length) throw new BadRequestException('الصنف مكرر في الطلب');
+    const items = await this.prisma.inventoryItem.findMany({ where: { companyId, id: { in: clean.map((l) => l.itemId) } }, select: { id: true, isActive: true, supplyMode: true, name: true } });
+    if (items.length !== clean.length) throw new BadRequestException('صنف مخزون غير موجود');
+    const direct = items.filter((i) => i.supplyMode === 'SUPPLIER');
+    if (direct.length) throw new BadRequestException(`يورّده المورّد مباشرة للفروع: ${direct.map((i) => i.name).join('، ')}`);
+    return clean.map((l) => ({
+      itemId: l.itemId, requestedQty: Fx.of(l.quantity).toFixed(4),
+      suggestedQty: l.suggestedQty != null && l.suggestedQty !== '' ? Fx.of(l.suggestedQty).toFixed(4) : null,
+    }));
+  }
+
+  private async checkItems(companyId: string, ids: string[]) {
+    const n = await this.prisma.inventoryItem.count({ where: { companyId, id: { in: ids } } });
+    if (n !== new Set(ids).size) throw new BadRequestException('صنف مخزون غير موجود');
+  }
+
+  private async branchOf(companyId: string, id: string) {
+    const b = await this.prisma.branch.findFirst({ where: { id, companyId } });
+    if (!b) throw new BadRequestException('الفرع غير موجود');
+    return b;
+  }
+
+  private async branchNames(companyId: string, ids: string[]) {
+    const bs = await this.prisma.branch.findMany({ where: { companyId, id: { in: [...new Set(ids)] } }, select: { id: true, name: true } });
+    return new Map(bs.map((b) => [b.id, b.name]));
+  }
+}

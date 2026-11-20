@@ -112,6 +112,10 @@ class BranchDto {
   @IsOptional() @IsString() warehouseCode?: string;
   @IsOptional() @IsString() cashAccount?: string;
   @IsOptional() @IsString() paymentProvider?: string;
+  // التوريد
+  @IsOptional() @IsIn(['STORE', 'WAREHOUSE', 'FACTORY']) locationType?: string;
+  @IsOptional() @IsString() supplySourceId?: string | null;
+  @IsOptional() @IsIn(['DELIVERY', 'PICKUP']) deliveryMode?: string;
   @IsOptional() @IsIn(['ACTIVE', 'SUSPENDED', 'CLOSED']) status?: string;
   // بداية يوم العمل لهذا الفرع (دقائق بعد منتصف الليل)، null = إعداد المنشأة
   @IsOptional() @IsInt() @Min(0) @Max(720) dayCutoffMinutes?: number | null;
@@ -345,7 +349,7 @@ export class OrgAdminController {
     dto: BranchDto,
     existing: { id: string; code: string | null; ownership: string; franchiseeId: string | null; status: string; countryCode: string; timezone: string; taxRateBp: number | null } | null,
   ) {
-    const { status: st, isActive, code, regionId, franchiseeId, ownership, countryCode, timezone, taxRateBp, ...rest } = dto;
+    const { status: st, isActive, code, regionId, franchiseeId, ownership, countryCode, timezone, taxRateBp, supplySourceId, ...rest } = dto;
     const empty = (v?: string | null) => (v === undefined ? undefined : v?.trim() || null);
     // كود الفرع ثابت: يُعيَّن مرة ولا يتغير (تحمله القيود والتقارير)
     const newCode = empty(code)?.toUpperCase();
@@ -363,6 +367,11 @@ export class OrgAdminController {
     }
     const status = st ?? (isActive === undefined ? undefined : isActive ? (existing?.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE') : 'CLOSED');
     const country = await this.countryData(dto, existing, { countryCode, timezone, taxRateBp });
+    // المستودع الذي يورّد للفرع: مستودع أو مصنع من المنشأة نفسها
+    if (supplySourceId) {
+      const src = await this.prisma.branch.findFirst({ where: { id: supplySourceId, companyId: a.companyId }, select: { id: true, locationType: true } });
+      if (!src || src.locationType === 'STORE' || src.id === existing?.id) throw new BadRequestException('اختر مستودعًا أو مصنعًا يورّد لهذا الفرع');
+    }
     return {
       ...rest,
       ...country,
@@ -374,6 +383,7 @@ export class OrgAdminController {
       warehouseCode: empty(dto.warehouseCode),
       cashAccount: empty(dto.cashAccount),
       paymentProvider: empty(dto.paymentProvider),
+      ...(supplySourceId !== undefined ? { supplySourceId: supplySourceId || null } : {}),
       ...(status ? { status, isActive: status !== 'CLOSED' } : {}),
     };
   }

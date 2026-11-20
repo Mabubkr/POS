@@ -8,13 +8,17 @@ type Tx = Prisma.TransactionClient;
 /** دليل الحسابات المستخدم في قيود المخزون والمشتريات */
 export const ACCOUNTS: Record<string, string> = {
   '1100': 'النقدية والبنوك',
+  '1200': 'ذمم شركات الامتياز (توريد)',
   '1300': 'المخزون',
   '1310': 'مخزون بالطريق (تحويلات)',
   '1410': 'ضريبة القيمة المضافة — مدخلات',
   '2100': 'الموردون',
+  '2200': 'ضريبة القيمة المضافة — مخرجات',
   '3900': 'أرصدة افتتاحية',
+  '4200': 'إيرادات توريد الامتياز',
   '5100': 'تكلفة المبيعات',
   '5200': 'الهالك والتالف',
+  '5250': 'عجز النقل والاستلام',
   '5300': 'فروق الجرد',
   '5400': 'فروق أسعار وتكلفة المخزون',
   '5500': 'تكاليف تصنيع محمّلة',
@@ -117,6 +121,7 @@ export interface JLine {
   amount: number; // موجب = مدين، سالب = دائن (هللة)
   branchId?: string;
   supplierId?: string;
+  franchiseeId?: string;
   itemId?: string;
 }
 
@@ -128,7 +133,7 @@ export async function journal(
   const merged = new Map<string, JLine>();
   for (const l of e.lines) {
     if (!l.amount) continue;
-    const key = [l.account, l.branchId ?? '', l.supplierId ?? '', l.itemId ?? ''].join('|');
+    const key = [l.account, l.branchId ?? '', l.supplierId ?? '', l.franchiseeId ?? '', l.itemId ?? ''].join('|');
     const cur = merged.get(key);
     merged.set(key, cur ? { ...cur, amount: cur.amount + l.amount } : { ...l });
   }
@@ -151,6 +156,7 @@ export async function journal(
           credit: String(Math.max(-l.amount, 0)),
           branchId: l.branchId,
           supplierId: l.supplierId,
+          franchiseeId: l.franchiseeId,
           itemId: l.itemId,
         })),
       },

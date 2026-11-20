@@ -31,6 +31,10 @@ class ItemDto {
   @IsOptional() @IsString() storageUnit?: string;
   @IsOptional() @IsNumberString() storageFactor?: string;
   @IsOptional() @IsString() sapCode?: string;
+  // التوريد للفروع
+  @IsOptional() @IsIn(['WAREHOUSE', 'SUPPLIER']) supplyMode?: string;
+  @IsOptional() @IsIn(['MANDATORY', 'OPTIONAL', 'EXEMPT']) franchisePolicy?: string;
+  @IsOptional() @IsInt() @Min(1) shelfLifeDays?: number | null;
   @IsOptional() @IsNumberString() reorderLevel?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
@@ -309,6 +313,9 @@ export class InventoryController {
       storageUnit: dto.storageUnit?.trim() || null,
       storageFactor: dto.storageUnit ? Fx.of(dto.storageFactor!).toFixed(4) : '1',
       sapCode: dto.sapCode?.trim() || null,
+      supplyMode: dto.supplyMode,
+      franchisePolicy: dto.franchisePolicy,
+      ...(dto.shelfLifeDays !== undefined ? { shelfLifeDays: dto.shelfLifeDays || null } : {}),
       reorderLevel: dto.reorderLevel ? Fx.of(dto.reorderLevel).toFixed(4) : null,
       isActive: dto.isActive ?? true,
     };

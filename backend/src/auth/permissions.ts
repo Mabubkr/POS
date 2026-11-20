@@ -47,6 +47,17 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
     ],
   },
   {
+    group: 'التوريد للفروع',
+    items: [
+      ['supply.request', 'طلب توريد للفرع من المستودع'],
+      ['supply.review', 'مراجعة طلبات التوريد وتسعيرها (المبيعات)'],
+      ['supply.approve', 'اعتماد طلبات التوريد (المالية)'],
+      ['supply.issue', 'صرف طلبات التوريد (المستودع)'],
+      ['supply.receive', 'استلام التوريد في الفرع'],
+      ['supply.settings', 'إعدادات التوريد: مستويات الفروع وقوائم أسعار الامتياز ومراحل الاعتماد'],
+    ],
+  },
+  {
     group: 'الإدارة',
     items: [
       ['org.branches', 'الفروع والأجهزة والطاولات'],

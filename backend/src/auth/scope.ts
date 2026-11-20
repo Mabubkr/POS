@@ -112,6 +112,11 @@ export const BRANCH_OF: [RegExp, (db: PrismaService, id: string) => Promise<(str
     return d ? [d.branchId, d.toBranchId] : [null];
   }],
   [/^\/admin\/menu-qr\/branches\/:id/, async (_db, id) => [id]],
+  // طلب التوريد: يراه الفرع الطالب والمستودع المورّد
+  [/^\/admin\/supply\/requests\/:id/, async (db, id) => {
+    const r = await db.supplyRequest.findUnique({ where: { id }, select: { branchId: true, sourceId: true } });
+    return r ? [r.branchId, r.sourceId] : [null];
+  }],
 ];
 
 /** شرط SQL: استبعاد مبيعات فروع مشتراة قبل تاريخ الشراء (لمستخدمي شركة الامتياز) */

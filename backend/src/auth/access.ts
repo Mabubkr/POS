@@ -22,7 +22,7 @@ export function featureForPath(path: string): string | null {
   if (/^\/admin\/inventory\/(suppliers|supplier-payments|purchase-invoices|purchase-returns)/.test(p)) return 'purchasing';
   if (/^\/admin\/inventory\/(production|reports\/production)/.test(p)) return 'production';
   if (/^\/admin\/inventory\/(recipes)/.test(p)) return 'inventory';
-  if (p.startsWith('/admin/inventory')) return 'inventory';
+  if (p.startsWith('/admin/inventory') || p.startsWith('/admin/supply')) return 'inventory';
   if (p.startsWith('/admin/channels')) return 'channels';
   if (p.startsWith('/admin/zatca')) return 'zatca';
   if (p.startsWith('/admin/import')) return 'import';

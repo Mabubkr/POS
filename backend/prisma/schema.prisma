@@ -29,6 +29,8 @@ model Company {
   twoFactorPolicy String @default("OFF")
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
   zatcaMode  String   @default("SIMULATION")
+  /// مراحل طلب التوريد وأيام التغطية: انظر supply/flow.ts (null = الافتراضي)
+  supplyFlow Json?
   // بيئة الربط المباشر: SANDBOX (بوابة المطورين) | SIMULATION (محاكاة فاتورة) | PRODUCTION
   zatcaEnv   String   @default("SANDBOX")
   zatcaProviderUrl String?
@@ -177,6 +179,10 @@ model Branch {
   warehouseCode String?  // المستودع (Plant / Storage Location)
   cashAccount   String?  // حساب صندوق الفرع
   paymentProvider String? // مزود أجهزة الشبكة
+  // التوريد: نوع الموقع، ومن أين يُورَّد له، وكيف يصله الطلب
+  locationType   String   @default("STORE")    // STORE (فرع بيع) | WAREHOUSE (مستودع) | FACTORY (مصنع/محمصة)
+  supplySourceId String?  @db.Uuid             // المستودع الافتراضي الذي يُورّد لهذا الفرع
+  deliveryMode   String   @default("DELIVERY") // DELIVERY (سيارة الشركة) | PICKUP (الفرع يستلم من المستودع)
   // الدولة: عملتها ومنطقتها الزمنية وضريبتها. الفوترة الإلكترونية لهيئة الزكاة للسعودية فقط
   countryCode   String   @default("SA")
   currency      String   @default("SAR")
@@ -835,6 +841,10 @@ model InventoryItem {
   storageUnit    String?
   storageFactor  Decimal  @default(1) @db.Decimal(18, 4) // كم وحدة أساسية في وحدة التخزين
   sapCode        String?  // رقم المادة في SAP (إلزامي للمخزّن عند الربط)
+  // التوريد للفروع
+  supplyMode      String  @default("WAREHOUSE") // WAREHOUSE (من المستودع) | SUPPLIER (يورّده المورّد مباشرة للفروع)
+  franchisePolicy String  @default("MANDATORY") // شراء الامتياز من المنشأة: MANDATORY | OPTIONAL | EXEMPT
+  shelfLifeDays   Int?    // الصلاحية بالأيام من الاستلام (تُقترح عند الاستلام)
   reorderLevel   Decimal? @db.Decimal(18, 4)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
@@ -898,6 +908,8 @@ enum MovementType {
   COUNT_ADJUST     // فرق الجرد
   WASTE            // هالك
   COST_VARIANCE    // تسوية قيمة فقط (كمية 0)
+  SUPPLY_SALE      // صرف توريد لفرع امتياز (بيع من المنشأة)
+  SUPPLY_RECEIPT   // استلام فرع الامتياز لتوريد المنشأة (بسعر التوريد)
 }
 
 /// سجل الحركات — دفتر أستاذ المخزون الفرعي
@@ -950,6 +962,7 @@ model JournalLine {
   debit     Decimal @default(0) @db.Decimal(24, 2) // بالهللة
   credit    Decimal @default(0) @db.Decimal(24, 2)
   supplierId String? @db.Uuid
+  franchiseeId String? @db.Uuid // بُعد شركة الامتياز (ذمم التوريد)
   branchId  String? @db.Uuid // بُعد الفرع لكل سطر (للتحويلات وتقارير الفروع)
   itemId    String? @db.Uuid
 
@@ -1760,4 +1773,117 @@ model JobLease {
   name   String   @id
   holder String
   until  DateTime
+}
+
+// ═════════════════════════ التوريد للفروع ═════════════════════════
+
+/// حد أدنى وأعلى لكل مادة في كل فرع: إذا نزل المتاح عن الأدنى يُقترح طلب يكمّله للأعلى
+model ParLevel {
+  companyId String  @db.Uuid
+  branchId  String  @db.Uuid
+  itemId    String  @db.Uuid
+  minQty    Decimal @db.Decimal(18, 4)
+  maxQty    Decimal @db.Decimal(18, 4)
+  updatedAt DateTime @updatedAt
+
+  @@id([branchId, itemId])
+  @@index([companyId])
+}
+
+/// قائمة أسعار توريد الامتياز (عامة، أو لشركة امتياز بعينها) بتاريخ سريان
+model SupplyPriceList {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  name         String
+  franchiseeId String?  @db.Uuid
+  validFrom    DateTime @db.Date
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  prices       SupplyPrice[]
+
+  @@index([companyId])
+}
+
+model SupplyPrice {
+  listId    String  @db.Uuid
+  itemId    String  @db.Uuid
+  unitPrice Decimal @db.Decimal(24, 6) // هللة لكل وحدة أساسية، قبل الضريبة
+
+  list      SupplyPriceList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@id([listId, itemId])
+}
+
+enum SupplyStatus {
+  DRAFT      // مسودة الفرع
+  SUBMITTED  // أُرسل: بانتظار المراجعة والتسعير (المبيعات)
+  REVIEWED   // رُوجع: بانتظار الاعتماد (المالية)
+  APPROVED   // اعتُمد: بانتظار الصرف (المستودع)
+  ISSUED     // صُرف: في الطريق أو بانتظار استلام الفرع
+  RECEIVED   // استلمه الفرع
+  REJECTED
+  CANCELLED
+}
+
+/// طلب توريد من فرع إلى مستودع: يمر بمراحل الاعتماد ثم الصرف ثم الاستلام
+model SupplyRequest {
+  id            String       @id @default(uuid()) @db.Uuid
+  companyId     String       @db.Uuid
+  number        String
+  branchId      String       @db.Uuid  // الفرع الطالب
+  sourceId      String       @db.Uuid  // المستودع المورِّد
+  franchiseeId  String?      @db.Uuid  // فرع امتياز: الطلب بيع بفاتورة
+  status        SupplyStatus @default(DRAFT)
+  deliveryMode  String       @default("DELIVERY")
+  urgent        Boolean      @default(false)
+  note          String?
+  via           String       @default("DASHBOARD") // DASHBOARD | CASHIER
+  rejectReason  String?
+  createdById   String?      @db.Uuid
+  submittedAt   DateTime?
+  reviewedAt    DateTime?
+  reviewedById  String?      @db.Uuid
+  approvedAt    DateTime?
+  approvedById  String?      @db.Uuid
+  issuedAt      DateTime?
+  issuedById    String?      @db.Uuid
+  handedTo      String?      // الاستلام من المستودع: اسم سائق الفرع
+  receivedAt    DateTime?
+  receivedById  String?      @db.Uuid
+  costValue     Int          @default(0) // تكلفة المصروف (هللة)
+  taxRateBp     Int          @default(0)
+  netAmount     Int          @default(0) // فاتورة الامتياز قبل الضريبة
+  vatAmount     Int          @default(0)
+  totalAmount   Int          @default(0)
+  invoiceNumber String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  lines         SupplyRequestLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([branchId, status])
+  @@index([sourceId, status])
+}
+
+model SupplyRequestLine {
+  id           String   @id @default(uuid()) @db.Uuid
+  requestId    String   @db.Uuid
+  itemId       String   @db.Uuid
+  suggestedQty Decimal? @db.Decimal(18, 4)
+  requestedQty Decimal  @db.Decimal(18, 4)
+  approvedQty  Decimal? @db.Decimal(18, 4)
+  issuedQty    Decimal? @db.Decimal(18, 4)
+  receivedQty  Decimal? @db.Decimal(18, 4)
+  unitPrice    Decimal? @db.Decimal(24, 6) // سعر التوريد للامتياز (هللة لكل وحدة أساسية)
+  issuedValue  Int      @default(0)        // تكلفة المصروف
+  lineAmount   Int      @default(0)        // قيمة السطر في فاتورة الامتياز قبل الضريبة
+  shortReason  String?  // سبب النقص عند الاستلام
+  expiryDate   DateTime? @db.Date
+
+  request      SupplyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
 }
