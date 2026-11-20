@@ -23,7 +23,7 @@ workflows:
         script: cd cashier_app && flutter build ios --release --no-codesign --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
 
   # معاينة في المتصفح بلا حساب Apple: نسخة للمحاكي تُفتح بزر Quick Launch بجانب Runner.app في صفحة البناء.
-  # تتطلب تفعيل App Preview في Codemagic (القائمة الجانبية). من قائمة المحاكي: Change device ← iPad.
+  # تتطلب تفعيل App Preview في Codemagic (القائمة الجانبية). أجهزتها آيفون فقط؛ للآيباد ارفع zimam-cashier-simulator.zip إلى appetize.io/upload.
   ios-preview:
     name: iPad preview in browser (simulator)
     instance_type: mac_mini_m2
@@ -37,8 +37,12 @@ workflows:
         script: cd cashier_app && flutter pub get
       - name: Build for simulator
         script: cd cashier_app && flutter build ios --simulator --debug --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
+      # ملف مضغوط على الماك (يحفظ الروابط والصلاحيات) لرفعه إلى Appetize، وفيه أجهزة آيباد
+      - name: Zip for Appetize
+        script: cd cashier_app/build/ios/iphonesimulator && ditto -c -k --sequesterRsrc --keepParent Runner.app zimam-cashier-simulator.zip
     artifacts:
       - cashier_app/build/ios/iphonesimulator/Runner.app
+      - cashier_app/build/ios/iphonesimulator/zimam-cashier-simulator.zip
 
   ios-testflight:
     name: iPad → TestFlight
