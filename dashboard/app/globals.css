@@ -1042,3 +1042,10 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .chip label.check { padding-top: 0; }
 /* منتج بلا صورة: مساحة أقل للحرف البديل فتظهر أصناف أكثر في الشاشة */
 .product-img:not(.large):has(.placeholder) { aspect-ratio: 16 / 7; }
+
+/* مراحل طلب التوريد: خط أفقي يكتمل مع كل مرحلة */
+.steps-inline { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; padding: 0; margin: 12px 0; }
+.steps-inline li { color: var(--muted); padding-inline-start: 18px; position: relative; }
+.steps-inline li::before { content: ''; position: absolute; inset-inline-start: 0; top: 0.45em; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--border); }
+.steps-inline li.done { color: var(--text); }
+.steps-inline li.done::before { background: var(--accent); border-color: var(--accent); }

@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StockService } from '../inventory/stock.service';
 import { PurchasesService } from '../inventory/purchases.service';
 import { ProductionService } from '../inventory/production.service';
+import { SupplyService } from '../supply/supply.service';
 
 // [الاسم، التصنيف، الوحدة الأساسية، وحدة الشراء، المعامل، سعر وحدة الشراء قبل الضريبة، حد الطلب]
 type Raw = [string, string, string, string, number, number, number];
@@ -464,6 +465,30 @@ export async function seedCoffeeDemo(
     supplierId: supplierOf.get('بن إسبريسو')!, branchId: main.id, supplierInvoiceNo: `INV-${invoiceSeq++}`, date: today(),
     lines: [{ itemId: idOf('بن إسبريسو'), unit: 'PURCHASE', quantity: '10', unitPrice: '9500', lineDiscount: 0, taxRateBp: 1500 }],
   });
+
+  // التوريد: العليا تحضّر وتورّد، والملقا (امتياز) تستلم منها بسيارتها بأسعار قائمة التوريد، وطلب ينتظر المراجعة
+  await prisma.branch.update({ where: { id: main.id }, data: { locationType: 'FACTORY' } });
+  await prisma.branch.update({ where: { id: second.id }, data: { supplySourceId: main.id, deliveryMode: 'PICKUP' } });
+  const supply = new SupplyService(prisma);
+  const costs = await prisma.stockLevel.findMany({ where: { branchId: main.id } });
+  await supply.savePriceList(C, null, {
+    name: 'أسعار توريد الامتياز', validFrom: new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10),
+    prices: costs.map((l) => {
+      const unit = Number(l.quantity) > 0 ? Number(l.value) / Number(l.quantity) : Number(l.lastCost);
+      return { itemId: l.itemId, unitPrice: (unit * 1.2).toFixed(6) };
+    }).filter((x) => Number(x.unitPrice) > 0),
+  });
+  const pars = [];
+  for (const n of ['حليب كامل الدسم', 'بن إسبريسو', 'أكواب ورقية', 'كروسان مجمد']) {
+    const have = Math.ceil(await levelOf(second.id, idOf(n)));
+    if (have > 0) pars.push({ itemId: idOf(n), minQty: String(have), maxQty: String(have * 2) });
+  }
+  if (pars.length) {
+    await supply.setParLevels(C, second.id, pars);
+    const sug = await supply.suggest(C, second.id);
+    const lines = sug.items.filter((x) => Number(x.suggested) > 0).map((x) => ({ itemId: x.itemId, quantity: x.suggested, suggestedQty: x.suggested }));
+    if (lines.length) await supply.create({ companyId: C, userId: U, branchIds: null }, { branchId: second.id, lines, submit: true, note: 'طلب الأسبوع' });
+  }
 
   return { orders, days: DAYS, branches: [main, second].map((b) => ({ id: b.id, name: b.name })) };
 }

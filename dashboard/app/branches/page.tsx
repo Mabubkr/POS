@@ -6,6 +6,7 @@ import OwnershipModal from '../../components/OwnershipModal';
 import {
   API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, REGION_LEVEL, Region, RegionLevel, api, del, getSession, post, put, regionTree,
 } from '../../lib/api';
+import { DELIVERY_MODE, LOCATION_TYPE } from '../../lib/supply';
 
 /** خيارات بداية يوم العمل (دقائق بعد منتصف الليل) */
 const CUTOFFS = [0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720];
@@ -22,12 +23,15 @@ interface BranchForm {
   dayCutoff: string;
   /** الدولة والمنطقة الزمنية ونسبة الضريبة (%؛ '' = 15% في السعودية) */
   countryCode: string; timezone: string; taxPercent: string; countryLocked: boolean;
+  /** التوريد */
+  locationType: string; supplySourceId: string; deliveryMode: string;
 }
 const emptyBranch: BranchForm = {
   code: '', codeLocked: false, name: '', nameEn: '', address: '', status: 'ACTIVE', regionId: '', ownership: 'OWNED', franchiseeId: '',
   city: '', district: '', street: '', buildingNumber: '', postalCode: '',
   costCenter: '', warehouseCode: '', cashAccount: '', paymentProvider: '',
   dayCutoff: '', countryCode: 'SA', timezone: '', taxPercent: '', countryLocked: false,
+  locationType: 'STORE', supplySourceId: '', deliveryMode: 'DELIVERY',
 };
 
 /** دولة يُفتح فيها فرع (من الخادم) */
@@ -136,6 +140,7 @@ export default function BranchesPage() {
     dayCutoff: b.dayCutoffMinutes == null ? '' : String(b.dayCutoffMinutes),
     countryCode: b.countryCode ?? 'SA', timezone: b.timezone ?? '', taxPercent: b.taxRateBp == null ? '' : String(b.taxRateBp / 100),
     countryLocked: !!b.hasOrders,
+    locationType: b.locationType ?? 'STORE', supplySourceId: b.supplySourceId ?? '', deliveryMode: b.deliveryMode ?? 'DELIVERY',
   });
 
   async function saveBranch() {
@@ -154,6 +159,9 @@ export default function BranchesPage() {
       dayCutoffMinutes: form.dayCutoff === '' ? null : Number(form.dayCutoff),
       countryCode: form.countryCode, timezone: form.timezone.trim(),
       taxRateBp: form.taxPercent.trim() === '' ? null : Math.round(Number(form.taxPercent) * 100),
+      locationType: form.locationType,
+      supplySourceId: form.locationType === 'STORE' ? form.supplySourceId || null : null,
+      deliveryMode: form.deliveryMode,
     };
     if (await run(() => (form.id ? put(`/admin/branches/${form.id}`, body) : post('/admin/branches', body)))) setForm(null);
   }
@@ -263,6 +271,7 @@ export default function BranchesPage() {
                         <strong>{b.name}</strong>
                         <div className="muted small">{b.city ?? 'بدون مدينة'}</div>
                         {(b.countryCode ?? 'SA') !== 'SA' && <div className="small"><span className="badge">{countryName(b.countryCode!)} · {b.currency}</span></div>}
+                        {b.locationType && b.locationType !== 'STORE' && <div className="small"><span className="badge b-info">{LOCATION_TYPE[b.locationType]}</span></div>}
                         {(b.countryCode ?? 'SA') === 'SA' && !addressDone(b) && <div className="warn-text small">العنوان الوطني ناقص (مطلوب في الفاتورة)</div>}
                         {b.ownership === 'OWNED' && !b.costCenter && <div className="muted small">بلا مركز تكلفة</div>}
                       </td>
@@ -402,6 +411,30 @@ export default function BranchesPage() {
                   {franchisees.filter((f) => f.isActive || f.id === form.franchiseeId).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.code})</option>)}
                 </select>
                 {!franchisees.length && <span className="warn-text small">أضف شركة الامتياز أولًا من تبويب «شركات الامتياز».</span>}
+              </label>
+            )}
+
+            <h3>التوريد</h3>
+            <div className="row-2">
+              <label>نوع الموقع
+                <select value={form.locationType} onChange={(e) => setForm({ ...form, locationType: e.target.value })}>
+                  {Object.entries(LOCATION_TYPE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
+              {form.locationType === 'STORE' && (
+                <label>يورّد له
+                  <select value={form.supplySourceId} onChange={(e) => setForm({ ...form, supplySourceId: e.target.value })}>
+                    <option value="">— لم يُحدَّد —</option>
+                    {list.filter((b) => b.locationType && b.locationType !== 'STORE' && b.id !== form.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+            {form.locationType === 'STORE' && (
+              <label>كيف يصل الطلب
+                <select value={form.deliveryMode} onChange={(e) => setForm({ ...form, deliveryMode: e.target.value })}>
+                  {Object.entries(DELIVERY_MODE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
               </label>
             )}
 

@@ -24,6 +24,9 @@ export interface InvItem {
   storageUnit: string | null;
   storageFactor: string;
   sapCode: string | null;
+  supplyMode?: 'WAREHOUSE' | 'SUPPLIER';
+  franchisePolicy?: 'MANDATORY' | 'OPTIONAL' | 'EXEMPT';
+  shelfLifeDays?: number | null;
   reorderLevel: string | null;
   isActive: boolean;
   totalQty: string;

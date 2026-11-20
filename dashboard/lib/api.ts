@@ -228,6 +228,10 @@ export interface Branch {
   taxRateBp?: number | null;
   /** للفرع طلبات: لا تتغير دولته ولا منطقته */
   hasOrders?: boolean;
+  /** التوريد: نوع الموقع والمستودع الذي يورّد له وطريقة وصول الطلب */
+  locationType?: 'STORE' | 'WAREHOUSE' | 'FACTORY';
+  supplySourceId?: string | null;
+  deliveryMode?: 'DELIVERY' | 'PICKUP';
   status: 'ACTIVE' | 'SUSPENDED' | 'CLOSED';
   region?: { id: string; code: string; name: string } | null;
   franchisee?: { id: string; code: string; name: string } | null;

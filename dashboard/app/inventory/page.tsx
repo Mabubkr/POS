@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { api, Branch, del, post, put, sar } from '../../lib/api';
 import { InvCategory, InvItem, ITEM_TYPES, ItemType, qtyLabel, unitCostLabel } from '../../lib/inventory';
+import { FRANCHISE_POLICY, SUPPLY_MODE } from '../../lib/supply';
 import LinesEditor from '../../components/LinesEditor';
 
 interface Form {
@@ -11,6 +12,7 @@ interface Form {
   name: string; nameEn: string; sku: string; sapCode: string; type: ItemType; categoryId: string;
   baseUnit: string; purchaseUnit: string; purchaseFactor: string; storageUnit: string; storageFactor: string;
   reorderLevel: string; isActive: boolean;
+  supplyMode: string; franchisePolicy: string; shelfLifeDays: string;
   recipeOutput: string; recipe: { itemId: string; quantity: string }[];
 }
 /** الوحدات الشائعة، وتحويلات وحدة الشراء المعروفة إلى الوحدة الأساسية */
@@ -51,6 +53,7 @@ const empty: Form = {
   name: '', nameEn: '', sku: '', sapCode: '', type: 'RAW', categoryId: '', baseUnit: 'جم', purchaseUnit: '', purchaseFactor: '',
   storageUnit: '', storageFactor: '',
   reorderLevel: '', isActive: true, recipeOutput: '', recipe: [],
+  supplyMode: 'WAREHOUSE', franchisePolicy: 'MANDATORY', shelfLifeDays: '',
 };
 
 export default function InventoryItemsPage() {
@@ -98,6 +101,7 @@ export default function InventoryItemsPage() {
     baseUnit: i.baseUnit, purchaseUnit: i.purchaseUnit ?? '', purchaseFactor: i.purchaseUnit ? i.purchaseFactor : '',
     storageUnit: i.storageUnit ?? '', storageFactor: i.storageUnit ? i.storageFactor : '',
     reorderLevel: i.reorderLevel ?? '', isActive: i.isActive,
+    supplyMode: i.supplyMode ?? 'WAREHOUSE', franchisePolicy: i.franchisePolicy ?? 'MANDATORY', shelfLifeDays: i.shelfLifeDays ? String(i.shelfLifeDays) : '',
     recipeOutput: i.productionRecipe?.outputQty ?? '', recipe: i.productionRecipe?.lines ?? [],
   });
 
@@ -113,6 +117,8 @@ export default function InventoryItemsPage() {
         purchaseFactor: form.purchaseUnit ? form.purchaseFactor : undefined,
         storageUnit: form.storageUnit || undefined, storageFactor: form.storageUnit ? form.storageFactor : undefined,
         reorderLevel: form.reorderLevel || undefined, isActive: form.isActive,
+        supplyMode: form.supplyMode, franchisePolicy: form.franchisePolicy,
+        shelfLifeDays: form.shelfLifeDays ? Number(form.shelfLifeDays) : null,
       };
       const saved = form.id ? await put<InvItem>(`/admin/inventory/items/${form.id}`, body) : await post<InvItem>('/admin/inventory/items', body);
       if (form.type === 'PREPARED' && form.recipeOutput && form.recipe.length) {
@@ -249,7 +255,21 @@ export default function InventoryItemsPage() {
               <label>رقم الصنف في SAP
                 <input dir="ltr" value={form.sapCode} placeholder="يُربط عند تفعيل SAP" onChange={(e) => setForm({ ...form, sapCode: e.target.value })} />
               </label>
-              <span />
+              <label>الصلاحية بالأيام من الاستلام
+                <input dir="ltr" inputMode="numeric" value={form.shelfLifeDays} placeholder="اختياري" onChange={(e) => setForm({ ...form, shelfLifeDays: e.target.value.replace(/\D/g, '') })} />
+              </label>
+            </div>
+            <div className="row-2">
+              <label>التوريد للفروع
+                <select value={form.supplyMode} onChange={(e) => setForm({ ...form, supplyMode: e.target.value })}>
+                  {Object.entries(SUPPLY_MODE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
+              <label>شراء فروع الامتياز
+                <select value={form.franchisePolicy} onChange={(e) => setForm({ ...form, franchisePolicy: e.target.value })}>
+                  {Object.entries(FRANCHISE_POLICY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
             </div>
             <div className="row-2">
               <label>حد إعادة الطلب ({form.baseUnit})<input dir="ltr" inputMode="decimal" value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })} /></label>

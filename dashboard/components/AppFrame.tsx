@@ -42,6 +42,10 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/inventory/stock', label: 'الجرد والتحويل والهالك', perm: ['inventory.stock', 'inventory.post'], feature: 'inventory' },
     { href: '/inventory/reports', label: 'التقارير والقيود', perm: ['inventory.reports'], feature: 'inventory' },
   ] },
+  { key: 'supply', label: 'التوريد للفروع', icon: 'moves', items: [
+    { href: '/supply', label: 'طلبات التوريد', perm: ['supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive'], feature: 'inventory' },
+    { href: '/supply/settings', label: 'إعدادات التوريد', perm: ['supply.settings'], feature: 'inventory' },
+  ] },
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [
     { href: '/days', label: 'نهاية اليوم', perm: ['reports.view', 'periods.close'] },
     { href: '/periods', label: 'إقفال الأشهر والمزامنة', perm: ['periods.close'] },

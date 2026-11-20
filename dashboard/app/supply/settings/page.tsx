@@ -1,0 +1,259 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Shell, { ErrorBox, Modal } from '../../../components/Shell';
+import { api, Branch, Franchisee, post, put } from '../../../lib/api';
+import { InvItem, today } from '../../../lib/inventory';
+import { SupplyFlow } from '../../../lib/supply';
+
+type Tab = 'flow' | 'par' | 'prices';
+
+/** إعدادات التوريد: مراحل الاعتماد، ومستويات كل فرع، وقوائم أسعار توريد الامتياز */
+export default function SupplySettingsPage() {
+  const [tab, setTab] = useState<Tab>('par');
+  return (
+    <Shell title="إعدادات التوريد">
+      <div className="tabs">
+        <button className={`tab ${tab === 'par' ? 'on' : ''}`} onClick={() => setTab('par')}>مستويات الفروع</button>
+        <button className={`tab ${tab === 'prices' ? 'on' : ''}`} onClick={() => setTab('prices')}>أسعار توريد الامتياز</button>
+        <button className={`tab ${tab === 'flow' ? 'on' : ''}`} onClick={() => setTab('flow')}>مراحل الاعتماد</button>
+      </div>
+      {tab === 'flow' && <FlowTab />}
+      {tab === 'par' && <ParTab />}
+      {tab === 'prices' && <PricesTab />}
+    </Shell>
+  );
+}
+
+function FlowTab() {
+  const [f, setF] = useState<SupplyFlow | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { api<SupplyFlow>('/admin/supply/flow').then(setF).catch((e) => setError((e as Error).message)); }, []);
+  if (!f) return <ErrorBox error={error} />;
+
+  const row = (key: 'owned' | 'franchise', label: string, hint: string) => (
+    <tr>
+      <td><strong>{label}</strong><div className="muted small">{hint}</div></td>
+      <td><label className="check"><input type="checkbox" checked={f[key].review} onChange={(e) => setF({ ...f, [key]: { ...f[key], review: e.target.checked } })} /> مراجعة المبيعات</label></td>
+      <td><label className="check"><input type="checkbox" checked={f[key].approve} onChange={(e) => setF({ ...f, [key]: { ...f[key], approve: e.target.checked } })} /> اعتماد المالية</label></td>
+      <td>
+        <input dir="ltr" className="narrow" inputMode="numeric" aria-label={`أيام التغطية ${label}`} value={f.coverDays[key]}
+          onChange={(e) => setF({ ...f, coverDays: { ...f.coverDays, [key]: Number(e.target.value.replace(/\D/g, '')) || 1 } })} /> يوم
+      </td>
+    </tr>
+  );
+
+  return (
+    <div className="card">
+      <p className="muted small">كل طلب يمر بالصرف من المستودع ثم الاستلام في الفرع. اختر ما يسبقهما لكل نوع فرع.</p>
+      <table>
+        <thead><tr><th>الفرع</th><th>المرحلة الأولى</th><th>المرحلة الثانية</th><th>تغطية الطلب المقترح</th></tr></thead>
+        <tbody>
+          {row('owned', 'الفروع المملوكة', 'تحويل داخلي بالتكلفة')}
+          {row('franchise', 'فروع الامتياز', 'بيع بفاتورة توريد')}
+        </tbody>
+      </table>
+      <p className="muted small">أيام التغطية تُستعمل للفرع الذي لا مستويات توريد له: الاستهلاك اليومي × الأيام، ناقص الرصيد.</p>
+      <ErrorBox error={error} />
+      <div className="row-inline">
+        <button className="btn primary" onClick={async () => {
+          setError(null); setSaved(false);
+          try { setF(await put<SupplyFlow>('/admin/supply/flow', f)); setSaved(true); } catch (e) { setError((e as Error).message); }
+        }}>حفظ</button>
+        {saved && <span className="muted small">حُفظ ✓</span>}
+      </div>
+    </div>
+  );
+}
+
+interface ParRow { id: string; name: string; baseUnit: string; storageUnit: string | null; storageFactor: string; minQty: string | null; maxQty: string | null }
+
+function ParTab() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState('');
+  const [rows, setRows] = useState<ParRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    api<Branch[]>('/admin/branches').then((b) => {
+      const stores = b.filter((x) => (x.locationType ?? 'STORE') === 'STORE' && x.status !== 'CLOSED');
+      setBranches(stores);
+      setBranchId(stores[0]?.id ?? '');
+    }).catch((e) => setError((e as Error).message));
+  }, []);
+  useEffect(() => {
+    if (branchId) api<ParRow[]>(`/admin/supply/par-levels/${branchId}`).then(setRows).catch((e) => setError((e as Error).message));
+  }, [branchId]);
+
+  const set = (id: string, p: Partial<ParRow>) => { setSaved(false); setRows(rows.map((r) => (r.id === id ? { ...r, ...p } : r))); };
+  const num = (v: string) => v.replace(/[^\d.]/g, '');
+
+  return (
+    <div className="card">
+      <div className="row-2">
+        <label>الفرع
+          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </label>
+        <p className="muted small">إذا نزل الرصيد مع ما في الطريق عن الحد الأدنى، يُقترح طلب يكمّله للحد الأعلى. الكميات بالوحدة الأساسية.</p>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>الصنف</th><th>الحد الأدنى</th><th>الحد الأعلى</th><th>وحدة التخزين</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{r.name}</td>
+                <td className="nowrap"><input dir="ltr" className="narrow" inputMode="decimal" aria-label={`الحد الأدنى ${r.name}`} value={r.minQty ?? ''} onChange={(e) => set(r.id, { minQty: num(e.target.value) })} /> {r.baseUnit}</td>
+                <td className="nowrap"><input dir="ltr" className="narrow" inputMode="decimal" aria-label={`الحد الأعلى ${r.name}`} value={r.maxQty ?? ''} onChange={(e) => set(r.id, { maxQty: num(e.target.value) })} /> {r.baseUnit}</td>
+                <td className="muted small">{r.storageUnit ? `${r.storageUnit} = ${Number(r.storageFactor)} ${r.baseUnit}` : '—'}</td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={4} className="muted">لا أصناف تُورَّد من المستودع</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <ErrorBox error={error} />
+      <div className="row-inline">
+        <button className="btn primary" disabled={!branchId} onClick={async () => {
+          setError(null);
+          try {
+            setRows(await put<ParRow[]>(`/admin/supply/par-levels/${branchId}`, { rows: rows.map((r) => ({ itemId: r.id, minQty: r.minQty || null, maxQty: r.maxQty || null })) }));
+            setSaved(true);
+          } catch (e) { setError((e as Error).message); }
+        }}>حفظ المستويات</button>
+        {saved && <span className="muted small">حُفظ ✓</span>}
+      </div>
+    </div>
+  );
+}
+
+interface PriceList { id: string; name: string; franchiseeId: string | null; validFrom: string; isActive: boolean; _count?: { prices: number }; prices?: { itemId: string; unitPrice: string }[] }
+interface ListForm { id?: string; name: string; franchiseeId: string; validFrom: string; isActive: boolean; prices: Record<string, string> }
+
+/** السعر يُدخل بالريال لكل وحدة تخزين (كرتون)، ويُحفظ بالهللة لكل وحدة أساسية */
+const packOf = (i: InvItem) => (i.storageUnit ? { unit: i.storageUnit, factor: Number(i.storageFactor) || 1 } : { unit: i.baseUnit, factor: 1 });
+
+function PricesTab() {
+  const [lists, setLists] = useState<PriceList[]>([]);
+  const [items, setItems] = useState<InvItem[]>([]);
+  const [franchisees, setFranchisees] = useState<Franchisee[]>([]);
+  const [form, setForm] = useState<ListForm | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [l, i, f] = await Promise.all([
+        api<PriceList[]>('/admin/supply/price-lists'), api<InvItem[]>('/admin/inventory/items'), api<Franchisee[]>('/admin/franchisees'),
+      ]);
+      setLists(l); setItems(i.filter((x) => x.isActive && x.supplyMode !== 'SUPPLIER')); setFranchisees(f);
+    } catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const open = async (l?: PriceList) => {
+    setError(null);
+    if (!l) return setForm({ name: '', franchiseeId: '', validFrom: today(), isActive: true, prices: {} });
+    const full = await api<PriceList>(`/admin/supply/price-lists/${l.id}`);
+    setForm({
+      id: l.id, name: full.name, franchiseeId: full.franchiseeId ?? '', validFrom: full.validFrom.slice(0, 10), isActive: full.isActive,
+      prices: Object.fromEntries((full.prices ?? []).map((p) => {
+        const it = items.find((i) => i.id === p.itemId);
+        return [p.itemId, it ? String(+((Number(p.unitPrice) * packOf(it).factor) / 100).toFixed(4)) : ''];
+      })),
+    });
+  };
+
+  async function save() {
+    if (!form) return;
+    setBusy(true); setError(null);
+    try {
+      const body = {
+        name: form.name, franchiseeId: form.franchiseeId || null, validFrom: form.validFrom, isActive: form.isActive,
+        prices: Object.entries(form.prices).filter(([, v]) => Number(v) > 0).map(([itemId, v]) => {
+          const it = items.find((i) => i.id === itemId)!;
+          return { itemId, unitPrice: ((Number(v) * 100) / packOf(it).factor).toFixed(6) };
+        }),
+      };
+      if (form.id) await put(`/admin/supply/price-lists/${form.id}`, body);
+      else await post('/admin/supply/price-lists', body);
+      setForm(null);
+      await load();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  const fname = (id: string | null) => (id ? franchisees.find((f) => f.id === id)?.name ?? '' : 'كل شركات الامتياز');
+
+  return (
+    <>
+      <div className="row-between">
+        <p className="muted small">السعر الساري للطلب: قائمة شركة الامتياز إن وُجدت، وإلا القائمة العامة؛ الأحدث تاريخ سريان. يُثبَّت السعر في الفاتورة عند الصرف.</p>
+        <button className="btn primary" onClick={() => open()}>+ قائمة أسعار</button>
+      </div>
+      <ErrorBox error={form ? null : error} />
+      <div className="card">
+        <table>
+          <thead><tr><th>القائمة</th><th>تسري على</th><th>من تاريخ</th><th>الأصناف</th><th>الحالة</th></tr></thead>
+          <tbody>
+            {lists.map((l) => (
+              <tr key={l.id} className="clickable" onClick={() => open(l)}>
+                <td>{l.name}</td><td>{fname(l.franchiseeId)}</td><td className="small">{l.validFrom.slice(0, 10)}</td>
+                <td>{l._count?.prices ?? 0}</td>
+                <td><span className={`badge ${l.isActive ? 'b-ok' : ''}`}>{l.isActive ? 'سارية' : 'موقوفة'}</span></td>
+              </tr>
+            ))}
+            {!lists.length && <tr><td colSpan={5} className="muted">لا قوائم أسعار. طلبات الامتياز تحتاج سعرًا لكل صنف قبل مراجعتها.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      {form && (
+        <Modal size="wide" title={form.id ? 'قائمة أسعار التوريد' : 'قائمة أسعار جديدة'} onClose={() => setForm(null)}
+          footer={<>
+            <ErrorBox error={error} />
+            <button className="btn" onClick={() => setForm(null)}>إلغاء</button>
+            <button className="btn primary" disabled={busy || !form.name.trim()} onClick={save}>حفظ</button>
+          </>}>
+          <div className="fields">
+            <div className="row-2">
+              <label>الاسم<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+              <label>تسري على
+                <select value={form.franchiseeId} onChange={(e) => setForm({ ...form, franchiseeId: e.target.value })}>
+                  <option value="">كل شركات الامتياز (عامة)</option>
+                  {franchisees.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="row-2">
+              <label>تسري من<input type="date" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} /></label>
+              <label className="inline check"><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /> سارية</label>
+            </div>
+          </div>
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>الصنف</th><th>السعر قبل الضريبة (ر.س)</th></tr></thead>
+              <tbody>
+                {items.map((i) => {
+                  const p = packOf(i);
+                  return (
+                    <tr key={i.id}>
+                      <td>{i.name}</td>
+                      <td className="nowrap">
+                        <input dir="ltr" className="narrow" inputMode="decimal" aria-label={`سعر ${i.name}`} value={form.prices[i.id] ?? ''}
+                          onChange={(e) => setForm({ ...form, prices: { ...form.prices, [i.id]: e.target.value.replace(/[^\d.]/g, '') } })} /> لكل {p.unit}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}

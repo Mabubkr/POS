@@ -20,13 +20,13 @@ export default async function globalSetup() {
   });
   if (!r.ok()) throw new Error(`تسجيل الشركة التجريبية: ${r.status()} ${await r.text()}`);
   const { token } = (await r.json()) as { token: string };
-  const deadline = Date.now() + 180_000;
+  const deadline = Date.now() + 300_000;
   for (;;) {
     const s = await api.get(`${base}/demo/status`, { headers: { authorization: `Bearer ${token}` } });
     const { seedState } = (await s.json()) as { seedState?: string };
     if (seedState === 'READY') break;
     if (seedState === 'FAILED') throw new Error('فشل تجهيز بيانات الشركة التجريبية');
-    if (Date.now() > deadline) throw new Error('تجهيز بيانات الشركة التجريبية تجاوز 3 دقائق');
+    if (Date.now() > deadline) throw new Error('تجهيز بيانات الشركة التجريبية تجاوز 5 دقائق');
     await new Promise((ok) => setTimeout(ok, 1000));
   }
   await api.dispose();
