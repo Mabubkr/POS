@@ -27,7 +27,32 @@ class FakeSupplyApi extends ApiClient {
           {'id': 'r1', 'number': 'SR-000007', 'status': issuedStatus, 'lines': 1, 'sourceName': 'المستودع الرئيسي'},
         ],
         'recent': [],
+        'deliveries': [
+          {
+            'id': 'po1', 'number': 'PO-000003', 'supplierName': 'مزرعة الخير', 'deliveryDate': '2026-11-21', 'status': 'SENT', 'canAdjust': true,
+            'lines': [
+              {'id': 'pl1', 'name': 'بيض', 'baseUnit': 'حبة', 'storageUnit': 'طبق', 'storageFactor': '30', 'quantity': '240', 'receivedQty': deliveryGot},
+            ],
+          },
+        ],
       };
+
+  String? deliveryGot;
+  final delivered = <Map<String, dynamic>>[];
+  final adjusted = <Map<String, dynamic>>[];
+
+  @override
+  Future<Map<String, dynamic>> deliveryReceive(String id, Map<String, dynamic> body) async {
+    delivered.add(body);
+    deliveryGot = (body['lines'] as List).first['receivedQty'];
+    return {'id': id};
+  }
+
+  @override
+  Future<Map<String, dynamic>> deliveryAdjust(String id, Map<String, dynamic> body) async {
+    adjusted.add(body);
+    return {'id': id};
+  }
 
   @override
   Future<Map<String, dynamic>> supplyRequest(String id) async => {
@@ -109,5 +134,31 @@ void main() {
       {'lineId': 'l1', 'receivedQty': '1500', 'shortReason': 'كرتون تالف'},
     ]);
     expect(find.textContaining('مستلم'), findsWidgets);
+  });
+
+  testWidgets('توريد المورّد: تعديل الكمية قبل الموعد، ثم الاستلام بفرق وسببه', (tester) async {
+    final api = await open(tester);
+    await tester.tap(find.textContaining('من المورّدين'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('مزرعة الخير'), findsOneWidget);
+    expect(find.textContaining('بيض 8 طبق'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'تعديل'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'بيض'), '210');
+    await tester.tap(find.widgetWithText(FilledButton, 'حفظ'));
+    await tester.pumpAndSettle();
+    expect(api.adjusted.single['lines'], [{'lineId': 'pl1', 'quantity': '210'}]);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'استلام'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('المطلوب'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'المستلم'), '230');
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, 'سبب النقص'), 'طبق ناقص');
+    await tester.tap(find.text('تأكيد الاستلام'));
+    await tester.pumpAndSettle();
+    expect(api.delivered.single['lines'], [{'lineId': 'pl1', 'receivedQty': '230', 'shortReason': 'طبق ناقص'}]);
+    expect(find.textContaining('بيض 7 طبق + 20 حبة'), findsOneWidget);
   });
 }

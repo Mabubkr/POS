@@ -120,6 +120,11 @@ export class PurchasesService {
     if (!inv) throw new NotFoundException();
     if (inv.status !== 'DRAFT') throw new BadRequestException('لا يمكن تعديل فاتورة مرحّلة — استخدم مرتجع المشتريات');
     await this.checkRefs(companyId, input.branchId, input.supplierId);
+    // مسودة من أمر شراء: الشاشة لا تحمل رابط السطر بالأمر، فيبقى الرابط بالصنف (لكل صنف سطر واحد في الفرع)
+    const old = await this.prisma.purchaseInvoiceLine.findMany({ where: { invoiceId: id, poLineId: { not: null } }, select: { itemId: true, poLineId: true } });
+    if (old.length) {
+      input = { ...input, lines: input.lines.map((l) => (l.poLineId ? l : { ...l, poLineId: old.find((o) => o.itemId === l.itemId)?.poLineId ?? null })) };
+    }
     const built = await this.buildLines(companyId, input);
     return this.prisma.$transaction(async (tx) => {
       await tx.purchaseInvoiceLine.deleteMany({ where: { invoiceId: id } });

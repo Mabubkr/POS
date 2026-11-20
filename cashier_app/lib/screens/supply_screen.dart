@@ -145,7 +145,7 @@ class _SupplyScreenState extends State<SupplyScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: Text(tr('التوريد من المستودع')),
@@ -153,6 +153,7 @@ class _SupplyScreenState extends State<SupplyScreen> {
           bottom: TabBar(tabs: [
             Tab(text: tr('طلب جديد')),
             Tab(text: _data == null ? tr('الطلبات') : tr('الطلبات ({0})', [(_data!['open'] as List).length])),
+            Tab(text: _data == null ? tr('من المورّدين') : tr('من المورّدين ({0})', [_waitingDeliveries])),
           ]),
         ),
         body: _error != null
@@ -165,7 +166,7 @@ class _SupplyScreenState extends State<SupplyScreen> {
               )
             : _data == null
                 ? const Center(child: CircularProgressIndicator())
-                : TabBarView(children: [_newTab(), _requestsTab()]),
+                : TabBarView(children: [_newTab(), _requestsTab(), _deliveriesTab()]),
       ),
     );
   }
@@ -232,6 +233,82 @@ class _SupplyScreenState extends State<SupplyScreen> {
     ]);
   }
 
+  List<Map> get _deliveries => ((_data?['deliveries'] as List?) ?? const []).cast<Map>();
+  bool _received(Map d) => (d['lines'] as List).every((l) => l['receivedQty'] != null);
+  int get _waitingDeliveries => _deliveries.where((d) => d['status'] == 'SENT' && !_received(d)).length;
+
+  /// أسطر الأمر بصيغة نافذة الاستلام (المطلوب مكان المصروف)
+  Map<String, dynamic> _asReceipt(Map d) => {
+        'number': d['number'],
+        'lines': [for (final l in (d['lines'] as List).cast<Map>()) {...l, 'issuedQty': l['quantity']}],
+      };
+
+  Future<void> _receiveDelivery(Map d) async {
+    final lines = await showDialog<List<Map<String, dynamic>>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ReceiveDialog(request: _asReceipt(d), fromSupplier: true),
+    );
+    if (lines == null || !mounted) return;
+    final who = await _approve(Perm.supplyReceive, tr('استلام توريد'));
+    if (who == null || !mounted) return;
+    await _run(() => widget.api.deliveryReceive(d['id'], {'userId': who.id, 'lines': lines}), tr('تم الاستلام وتحدّث رصيد الفرع'));
+  }
+
+  Future<void> _adjustDelivery(Map d) async {
+    final lines = await showDialog<List<Map<String, dynamic>>>(context: context, builder: (_) => _AdjustDialog(order: d));
+    if (lines == null || !mounted) return;
+    final who = await _approve(Perm.supplyRequest, tr('تعديل كميات التوريد'));
+    if (who == null || !mounted) return;
+    await _run(() => widget.api.deliveryAdjust(d['id'], {'userId': who.id, 'lines': lines}), tr('حُفظت الكميات'));
+  }
+
+  Future<void> _run(Future<void> Function() fn, String done) async {
+    setState(() => _busy = true);
+    try {
+      await fn();
+      if (!mounted) return;
+      _snack(done);
+      await _load();
+    } on ApiException catch (e) {
+      _snack(e.message);
+    } catch (_) {
+      _snack(tr('تعذّر الاتصال بالخادم'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _deliveriesTab() {
+    final rows = _deliveries;
+    if (rows.isEmpty) return Center(child: Text(tr('لا توريد من المورّدين حول اليوم')));
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: rows.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, k) {
+        final d = rows[k];
+        final done = _received(d);
+        final waiting = d['status'] == 'SENT' && !done;
+        final lines = (d['lines'] as List).cast<Map>();
+        final summary = lines.map((l) => '${l['name']} ${packLabel(_n(done ? l['receivedQty'] : l['quantity']), l['baseUnit'], l['storageUnit'], _n(l['storageFactor']))}').join('، ');
+        return ListTile(
+          leading: Icon(done ? Icons.check_circle : Icons.storefront_outlined, color: done ? Colors.green.shade700 : Colors.orange.shade800),
+          title: Text('${d['supplierName']} · ${(d['deliveryDate'] as String).substring(0, 10)}'),
+          subtitle: Text('${d['number']} · ${done ? tr('مستلم') : tr('بانتظار التوصيل')}\n$summary'),
+          isThreeLine: true,
+          trailing: waiting
+              ? Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (d['canAdjust'] == true)
+                    TextButton(onPressed: _busy ? null : () => _adjustDelivery(d), child: Text(tr('تعديل'))),
+                  FilledButton(onPressed: _busy ? null : () => _receiveDelivery(d), child: Text(tr('استلام'))),
+                ])
+              : null,
+        );
+      },
+    );
+  }
+
   Widget _requestsTab() {
     final open = (_data!['open'] as List).cast<Map>();
     final recent = (_data!['recent'] as List).cast<Map>();
@@ -258,10 +335,65 @@ class _SupplyScreenState extends State<SupplyScreen> {
   }
 }
 
+/// تعديل كميات الفرع في أمر المورّد قبل الموعد
+class _AdjustDialog extends StatefulWidget {
+  const _AdjustDialog({required this.order});
+  final Map order;
+
+  @override
+  State<_AdjustDialog> createState() => _AdjustDialogState();
+}
+
+class _AdjustDialogState extends State<_AdjustDialog> {
+  late final List<Map> _lines = (widget.order['lines'] as List).cast<Map>();
+  late final _qty = {for (final l in _lines) l['id'] as String: TextEditingController(text: _ReceiveDialogState._fmt(_n(l['quantity'])))};
+  String? _error;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(tr('كميات {0}', [widget.order['number']])),
+      content: SizedBox(
+        width: 420,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final l in _lines)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: TextField(
+                controller: _qty[l['id']],
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(labelText: l['name'], suffixText: l['baseUnit'], isDense: true),
+              ),
+            ),
+          if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
+        FilledButton(
+          onPressed: () {
+            final out = <Map<String, dynamic>>[];
+            for (final l in _lines) {
+              final q = num.tryParse(_qty[l['id']]!.text.trim());
+              if (q == null || q < 0) return setState(() => _error = tr('كمية {0} غير صحيحة', [l['name']]));
+              out.add({'lineId': l['id'], 'quantity': q.toString()});
+            }
+            Navigator.pop(context, out);
+          },
+          child: Text(tr('حفظ')),
+        ),
+      ],
+    );
+  }
+}
+
 /// كميات ما وصل فعلًا: المصروف جاهز، والنقص يحتاج سببًا
 class _ReceiveDialog extends StatefulWidget {
-  const _ReceiveDialog({required this.request});
+  const _ReceiveDialog({required this.request, this.fromSupplier = false});
   final Map<String, dynamic> request;
+  /// توريد المورّد: الكمية المرجعية هي المطلوبة لا المصروفة
+  final bool fromSupplier;
 
   @override
   State<_ReceiveDialog> createState() => _ReceiveDialogState();
@@ -305,7 +437,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
             const SizedBox(height: 12),
             for (final l in _lines) ...[
               Text(l['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(tr('المصروف {0}', [packLabel(_n(l['issuedQty']), l['baseUnit'], l['storageUnit'], _n(l['storageFactor']))]),
+              Text(tr(widget.fromSupplier ? 'المطلوب {0}' : 'المصروف {0}', [packLabel(_n(l['issuedQty']), l['baseUnit'], l['storageUnit'], _n(l['storageFactor']))]),
                   style: theme.textTheme.bodySmall),
               const SizedBox(height: 6),
               Row(children: [

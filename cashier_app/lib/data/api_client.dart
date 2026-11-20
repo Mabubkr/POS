@@ -126,6 +126,20 @@ class ApiClient {
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
 
+  /// توريد المورّد المباشر: تعديل كميات الفرع قبل الموعد
+  Future<Map<String, dynamic>> deliveryAdjust(String id, Map<String, dynamic> body) async {
+    final r = await http.post(_u('/sync/supply/deliveries/$id/adjust'), headers: _headers, body: jsonEncode(body)).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  /// استلام توريد المورّد في الفرع
+  Future<Map<String, dynamic>> deliveryReceive(String id, Map<String, dynamic> body) async {
+    final r = await http.post(_u('/sync/supply/deliveries/$id/receive'), headers: _headers, body: jsonEncode(body)).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
   /// أخطاء التطبيق (لفريق الدعم)
   Future<void> postErrors(List<Map<String, String>> errors, String version) async {
     final r = await http

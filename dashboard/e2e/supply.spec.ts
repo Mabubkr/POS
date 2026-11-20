@@ -57,4 +57,16 @@ test.describe('التوريد للفروع', () => {
     const view = page.getByRole('dialog', { name: /طلب توريد SR-/ });
     await expect(view.locator('.badge').filter({ hasText: 'بانتظار المراجعة' })).toBeVisible();
   });
+
+  test('أمر شراء للفروع: صنف وكمية لفرع، ثم الإرسال', async ({ page }) => {
+    await page.goto('/supply/purchase-orders');
+    await page.getByRole('button', { name: '+ أمر شراء' }).click();
+    const dialog = page.getByRole('dialog', { name: 'أمر شراء للفروع' });
+    await dialog.getByLabel('إضافة صنف').selectOption({ index: 1 });
+    await dialog.getByRole('textbox', { name: /فرع الملقا$/ }).first().fill('120');
+    await dialog.getByRole('button', { name: 'إرسال', exact: true }).click();
+    const view = page.getByRole('dialog', { name: /أمر شراء PO-/ });
+    await expect(view.locator('.badge').filter({ hasText: 'بانتظار الاستلام' })).toBeVisible();
+    await expect(view.getByText('لم يُستلم')).toBeVisible();
+  });
 });
