@@ -263,7 +263,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
             <tr>
               <th>الصنف</th><th>المطلوب</th>
               {(r.stages.review || r.stages.approve) && <th>المعتمد</th>}
-              <th>المصروف</th><th>المستلم</th>
+              <th>المصروف</th>{!receiving && <th>المستلم</th>}
               {franchise && <th>السعر</th>}
               {editable && <th>{qtyHead}</th>}
               {receiving && <><th>سبب النقص</th><th>الصلاحية</th></>}
@@ -280,14 +280,14 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
                   <td className="small">{p(l.requestedQty)}{l.suggestedQty && Number(l.suggestedQty) !== Number(l.requestedQty) && <div className="muted">المقترح {p(l.suggestedQty)}</div>}</td>
                   {(r.stages.review || r.stages.approve) && <td className="small">{p(l.approvedQty)}</td>}
                   <td className="small">{p(l.issuedQty)}
-                    {(l.issueLots ?? l.pickLots)?.length ? (
+                    {(l.issueLots ?? l.pickLots)?.some((x) => x.expiryDate) ? (
                       <div className="muted" title={l.issueLots ? 'الدفعات المصروفة' : 'اصرف بالأقرب انتهاءً'}>
                         {l.issueLots ? 'دفعات: ' : 'اصرف: '}
                         {(l.issueLots ?? l.pickLots)!.map((x) => `${p(x.qty)} ${x.expiryDate ? `ينتهي ${x.expiryDate}` : 'بلا تاريخ'}`).join('، ')}
                       </div>
                     ) : null}
                   </td>
-                  <td className="small">{p(l.receivedQty)}{l.shortReason && <div className="neg">{l.shortReason}</div>}</td>
+                  {!receiving && <td className="small">{p(l.receivedQty)}{l.shortReason && <div className="neg">{l.shortReason}</div>}</td>}
                   {franchise && <td className="small">{l.unitPrice ? `${(Number(l.unitPrice) / 100).toFixed(4)} / ${l.baseUnit}` : '—'}{l.lineAmount ? <div>{sar(l.lineAmount)}</div> : null}</td>}
                   {editable && (
                     <td className="nowrap">

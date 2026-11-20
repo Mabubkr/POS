@@ -636,7 +636,12 @@ class _SalesScreenState extends State<SalesScreen> {
             const SizedBox(width: 12),
           ],
           Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(widget.user.name),
+            // الفرع ثم الكاشير: في المكتب الواحد عدة أجهزة لفروع مختلفة أحيانًا
+            Text.rich(TextSpan(children: [
+              if ((widget.sync.menu?.store.branchName ?? '').isNotEmpty)
+                TextSpan(text: '${widget.sync.menu!.store.branchName} · ', style: const TextStyle(fontWeight: FontWeight.w700)),
+              TextSpan(text: widget.user.name),
+            ]), overflow: TextOverflow.ellipsis),
             // بداية الوردية ومدتها بخط صغير
             Text(_shiftLabel(), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline)),
           ]),
