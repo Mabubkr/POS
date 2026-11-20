@@ -8,7 +8,7 @@ import {
   InvItem, PurchaseInvoice, STATUS_LABEL, Supplier, halalasToSar, qtyLabel, sarToHalalas, today, unitCostLabel,
 } from '../../../lib/inventory';
 
-interface LineForm { itemId: string; unit: 'BASE' | 'PURCHASE'; quantity: string; price: string; discount: string; taxRateBp: number }
+interface LineForm { itemId: string; unit: 'BASE' | 'PURCHASE'; quantity: string; price: string; discount: string; taxRateBp: number; expiry?: string }
 interface Form {
   id?: string; supplierId: string; branchId: string; supplierInvoiceNo: string; date: string; notes: string;
   discount: string; charges: string; chargesVat: string; lines: LineForm[];
@@ -108,7 +108,7 @@ export default function PurchasesPage() {
           lines: inv.lines!.map((l) => {
             const item = items.find((x) => x.id === l.itemId);
             const isPurchase = !!item?.purchaseUnit && l.unit === item.purchaseUnit;
-            return { itemId: l.itemId, unit: isPurchase ? 'PURCHASE' : 'BASE', quantity: String(Number(l.quantity)), price: (Number(l.unitPrice) / 100).toString(), discount: l.lineDiscount ? halalasToSar(l.lineDiscount) : '', taxRateBp: l.taxRateBp };
+            return { itemId: l.itemId, unit: isPurchase ? 'PURCHASE' : 'BASE', quantity: String(Number(l.quantity)), price: (Number(l.unitPrice) / 100).toString(), discount: l.lineDiscount ? halalasToSar(l.lineDiscount) : '', taxRateBp: l.taxRateBp, expiry: (l as { expiryDate?: string | null }).expiryDate?.slice(0, 10) ?? '' };
           }),
         });
       } else setView(inv);
@@ -123,7 +123,7 @@ export default function PurchasesPage() {
       date: f.date, notes: f.notes || undefined,
       discount: h(f.discount), otherCharges: h(f.charges), chargesVat: h(f.chargesVat),
       lines: f.lines.filter((l) => l.itemId && Number(l.quantity) > 0).map((l) => ({
-        itemId: l.itemId, unit: l.unit, quantity: l.quantity, unitPrice: sarToHalalas(l.price || '0'), lineDiscount: h(l.discount), taxRateBp: l.taxRateBp,
+        itemId: l.itemId, unit: l.unit, quantity: l.quantity, unitPrice: sarToHalalas(l.price || '0'), lineDiscount: h(l.discount), taxRateBp: l.taxRateBp, expiryDate: l.expiry || undefined,
       })),
     };
   }
@@ -271,7 +271,13 @@ export default function PurchasesPage() {
                           <option value="BASE">{item?.baseUnit ?? '—'}</option>
                         </select>
                       </td>
-                      <td><input dir="ltr" className="narrow" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} /></td>
+                      <td>
+                        <input dir="ltr" className="narrow" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                        {item?.shelfLifeDays ? (
+                          <input type="date" className="narrow small" aria-label={`انتهاء ${item.name}`} title="تاريخ انتهاء الدفعة (اختياري؛ وإلا من صلاحية الصنف)"
+                            value={l.expiry ?? ''} onChange={(e) => setLine(i, { expiry: e.target.value })} />
+                        ) : null}
+                      </td>
                       <td><input dir="ltr" className="narrow" inputMode="decimal" value={l.price} placeholder="ر.س" onChange={(e) => setLine(i, { price: e.target.value })} /></td>
                       <td><input dir="ltr" className="narrow" inputMode="decimal" value={l.discount} placeholder="ر.س" onChange={(e) => setLine(i, { discount: e.target.value })} /></td>
                       <td className="calc">{sar(pv.lines[i].net)}</td>

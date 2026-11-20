@@ -369,8 +369,9 @@ export class OrgAdminController {
     const country = await this.countryData(dto, existing, { countryCode, timezone, taxRateBp });
     // المستودع الذي يورّد للفرع: مستودع أو مصنع من المنشأة نفسها
     if (supplySourceId) {
-      const src = await this.prisma.branch.findFirst({ where: { id: supplySourceId, companyId: a.companyId }, select: { id: true, locationType: true } });
-      if (!src || src.locationType === 'STORE' || src.id === existing?.id) throw new BadRequestException('اختر مستودعًا أو مصنعًا يورّد لهذا الفرع');
+      const src = await this.prisma.branch.findFirst({ where: { id: supplySourceId, companyId: a.companyId }, select: { id: true, ownership: true } });
+      // المصدر مستودع أو مصنع، أو فرع مملوك بمطبخ مركزي يحضّر لغيره؛ فرع الامتياز لا يورّد
+      if (!src || src.id === existing?.id || src.ownership === 'FRANCHISE') throw new BadRequestException('اختر مستودعًا أو فرعًا مملوكًا يورّد لهذا الفرع');
     }
     return {
       ...rest,

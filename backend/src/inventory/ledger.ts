@@ -36,6 +36,8 @@ export interface MoveInput {
   refLineId?: string;
   userId?: string | null;
   note?: string;
+  /** انتهاء دفعة الوارد إن عُرف */
+  expiryDate?: Date | null;
 }
 
 /** نتيجة الحركة بمبالغ صحيحة (هللة) جاهزة للقيد */
@@ -112,6 +114,7 @@ export async function move(
       refLineId: m.refLineId,
       note: m.note,
       userId: m.userId ?? undefined,
+      expiryDate: m.expiryDate ?? undefined,
     },
   });
   return { inventory, variance, counterpart, unitCost: a.unitCost, quantity: a.quantity };

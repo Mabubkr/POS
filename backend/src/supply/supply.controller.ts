@@ -283,6 +283,15 @@ export class SupplyController {
     return this.supply.compliance(actor(a), start, end);
   }
 
+  /** الدفعات المنتهية والقريبة من الانتهاء في موقع (افتراضيًا خلال 7 أيام) */
+  @RequirePermission('supply.issue', 'supply.receive', 'supply.request', 'supply.settings')
+  @Get('expiring/:branchId')
+  expiring(@CurrentAdmin() a: AdminContext, @Param('branchId', ParseUUIDPipe) branchId: string, @Query('days') days?: string) {
+    const d = days === undefined ? 7 : Number(days);
+    if (!Number.isInteger(d) || d < 0 || d > 365) throw new BadRequestException('عدد الأيام بين 0 و365');
+    return this.supply.expiring(actor(a), branchId, d);
+  }
+
     // ───── الطلبات ─────
 
   @RequirePermission('supply.request')

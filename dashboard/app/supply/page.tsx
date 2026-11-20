@@ -279,7 +279,14 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
                   <td>{l.name}</td>
                   <td className="small">{p(l.requestedQty)}{l.suggestedQty && Number(l.suggestedQty) !== Number(l.requestedQty) && <div className="muted">المقترح {p(l.suggestedQty)}</div>}</td>
                   {(r.stages.review || r.stages.approve) && <td className="small">{p(l.approvedQty)}</td>}
-                  <td className="small">{p(l.issuedQty)}</td>
+                  <td className="small">{p(l.issuedQty)}
+                    {(l.issueLots ?? l.pickLots)?.length ? (
+                      <div className="muted" title={l.issueLots ? 'الدفعات المصروفة' : 'اصرف بالأقرب انتهاءً'}>
+                        {l.issueLots ? 'دفعات: ' : 'اصرف: '}
+                        {(l.issueLots ?? l.pickLots)!.map((x) => `${p(x.qty)} ${x.expiryDate ? `ينتهي ${x.expiryDate}` : 'بلا تاريخ'}`).join('، ')}
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="small">{p(l.receivedQty)}{l.shortReason && <div className="neg">{l.shortReason}</div>}</td>
                   {franchise && <td className="small">{l.unitPrice ? `${(Number(l.unitPrice) / 100).toFixed(4)} / ${l.baseUnit}` : '—'}{l.lineAmount ? <div>{sar(l.lineAmount)}</div> : null}</td>}
                   {editable && (

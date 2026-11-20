@@ -14,7 +14,7 @@ export interface InvoiceInput {
   otherCharges?: number;
   chargesVat?: number;
   notes?: string;
-  lines: { itemId: string; quantity: string; unit: 'BASE' | 'PURCHASE'; unitPrice: string; lineDiscount?: number; taxRateBp?: number; poLineId?: string | null }[];
+  lines: { itemId: string; quantity: string; unit: 'BASE' | 'PURCHASE'; unitPrice: string; lineDiscount?: number; taxRateBp?: number; poLineId?: string | null; expiryDate?: string | null }[];
 }
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
@@ -44,6 +44,7 @@ export class PurchasesService {
         lineDiscount: l.lineDiscount ?? 0,
         taxRateBp: l.taxRateBp ?? 1500,
         poLineId: l.poLineId || null,
+        expiryDate: l.expiryDate ? new Date(`${l.expiryDate.slice(0, 10)}T00:00:00Z`) : null,
       };
     });
     await this.checkPoLines(companyId, input.branchId, raw);
@@ -69,6 +70,7 @@ export class PurchasesService {
       landedCost: calc.lines[i].landedCost,
       unitCost: calc.lines[i].unitCost.toFixed(6),
       poLineId: r.poLineId,
+      expiryDate: r.expiryDate,
     }));
     return { lines, subtotal: calc.subtotal, vatAmount: calc.vatAmount, total: calc.total };
   }
@@ -175,7 +177,7 @@ export class PurchasesService {
         }
         const p = (await move(
           tx,
-          { companyId, branchId: inv.branchId, itemId: l.itemId, type: 'PURCHASE', refType: 'PURCHASE_INVOICE', refId: inv.id, refLineId: l.id, userId },
+          { companyId, branchId: inv.branchId, itemId: l.itemId, type: 'PURCHASE', refType: 'PURCHASE_INVOICE', refId: inv.id, refLineId: l.id, userId, expiryDate: l.expiryDate },
           { kind: 'receive', qty: Fx.of(l.baseQty), unitCost: Fx.of(l.unitCost), exactCounterpart: l.landedCost },
         ))!;
         jl.push({ account: '1300', amount: p.inventory, branchId: inv.branchId, itemId: l.itemId });

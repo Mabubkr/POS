@@ -439,6 +439,9 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
               Text(l['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(tr(widget.fromSupplier ? 'المطلوب {0}' : 'المصروف {0}', [packLabel(_n(l['issuedQty']), l['baseUnit'], l['storageUnit'], _n(l['storageFactor']))]),
                   style: theme.textTheme.bodySmall),
+              // أقرب دفعة صُرفت: تاريخها يُسجّل لما يُستلم، فيُستهلك قبل غيره
+              if (firstExpiry(l) case final exp?)
+                Text(tr('أقرب انتهاء {0}', [exp]), style: theme.textTheme.bodySmall?.copyWith(color: Colors.orange.shade800)),
               const SizedBox(height: 6),
               Row(children: [
                 SizedBox(
@@ -472,4 +475,10 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       ],
     );
   }
+}
+
+/// أقرب تاريخ انتهاء بين الدفعات المصروفة لسطر
+String? firstExpiry(Map l) {
+  final dates = [for (final x in (l['issueLots'] as List?) ?? const []) (x as Map)['expiryDate'] as String?].whereType<String>().toList()..sort();
+  return dates.isEmpty ? null : dates.first;
 }

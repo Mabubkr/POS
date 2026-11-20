@@ -71,7 +71,7 @@ describe('التوريد للفروع', () => {
     await c.close();
   });
 
-  it('بيانات الفرع: المستودع المورّد يجب أن يكون مستودعًا', async () => {
+  it('بيانات الفرع: المورّد مستودع أو فرع مملوك، لا فرع امتياز', async () => {
     const bad = await call('PUT', `/admin/branches/${f.branchId}`, { name: 'الفرع الأول', supplySourceId: franchiseBranch }, O);
     assert.equal(bad.s, 400);
     const ok = await call('PUT', `/admin/branches/${f.branchId}`, { name: 'الفرع الأول', supplySourceId: warehouse }, O);

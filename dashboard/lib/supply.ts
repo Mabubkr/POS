@@ -42,7 +42,11 @@ export interface SupplyLine {
   id: string; itemId: string; name: string; baseUnit: string; storageUnit: string | null; storageFactor: string; shelfLifeDays: number | null;
   suggestedQty: string | null; requestedQty: string; approvedQty: string | null; issuedQty: string | null; receivedQty: string | null;
   unitPrice: string | null; issuedValue: number; lineAmount: number; shortReason: string | null; expiryDate: string | null;
+  /** قائمة التجهيز بالأقرب انتهاءً (قبل الصرف) والدفعات المصروفة فعلًا */
+  pickLots?: Lot[] | null; issueLots?: Lot[] | null;
 }
+
+export interface Lot { expiryDate: string | null; qty: string }
 
 export interface SupplyRequest extends Omit<SupplyRow, 'lines'> {
   note: string | null; rejectReason: string | null; handedTo: string | null; invoiceNumber: string | null;

@@ -58,6 +58,7 @@ class InvoiceLineDto {
   @IsOptional() @IsInt() @Min(0) lineDiscount?: number;
   @IsOptional() @IsInt() @Min(0) taxRateBp?: number;
   @IsOptional() @IsUUID() poLineId?: string;
+  @IsOptional() @IsDateString() expiryDate?: string;
 }
 
 class InvoiceDto {

@@ -466,9 +466,10 @@ export async function seedCoffeeDemo(
     lines: [{ itemId: idOf('بن إسبريسو'), unit: 'PURCHASE', quantity: '10', unitPrice: '9500', lineDiscount: 0, taxRateBp: 1500 }],
   });
 
-  // التوريد: العليا تحضّر وتورّد، والملقا (امتياز) تستلم منها بسيارتها بأسعار قائمة التوريد، وطلب ينتظر المراجعة
-  await prisma.branch.update({ where: { id: main.id }, data: { locationType: 'FACTORY' } });
+  // التوريد: العليا فرع بمطبخ مركزي يحضّر ويورّد، والملقا (امتياز) تستلم منها بسيارتها بأسعار قائمة التوريد، وطلب ينتظر المراجعة
   await prisma.branch.update({ where: { id: second.id }, data: { supplySourceId: main.id, deliveryMode: 'PICKUP' } });
+  // مستودع جدة: موقع مخزون لا يبيع، يظهر في تبويب «المستودعات والمصانع»
+  await prisma.branch.create({ data: { companyId: C, code: 'WH-JED', name: 'مستودع جدة', city: 'جدة', locationType: 'WAREHOUSE' } });
   const supply = new SupplyService(prisma);
   const costs = await prisma.stockLevel.findMany({ where: { branchId: main.id } });
   await supply.savePriceList(C, null, {

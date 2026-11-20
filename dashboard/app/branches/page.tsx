@@ -12,7 +12,7 @@ import { DELIVERY_MODE, LOCATION_TYPE } from '../../lib/supply';
 const CUTOFFS = [0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720];
 const cutoffText = (m: number) => (m === 0 ? '12:00 منتصف الليل' : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'صباحًا' : 'ظهرًا'}`);
 
-type Tab = 'branches' | 'regions' | 'franchisees';
+type Tab = 'branches' | 'sites' | 'regions' | 'franchisees';
 
 interface BranchForm {
   id?: string; code: string; codeLocked: boolean; name: string; nameEn: string; address: string; status: Branch['status'];
@@ -117,15 +117,19 @@ export default function BranchesPage() {
     return ids;
   }, [fRegion, regions]);
 
+  const isStore = (b: Branch) => (b.locationType ?? 'STORE') === 'STORE';
+  const stores = useMemo(() => list.filter(isStore), [list]);
+  const sites = useMemo(() => list.filter((b) => !isStore(b)), [list]);
+
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return list
+    return stores
       .filter((b) => !fRegion || (fRegion === '-' ? !b.regionId : !!b.regionId && regionScope!.has(b.regionId)))
       .filter((b) => !fOwn || b.ownership === fOwn)
       .filter((b) => !fStatus || b.status === fStatus)
       .filter((b) => words.every((w) => `${b.code ?? ''} ${b.name} ${b.nameEn ?? ''} ${b.city ?? ''} ${b.franchisee?.name ?? ''}`.toLowerCase().includes(w)))
       .sort((a, b) => (a.code ?? '~').localeCompare(b.code ?? '~') || a.name.localeCompare(b.name, 'ar'));
-  }, [list, q, fRegion, regionScope, fOwn, fStatus]);
+  }, [stores, q, fRegion, regionScope, fOwn, fStatus]);
 
   const countryName = (code: string) => countries.find((c) => c.code === code)?.nameAr ?? code;
   const formCountry = countries.find((c) => c.code === form?.countryCode);
@@ -224,13 +228,14 @@ export default function BranchesPage() {
       title="الفروع والأجهزة"
       actions={
         tab === 'branches' ? <button className="btn primary" onClick={() => { setError(null); setForm({ ...emptyBranch, regionId: fRegion && fRegion !== '-' ? fRegion : '' }); }}>+ فرع جديد</button>
+          : tab === 'sites' ? <button className="btn primary" onClick={() => { setError(null); setForm({ ...emptyBranch, locationType: 'WAREHOUSE' }); }}>+ مستودع أو مصنع</button>
           : tab === 'regions' ? <button className="btn primary" onClick={() => { setError(null); setRegionForm({ code: '', name: '', nameEn: '', parentId: '', level: 'REGION', sortOrder: '0', isActive: true }); }}>+ منطقة</button>
             : <button className="btn primary" onClick={() => { setError(null); setFrForm({ ...emptyFranchisee }); }}>+ شركة امتياز</button>
       }
     >
       <ErrorBox error={anyForm ? null : error} />
       <div className="tabs underline" role="tablist">
-        {([['branches', 'الفروع', list.length], ['regions', 'المناطق', regions.length], ['franchisees', 'شركات الامتياز', franchisees.length]] as const).map(([k, label, n]) => (
+        {([['branches', 'الفروع', stores.length], ['sites', 'المستودعات والمصانع', sites.length], ['regions', 'المناطق', regions.length], ['franchisees', 'شركات الامتياز', franchisees.length]] as const).map(([k, label, n]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>
             {label} <span className="muted small">({n})</span>
           </button>
@@ -255,7 +260,7 @@ export default function BranchesPage() {
               <option value="">كل الحالات</option>
               {Object.entries(BRANCH_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <span className="muted small">{shown.length} من {list.length}</span>
+            <span className="muted small">{shown.length} من {stores.length}</span>
           </div>
           <div className="card">
             <table>
@@ -271,7 +276,6 @@ export default function BranchesPage() {
                         <strong>{b.name}</strong>
                         <div className="muted small">{b.city ?? 'بدون مدينة'}</div>
                         {(b.countryCode ?? 'SA') !== 'SA' && <div className="small"><span className="badge">{countryName(b.countryCode!)} · {b.currency}</span></div>}
-                        {b.locationType && b.locationType !== 'STORE' && <div className="small"><span className="badge b-info">{LOCATION_TYPE[b.locationType]}</span></div>}
                         {(b.countryCode ?? 'SA') === 'SA' && !addressDone(b) && <div className="warn-text small">العنوان الوطني ناقص (مطلوب في الفاتورة)</div>}
                         {b.ownership === 'OWNED' && !b.costCenter && <div className="muted small">بلا مركز تكلفة</div>}
                       </td>
@@ -295,6 +299,38 @@ export default function BranchesPage() {
             </table>
           </div>
         </>
+      )}
+
+      {tab === 'sites' && (
+        <div className="card">
+          <p className="muted small" style={{ marginTop: 0 }}>
+            المستودعات والمصانع (المحامص والمطابخ المركزية) مواقع مخزون تورّد للفروع، ولا تبيع للعملاء. اختر لكل فرع مصدر توريده من شاشة الفرع.
+          </p>
+          <table>
+            <thead><tr><th>الكود</th><th>الموقع</th><th>النوع</th><th>يورّد لـ</th><th>الحالة</th><th></th></tr></thead>
+            <tbody>
+              {sites.map((b) => {
+                const served = stores.filter((x) => x.supplySourceId === b.id);
+                return (
+                  <tr key={b.id} className={b.status === 'CLOSED' ? 'dim' : ''}>
+                    <td dir="ltr" className="mono">{b.code ?? <span className="muted">—</span>}</td>
+                    <td><strong>{b.name}</strong><div className="muted small">{b.city ?? 'بدون مدينة'}</div></td>
+                    <td><span className="badge b-info">{LOCATION_TYPE[b.locationType!]}</span></td>
+                    <td className="small">{served.length ? `${served.length} فرع` : <span className="muted">لا فروع بعد</span>}
+                      {served.length > 0 && <div className="muted">{served.slice(0, 3).map((x) => x.name).join('، ')}{served.length > 3 ? '…' : ''}</div>}
+                    </td>
+                    <td>{statusBadge(b.status)}</td>
+                    <td className="row-actions">
+                      <button className="btn small" onClick={() => { setError(null); editBranch(b); }}>تعديل</button>
+                      <button className="btn ghost small" onClick={() => setDevicesOf(b.id)}>الأجهزة</button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!sites.length && <tr><td colSpan={6} className="muted">لا مستودعات بعد. أضف المستودع أو المحمصة، ثم اربط الفروع بها.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {tab === 'regions' && (
@@ -357,7 +393,9 @@ export default function BranchesPage() {
       )}
 
       {form && (
-        <Modal title={form.id ? `تعديل الفرع${form.code ? ` ${form.code}` : ''}` : 'فرع جديد'} onClose={() => setForm(null)}
+        <Modal title={form.locationType !== 'STORE'
+            ? (form.id ? `تعديل ${LOCATION_TYPE[form.locationType]}${form.code ? ` ${form.code}` : ''}` : `${LOCATION_TYPE[form.locationType]} جديد`)
+            : form.id ? `تعديل الفرع${form.code ? ` ${form.code}` : ''}` : 'فرع جديد'} onClose={() => setForm(null)}
           footer={<>
             <ErrorBox error={error} />
             <button className="btn" onClick={() => setForm(null)}>إلغاء</button>
@@ -377,7 +415,7 @@ export default function BranchesPage() {
             </div>
             {!form.codeLocked && <p className="muted small" style={{ margin: 0 }}>الكود لا يتغير بعد حفظه، وتحمله القيود والتقارير.</p>}
             <div className="row-2">
-              <label>اسم الفرع *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+              <label>{form.locationType === 'STORE' ? 'اسم الفرع' : 'الاسم'} *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
               <label>بالإنجليزية<input dir="ltr" value={form.nameEn} onChange={(e) => setForm({ ...form, nameEn: e.target.value })} /></label>
             </div>
             <label>المنطقة
@@ -387,6 +425,7 @@ export default function BranchesPage() {
               </select>
             </label>
 
+            {form.locationType === 'STORE' && <>
             <h3>الملكية</h3>
             {form.id && (
               <div className="warn-box small">
@@ -413,11 +452,12 @@ export default function BranchesPage() {
                 {!franchisees.length && <span className="warn-text small">أضف شركة الامتياز أولًا من تبويب «شركات الامتياز».</span>}
               </label>
             )}
+            </>}
 
             <h3>التوريد</h3>
             <div className="row-2">
               <label>نوع الموقع
-                <select value={form.locationType} onChange={(e) => setForm({ ...form, locationType: e.target.value })}>
+                <select value={form.locationType} onChange={(e) => setForm({ ...form, locationType: e.target.value, ...(e.target.value !== 'STORE' ? { ownership: 'OWNED' as const, franchiseeId: '' } : {}) })}>
                   {Object.entries(LOCATION_TYPE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </select>
               </label>
@@ -425,7 +465,12 @@ export default function BranchesPage() {
                 <label>يورّد له
                   <select value={form.supplySourceId} onChange={(e) => setForm({ ...form, supplySourceId: e.target.value })}>
                     <option value="">— لم يُحدَّد —</option>
-                    {list.filter((b) => b.locationType && b.locationType !== 'STORE' && b.id !== form.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    <optgroup label="المستودعات والمصانع">
+                      {sites.filter((b) => b.id !== form.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </optgroup>
+                    <optgroup label="فرع بمطبخ مركزي">
+                      {stores.filter((b) => b.id !== form.id && b.ownership === 'OWNED').map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </optgroup>
                   </select>
                 </label>
               )}
@@ -477,6 +522,7 @@ export default function BranchesPage() {
                 onChange={(e) => setForm({ ...form, postalCode: e.target.value.replace(/\D/g, '') })} /></label>
             </div>
 
+            {form.locationType === 'STORE' && <>
             <h3>يوم العمل</h3>
             <label>بداية يوم العمل لهذا الفرع
               <select value={form.dayCutoff} onChange={(e) => setForm({ ...form, dayCutoff: e.target.value })}>
@@ -485,16 +531,19 @@ export default function BranchesPage() {
               </select>
               <span className="muted small">للفروع التي تُغلق متأخرًا أو تعمل 24 ساعة. مبيعات ما بعد منتصف الليل وقبل هذا الوقت تُحسب لليوم السابق. التغيير يسري على الطلبات الجديدة.</span>
             </label>
+            </>}
 
             <h3>الربط المحاسبي</h3>
             <div className="row-2">
               <label>مركز التكلفة / الربحية{form.ownership === 'OWNED' ? ' (للمملوك)' : ''}<input dir="ltr" value={form.costCenter} onChange={(e) => setForm({ ...form, costCenter: e.target.value })} /></label>
               <label>المستودع<input dir="ltr" value={form.warehouseCode} onChange={(e) => setForm({ ...form, warehouseCode: e.target.value })} /></label>
             </div>
-            <div className="row-2">
-              <label>حساب صندوق الفرع<input dir="ltr" value={form.cashAccount} onChange={(e) => setForm({ ...form, cashAccount: e.target.value })} /></label>
-              <label>مزود أجهزة الشبكة<input value={form.paymentProvider} placeholder="جيديا، نيوليب…" onChange={(e) => setForm({ ...form, paymentProvider: e.target.value })} /></label>
-            </div>
+            {form.locationType === 'STORE' && (
+              <div className="row-2">
+                <label>حساب صندوق الفرع<input dir="ltr" value={form.cashAccount} onChange={(e) => setForm({ ...form, cashAccount: e.target.value })} /></label>
+                <label>مزود أجهزة الشبكة<input value={form.paymentProvider} placeholder="جيديا، نيوليب…" onChange={(e) => setForm({ ...form, paymentProvider: e.target.value })} /></label>
+              </div>
+            )}
           </div>
         </Modal>
       )}

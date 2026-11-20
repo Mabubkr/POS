@@ -3,6 +3,7 @@ import { Prisma, SupplyStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from '../inventory/fx';
 import { JLine, journal, move, nextNumber } from '../inventory/ledger';
+import { lotsOnHand, pickFefo } from '../inventory/lots';
 import { countryOf } from '../org/countries';
 import { afterReview, afterSubmit, flowOf, OPEN, SupplyFlow, waitingFor } from './flow';
 
@@ -232,6 +233,8 @@ export class SupplyService {
     ]);
     const who = (id: string | null) => users.find((u) => u.id === id)?.name ?? null;
     const flow = await this.flow(a.companyId);
+    // بانتظار الصرف: قائمة التجهيز بالأقرب انتهاءً من المستودع
+    const lots = r.status === 'APPROVED' ? await lotsOnHand(this.prisma, a.companyId, r.sourceId, r.lines.map((l) => l.itemId)) : null;
     return {
       ...r,
       waitingFor: waitingFor(r.status),
@@ -249,6 +252,7 @@ export class SupplyService {
           suggestedQty: l.suggestedQty?.toString() ?? null, requestedQty: l.requestedQty.toString(),
           approvedQty: l.approvedQty?.toString() ?? null, issuedQty: l.issuedQty?.toString() ?? null,
           receivedQty: l.receivedQty?.toString() ?? null, unitPrice: l.unitPrice?.toString() ?? null,
+          pickLots: lots ? pickFefo(lots.get(l.itemId) ?? [], Fx.of(l.approvedQty ?? l.requestedQty)) : null,
         };
       }),
     };
@@ -262,7 +266,7 @@ export class SupplyService {
     const sourceId = v.sourceId || branch.supplySourceId;
     if (!sourceId) throw new BadRequestException('حدد المستودع الذي يورّد لهذا الفرع في بيانات الفرع');
     const source = await this.branchOf(a.companyId, sourceId);
-    if (source.locationType === 'STORE' || source.id === branch.id) throw new BadRequestException('المورِّد يجب أن يكون مستودعًا أو مصنعًا');
+    if (source.id === branch.id || source.ownership === 'FRANCHISE') throw new BadRequestException('المورّد مستودع أو فرع مملوك غير الطالب');
     const lines = await this.cleanLines(a.companyId, v.lines);
     const flow = await this.flow(a.companyId);
     const stages = branch.ownership === 'FRANCHISE' ? flow.franchise : flow.owned;
@@ -365,11 +369,14 @@ export class SupplyService {
       const base = { companyId: r.companyId, refType: 'SUPPLY', refId: r.id, userId: a.userId ?? null };
       const jl: JLine[] = [];
       let cost = 0, net = 0, issuedAny = false;
+      // الصرف بالأقرب انتهاءً: الدفعات المتاحة في المستودع قبل الخصم
+      const lots = await lotsOnHand(tx, r.companyId, r.sourceId, lines.map((l) => l.itemId));
       for (const l of lines) {
         const given = v.lines?.find((x) => x.lineId === l.id);
         const qty = given ? Fx.of(given.issuedQty) : Fx.of(l.approvedQty ?? l.requestedQty);
         if (qty.isNeg()) throw new BadRequestException('كمية الصرف لا تكون سالبة');
         let value = 0, amount = 0;
+        const issueLots = qty.isPos() ? pickFefo(lots.get(l.itemId) ?? [], qty) : [];
         if (qty.isPos()) {
           issuedAny = true;
           const p = (await move(tx, { ...base, branchId: r.sourceId, itemId: l.itemId, refLineId: l.id, type: franchise ? 'SUPPLY_SALE' : 'TRANSFER_OUT' }, { kind: 'issueAvg', qty }))!;
@@ -383,7 +390,7 @@ export class SupplyService {
         }
         cost += value;
         net += amount;
-        await tx.supplyRequestLine.update({ where: { id: l.id }, data: { issuedQty: qty.toFixed(4), issuedValue: value, lineAmount: amount } });
+        await tx.supplyRequestLine.update({ where: { id: l.id }, data: { issuedQty: qty.toFixed(4), issuedValue: value, lineAmount: amount, issueLots: issueLots.length ? issueLots : Prisma.DbNull } });
       }
       if (!issuedAny) throw new BadRequestException('لا كمية للصرف');
       let invoice: { taxRateBp: number; netAmount: number; vatAmount: number; totalAmount: number; invoiceNumber: string } | null = null;
@@ -435,11 +442,17 @@ export class SupplyService {
         const short = got.cmp(issued) < 0;
         if (short && !given?.shortReason?.trim()) throw new BadRequestException('اكتب سبب النقص لكل صنف وصل أقل من المصروف');
         const share = (total: number) => (got.cmp(issued) === 0 ? total : got.mul(total).div(issued).round());
+        // الانتهاء: ما كتبه المستلم، وإلا أقرب دفعة صُرفت من المستودع، وإلا صلاحية الصنف من اليوم
+        const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
+        const sentLot = ((l.issueLots as { expiryDate: string | null }[] | null) ?? []).map((x) => x.expiryDate).filter((x): x is string => !!x).sort()[0];
+        const expiry = given?.expiryDate ? new Date(`${given.expiryDate.slice(0, 10)}T00:00:00Z`)
+          : sentLot ? new Date(`${sentLot}T00:00:00Z`)
+            : shelf ? new Date(now.getTime() + shelf * 86400_000) : null;
         if (got.isPos()) {
           const amount = franchise ? share(l.lineAmount) : share(l.issuedValue);
           const p = (await move(
             tx,
-            { ...base, branchId: r.branchId, itemId: l.itemId, refLineId: l.id, type: franchise ? 'SUPPLY_RECEIPT' : 'TRANSFER_IN' },
+            { ...base, branchId: r.branchId, itemId: l.itemId, refLineId: l.id, type: franchise ? 'SUPPLY_RECEIPT' : 'TRANSFER_IN', expiryDate: expiry },
             { kind: 'receive', qty: got, unitCost: Fx.of(amount).div(got), exactCounterpart: amount },
           ))!;
           if (!franchise) {
@@ -451,8 +464,6 @@ export class SupplyService {
           jl.push({ account: '5250', amount: l.issuedValue - share(l.issuedValue), branchId: r.branchId });
           jl.push({ account: '1310', amount: -l.issuedValue, branchId: r.sourceId });
         }
-        const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
-        const expiry = given?.expiryDate ? new Date(`${given.expiryDate.slice(0, 10)}T00:00:00Z`) : shelf ? new Date(now.getTime() + shelf * 86400_000) : null;
         await tx.supplyRequestLine.update({
           where: { id: l.id },
           data: { receivedQty: got.toFixed(4), shortReason: short ? given!.shortReason!.trim() : null, expiryDate: expiry },
@@ -596,6 +607,44 @@ export class SupplyService {
   private async checkItems(companyId: string, ids: string[]) {
     const n = await this.prisma.inventoryItem.count({ where: { companyId, id: { in: ids } } });
     if (n !== new Set(ids).size) throw new BadRequestException('صنف مخزون غير موجود');
+  }
+
+  // ═════════════ الصلاحية ═════════════
+
+  /**
+   * الدفعات القريبة من الانتهاء أو المنتهية في موقع: الكمية الباقية وقيمتها بمتوسط التكلفة.
+   * [days]: ما ينتهي خلال هذه الأيام (والمنتهي قبل اليوم).
+   */
+  async expiring(a: Actor, branchId: string, days: number) {
+    if (!inScope(a, branchId)) throw new ForbiddenException('الموقع خارج نطاقك');
+    await this.branchOf(a.companyId, branchId);
+    const lots = await lotsOnHand(this.prisma, a.companyId, branchId);
+    const ids = [...lots.keys()];
+    const [items, levels] = await Promise.all([
+      this.prisma.inventoryItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, baseUnit: true, storageUnit: true, storageFactor: true } }),
+      this.prisma.stockLevel.findMany({ where: { branchId, itemId: { in: ids } }, select: { itemId: true, quantity: true, value: true } }),
+    ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const limit = new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
+    const dayMs = 86400_000;
+    const rows = [];
+    let unknown = 0;
+    for (const [itemId, list] of lots) {
+      const i = items.find((x) => x.id === itemId);
+      const lv = levels.find((x) => x.itemId === itemId);
+      const avg = lv && Number(lv.quantity) > 0 ? Number(lv.value) / Number(lv.quantity) : 0;
+      for (const l of list) {
+        if (!l.expiryDate) { unknown++; continue; }
+        if (l.expiryDate > limit) continue;
+        rows.push({
+          itemId, name: i?.name ?? '', baseUnit: i?.baseUnit ?? '', storageUnit: i?.storageUnit ?? null, storageFactor: i?.storageFactor.toString() ?? '1',
+          expiryDate: l.expiryDate, qty: l.qty.toFixed(4), value: Math.round(Number(l.qty.toFixed(4)) * avg),
+          daysLeft: Math.round((Date.parse(l.expiryDate) - Date.parse(today)) / dayMs),
+        });
+      }
+    }
+    rows.sort((x, y) => x.expiryDate.localeCompare(y.expiryDate) || x.name.localeCompare(y.name, 'ar'));
+    return { branchId, days, rows, expiredValue: rows.filter((x) => x.daysLeft < 0).reduce((s, x) => s + x.value, 0), soonValue: rows.filter((x) => x.daysLeft >= 0).reduce((s, x) => s + x.value, 0), unknownLots: unknown };
   }
 
   private async branchOf(companyId: string, id: string) {

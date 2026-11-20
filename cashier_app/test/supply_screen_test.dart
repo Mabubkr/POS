@@ -59,7 +59,7 @@ class FakeSupplyApi extends ApiClient {
         'id': id,
         'number': 'SR-000007',
         'lines': [
-          {'id': 'l1', 'name': 'حليب', 'baseUnit': 'مل', 'storageUnit': 'كرتون', 'storageFactor': '1000', 'issuedQty': '2000'},
+          {'id': 'l1', 'name': 'حليب', 'baseUnit': 'مل', 'storageUnit': 'كرتون', 'storageFactor': '1000', 'issuedQty': '2000', 'issueLots': [{'expiryDate': '2026-11-30', 'qty': '1500'}, {'expiryDate': '2026-11-25', 'qty': '500'}]},
         ],
       };
 
@@ -120,6 +120,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'استلام'));
     await tester.pumpAndSettle();
 
+    expect(find.text('أقرب انتهاء 2026-11-25'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'المستلم'), '1500');
     await tester.pump();
     await tester.tap(find.text('تأكيد الاستلام'));

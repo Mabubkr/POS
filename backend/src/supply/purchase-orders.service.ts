@@ -192,24 +192,25 @@ export class PurchaseOrdersService {
         const diff = got.cmp(ordered) !== 0;
         if (diff && !g?.shortReason?.trim()) throw new BadRequestException('اكتب سبب الفرق لكل صنف وصل بغير الكمية المطلوبة');
         let value = 0;
+        const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
+        const expiry = g?.expiryDate ? day(g.expiryDate) : shelf ? new Date(now.getTime() + shelf * 86400_000) : null;
         if (got.isPos()) {
           value = Fx.of(l.unitPrice).mul(got).round();
           const p = (await move(
             tx,
-            { companyId: a.companyId, branchId, itemId: l.itemId, type: 'PURCHASE', refType: 'PO_RECEIPT', refId: o.id, refLineId: l.id, userId: a.userId ?? null },
+            { companyId: a.companyId, branchId, itemId: l.itemId, type: 'PURCHASE', refType: 'PO_RECEIPT', refId: o.id, refLineId: l.id, userId: a.userId ?? null, expiryDate: expiry },
             { kind: 'receive', qty: got, unitCost: got.isPos() ? Fx.of(value).div(got) : Fx.ZERO, exactCounterpart: value },
           ))!;
           jl.push({ account: '1300', amount: p.inventory, branchId, itemId: l.itemId });
           jl.push({ account: '5400', amount: p.variance, branchId, itemId: l.itemId });
           jl.push({ account: '2150', amount: -value, branchId, supplierId: o.supplierId });
         }
-        const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
         await tx.purchaseOrderLine.update({
           where: { id: l.id },
           data: {
             receivedQty: got.toFixed(4), receivedValue: value, receivedAt: now, receivedById: a.userId ?? null,
             shortReason: diff ? g!.shortReason!.trim() : null,
-            expiryDate: g?.expiryDate ? day(g.expiryDate) : shelf ? new Date(now.getTime() + shelf * 86400_000) : null,
+            expiryDate: expiry,
           },
         });
       }

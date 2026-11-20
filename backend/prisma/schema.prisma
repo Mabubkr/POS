@@ -929,6 +929,8 @@ model StockMovement {
   refLineId   String?      @db.Uuid
   note        String?
   userId      String?      @db.Uuid
+  // تاريخ انتهاء دفعة الوارد إن عُرف عند الاستلام؛ وإلا تُحسب من صلاحية الصنف وتاريخ الحركة
+  expiryDate  DateTime?    @db.Date
   createdAt   DateTime     @default(now())
 
   item        InventoryItem @relation(fields: [itemId], references: [id])
@@ -1078,6 +1080,7 @@ model PurchaseInvoiceLine {
   returnedBaseQty  Decimal @default(0) @db.Decimal(18, 4)
   /// سطر أمر شراء استُلم في الفرع قبل الفاتورة: لا يدخل المخزون مرة أخرى، ويُقفل «بضاعة بانتظار الفاتورة»
   poLineId         String? @db.Uuid
+  expiryDate       DateTime? @db.Date // انتهاء الدفعة المستلمة (اختياري)
 
   invoice          PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   returnLines      PurchaseReturnLine[]
@@ -1883,6 +1886,8 @@ model SupplyRequestLine {
   issuedValue  Int      @default(0)        // تكلفة المصروف
   lineAmount   Int      @default(0)        // قيمة السطر في فاتورة الامتياز قبل الضريبة
   shortReason  String?  // سبب النقص عند الاستلام
+  // الدفعات المصروفة من المستودع بالأقرب انتهاءً: [{expiryDate, qty}]
+  issueLots    Json?
   expiryDate   DateTime? @db.Date
 
   request      SupplyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
