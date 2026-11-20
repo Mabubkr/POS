@@ -22,6 +22,24 @@ workflows:
       - name: Build (unsigned)
         script: cd cashier_app && flutter build ios --release --no-codesign --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
 
+  # معاينة في المتصفح بلا حساب Apple: نسخة للمحاكي تُفتح بزر Quick Launch بجانب Runner.app في صفحة البناء.
+  # تتطلب تفعيل App Preview في Codemagic (القائمة الجانبية). من قائمة المحاكي: Change device ← iPad.
+  ios-preview:
+    name: iPad preview in browser (simulator)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Dependencies
+        script: cd cashier_app && flutter pub get
+      - name: Build for simulator
+        script: cd cashier_app && flutter build ios --simulator --debug --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
+    artifacts:
+      - cashier_app/build/ios/iphonesimulator/Runner.app
+
   ios-testflight:
     name: iPad → TestFlight
     instance_type: mac_mini_m2
