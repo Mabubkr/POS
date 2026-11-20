@@ -21,7 +21,7 @@ echo [1/3] Building cashier %APPVER% (release)...
 cd cashier_app
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update-cashier-icon.ps1"
 call flutter pub get > "%~dp0cashier-log.txt" 2>&1
-call flutter build windows --release --dart-define=SERVER_URL=%SERVER_URL% >> "%~dp0cashier-log.txt" 2>&1
+call flutter build windows --release --no-tree-shake-icons --dart-define=SERVER_URL=%SERVER_URL% >> "%~dp0cashier-log.txt" 2>&1
 if errorlevel 1 (
   type "%~dp0cashier-log.txt"
   echo BUILD FAILED - tell Claude to read cashier-log.txt

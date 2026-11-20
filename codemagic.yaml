@@ -20,7 +20,7 @@ workflows:
       - name: Analyze
         script: cd cashier_app && flutter analyze lib --no-fatal-infos --no-fatal-warnings
       - name: Build (unsigned)
-        script: cd cashier_app && flutter build ios --release --no-codesign --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
+        script: cd cashier_app && flutter build ios --release --no-codesign --no-tree-shake-icons --dart-define=SERVER_URL=https://pos-dili.onrender.com/api/v1
 
   # معاينة في المتصفح بلا حساب Apple: نسخة للمحاكي تُفتح بزر Quick Launch بجانب Runner.app في صفحة البناء.
   # تتطلب تفعيل App Preview في Codemagic (القائمة الجانبية). أجهزتها آيفون فقط؛ للآيباد ارفع zimam-cashier-simulator.zip إلى appetize.io/upload.
@@ -68,7 +68,7 @@ workflows:
         script: |
           cd cashier_app
           VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
-          flutter build ipa --release \
+          flutter build ipa --release --no-tree-shake-icons \
             --build-number="$PROJECT_BUILD_NUMBER" \
             --dart-define=SERVER_URL="$SERVER_URL" \
             --dart-define=APP_VERSION="$VERSION ($PROJECT_BUILD_NUMBER)" \

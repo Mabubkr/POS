@@ -18,7 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update-cashier-icon.ps
 call flutter pub get
 echo Building (errors are saved to cashier-log.txt)...
 rem Release build: starts in seconds, unlike debug mode
-call flutter build windows --release > "%~dp0cashier-log.txt" 2>&1
+call flutter build windows --release --no-tree-shake-icons > "%~dp0cashier-log.txt" 2>&1
 if errorlevel 1 (
   type "%~dp0cashier-log.txt"
   echo.

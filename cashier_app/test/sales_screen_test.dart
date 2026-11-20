@@ -63,9 +63,9 @@ void ignoreTextOverflow() {
 }
 
 /// يفتح شاشة البيع بوردية نقدها الافتتاحي 500 ريال
-Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false, Map<String, String> kv = const {}}) async {
+Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false, Map<String, String> kv = const {}, Size size = const Size(1400, 900)}) async {
   ignoreTextOverflow();
-  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final db = FakeDb()..kv.addAll(kv);
@@ -263,6 +263,20 @@ void main() {
     await tapText(tester, 'نقدًا');
     expect(find.text('رقم الجوال غير صحيح (مثال: 0501234567)'), findsOneWidget);
     expect(db.orders, isEmpty);
+  });
+
+  testWidgets('نافذة ضيقة (آيباد): الأدوات الثانوية في «المزيد» ولا يُفقد منها شيء', (tester) async {
+    await openSales(tester, size: const Size(1050, 800));
+    expect(find.byTooltip('جهاز الشبكة'), findsNothing);
+    expect(find.byTooltip('إغلاق الوردية'), findsOneWidget);
+    await tester.tap(find.byTooltip('المزيد'));
+    await tester.pumpAndSettle();
+    for (final t in ['حركة نقد: إيداع، مصروف نثري، فكة', 'جهاز الشبكة', 'إعدادات الطابعة']) {
+      expect(find.text(t), findsOneWidget, reason: t);
+    }
+    await tester.tap(find.text('حركة نقد: إيداع، مصروف نثري، فكة'));
+    await tester.pumpAndSettle();
+    expect(find.text('المتوقع في الدرج الآن: 500.00 ر.س'), findsOneWidget);
   });
 
   testWidgets('حركة نقد: الإخراج بأكثر من المتوقع في الدرج مرفوض، والصحيح يُسجَّل وينقص المتوقع', (tester) async {

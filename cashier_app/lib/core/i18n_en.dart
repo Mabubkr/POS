@@ -138,6 +138,7 @@ const enStrings = <String, String>{
   'النقد المتوقع في الدرج: {0}': 'Expected cash in drawer: {0}',
   'النقد المعدود فعليًا (ريال) — اتركه فارغًا إن لم يُعدّ': 'Counted cash (SAR) — leave empty if not counted',
   'إغلاق الوردية': 'Close shift',
+  'المزيد': 'More',
   'تبديل الكاشير — الوردية تبقى مفتوحة': 'Switch cashier — the shift stays open',
   'فتح الوردية': 'Open shift',
   'النقد الافتتاحي في الدرج (ريال)': 'Opening cash in drawer (SAR)',

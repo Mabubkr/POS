@@ -650,19 +650,26 @@ class _SalesScreenState extends State<SalesScreen> {
               builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
             )),
           ),
-          if (widget.user.can(Perm.supplyRequest) || widget.user.can(Perm.supplyReceive))
-            IconButton(
-              tooltip: tr('التوريد من المستودع'),
-              icon: const Icon(Icons.local_shipping_outlined),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: widget.user))),
-            ),
-          IconButton(
-            tooltip: tr('حركة نقد: إيداع، مصروف نثري، فكة'),
-            icon: const Icon(Icons.currency_exchange),
-            onPressed: _cashMove,
-          ),
-          // يظهر فقط عند تفعيل الربط المباشر؛ برتقالي حتى يُربط الجهاز
-          // م8: أحمر عند انتهاء الشهادة أو قربه الشديد، وبرتقالي قبل 30 يومًا
+          // على الشاشات الضيقة (آيباد عمودي، نافذة صغيرة) تُجمع الأدوات الثانوية في «المزيد»
+          // حتى لا يُقص منها شيء؛ حالة الهيئة تبقى ظاهرة لأنها تنبيه
+          if (_compactBar(context))
+            PopupMenuButton<VoidCallback>(
+              tooltip: tr('المزيد'),
+              icon: Badge(
+                isLabelVisible: !_printer.configured,
+                backgroundColor: Colors.orange,
+                smallSize: 8,
+                child: const Icon(Icons.more_vert),
+              ),
+              onSelected: (fn) => fn(),
+              itemBuilder: (_) => [
+                for (final a in _toolActions())
+                  PopupMenuItem(value: a.onTap, child: ListTile(leading: Icon(a.icon, color: a.color), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
+              ],
+            )
+          else
+            for (final a in _toolActions())
+              IconButton(tooltip: a.label, icon: Icon(a.icon, color: a.color), onPressed: a.onTap),
           if (_zatca?.enabled == true)
             IconButton(
               tooltip: _zatca!.certLevel != null
@@ -677,16 +684,6 @@ class _SalesScreenState extends State<SalesScreen> {
                   }),
               onPressed: _zatcaLink,
             ),
-          IconButton(
-            tooltip: tr('جهاز الشبكة'),
-            icon: Icon(Icons.contactless, color: _terminal == null ? null : Colors.green.shade700),
-            onPressed: _terminalSetup,
-          ),
-          IconButton(
-            tooltip: tr('إعدادات الطابعة'),
-            icon: Icon(Icons.print, color: _printer.configured ? null : Colors.orange),
-            onPressed: _printerSettings,
-          ),
           IconButton(
             tooltip: tr('إغلاق الوردية'),
             icon: const Icon(Icons.lock_clock),
@@ -703,6 +700,23 @@ class _SalesScreenState extends State<SalesScreen> {
             ]),
     );
   }
+
+  /// شريط الأدوات المختصر تحت 1200 بكسل
+  bool _compactBar(BuildContext context) => MediaQuery.sizeOf(context).width < 1200;
+
+  /// أدوات الشريط الثانوية بترتيب ثابت
+  List<({IconData icon, String label, Color? color, VoidCallback onTap})> _toolActions() => [
+        if (widget.user.can(Perm.supplyRequest) || widget.user.can(Perm.supplyReceive))
+          (
+            icon: Icons.local_shipping_outlined,
+            label: tr('التوريد من المستودع'),
+            color: null,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: widget.user))),
+          ),
+        (icon: Icons.currency_exchange, label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
+        (icon: Icons.contactless, label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade700, onTap: _terminalSetup),
+        (icon: Icons.print, label: tr('إعدادات الطابعة'), color: _printer.configured ? null : Colors.orange, onTap: _printerSettings),
+      ];
 
   /// setState للعرض في sales/sales_view.dart (setState محمي لا يُستدعى من extension)
   void _update(VoidCallback fn) => setState(fn);
