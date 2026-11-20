@@ -2,7 +2,8 @@
 title POS Backend
 cd /d "%~dp0backend"
 echo Applying database updates (if any)...
-call npx prisma migrate dev --name update
+rem deploy applies committed migrations only (dev generated an empty 'update' migration on every start)
+call npx prisma migrate deploy
 if errorlevel 1 (
   echo.
   echo DATABASE UPDATE FAILED - make sure no other backend window is open, then try again.
