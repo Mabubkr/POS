@@ -13,6 +13,8 @@ class Perm {
   static const shiftReport = 'reports.x';
   static const cashMove = 'shift.cash';
   static const zatcaManage = 'zatca.manage';
+  static const supplyRequest = 'supply.request';
+  static const supplyReceive = 'supply.receive';
 }
 
 /// يتحقق أن العملية مسموحة:

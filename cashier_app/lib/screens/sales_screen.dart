@@ -15,6 +15,7 @@ import '../payments/terminal.dart';
 import 'terminal_settings_dialog.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
+import 'supply_screen.dart';
 import 'shift_summary.dart';
 import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
@@ -649,6 +650,12 @@ class _SalesScreenState extends State<SalesScreen> {
               builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
             )),
           ),
+          if (widget.user.can(Perm.supplyRequest) || widget.user.can(Perm.supplyReceive))
+            IconButton(
+              tooltip: tr('التوريد من المستودع'),
+              icon: const Icon(Icons.local_shipping_outlined),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: widget.user))),
+            ),
           IconButton(
             tooltip: tr('حركة نقد: إيداع، مصروف نثري، فكة'),
             icon: const Icon(Icons.currency_exchange),

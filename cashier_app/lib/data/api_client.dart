@@ -97,6 +97,35 @@ class ApiClient {
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
 
+  // ───── التوريد من المستودع ─────
+
+  /// الطلب المقترح والطلبات المفتوحة لهذا الفرع
+  Future<Map<String, dynamic>> supplyOverview() async {
+    final r = await http.get(_u('/sync/supply'), headers: _headers).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  Future<Map<String, dynamic>> supplyRequest(String id) async {
+    final r = await http.get(_u('/sync/supply/requests/$id'), headers: _headers).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  /// إرسال طلب توريد باسم موظف يملك الصلاحية
+  Future<Map<String, dynamic>> supplyCreate(Map<String, dynamic> body) async {
+    final r = await http.post(_u('/sync/supply/requests'), headers: _headers, body: jsonEncode(body)).timeout(_timeout);
+    if (r.statusCode != 201 && r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  /// استلام ما وصل فعلًا من طلب مصروف
+  Future<Map<String, dynamic>> supplyReceive(String id, Map<String, dynamic> body) async {
+    final r = await http.post(_u('/sync/supply/requests/$id/receive'), headers: _headers, body: jsonEncode(body)).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
   /// أخطاء التطبيق (لفريق الدعم)
   Future<void> postErrors(List<Map<String, String>> errors, String version) async {
     final r = await http
