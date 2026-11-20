@@ -466,6 +466,70 @@ export class SupplyService {
     return this.get(a, id);
   }
 
+  // ═════════════ التزام الامتياز ═════════════
+
+  /**
+   * لكل فرع امتياز ومادة إلزامية: ما استهلكه نظريًا من مبيعات كاشيره (المبيعات × الوصفات)،
+   * مقابل ما كان عنده في أول الفترة وما استلمه من المنشأة خلالها.
+   * الاستهلاك فوق المتاح يعني شراءً من خارج المنشأة. يُقيَّم بسعر التوريد الساري.
+   */
+  async compliance(a: Actor, from: Date, to: Date) {
+    const branches = await this.prisma.branch.findMany({
+      where: { companyId: a.companyId, ownership: 'FRANCHISE', ...(a.branchIds ? { id: { in: a.branchIds } } : {}) },
+      select: { id: true, name: true, franchiseeId: true, franchisee: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const items = await this.prisma.inventoryItem.findMany({
+      where: { companyId: a.companyId, franchisePolicy: 'MANDATORY', supplyMode: 'WAREHOUSE' },
+      select: { id: true, name: true, baseUnit: true, storageUnit: true, storageFactor: true },
+    });
+    if (!branches.length || !items.length) return { from, to, branches: [] };
+    const bIds = branches.map((b) => b.id), iIds = items.map((i) => i.id);
+    const [used, supplied, opening] = await Promise.all([
+      this.prisma.$queryRaw<{ branchId: string; itemId: string; qty: string }[]>`
+        SELECT "branchId"::text, "itemId"::text, (-SUM("quantity"))::text AS qty FROM "StockMovement"
+        WHERE "branchId" = ANY(${bIds}::uuid[]) AND "itemId" = ANY(${iIds}::uuid[])
+          AND "type" IN ('SALE', 'SALE_REVERSAL') AND "createdAt" >= ${from} AND "createdAt" < ${to}
+        GROUP BY 1, 2`,
+      this.prisma.$queryRaw<{ branchId: string; itemId: string; qty: string }[]>`
+        SELECT r."branchId"::text, l."itemId"::text, SUM(COALESCE(l."receivedQty", l."issuedQty"))::text AS qty
+        FROM "SupplyRequestLine" l JOIN "SupplyRequest" r ON r.id = l."requestId"
+        WHERE r."branchId" = ANY(${bIds}::uuid[]) AND l."itemId" = ANY(${iIds}::uuid[])
+          AND r.status IN ('ISSUED', 'RECEIVED') AND r."issuedAt" >= ${from} AND r."issuedAt" < ${to}
+        GROUP BY 1, 2`,
+      this.prisma.$queryRaw<{ branchId: string; itemId: string; qty: string }[]>`
+        SELECT DISTINCT ON ("branchId", "itemId") "branchId"::text, "itemId"::text, "qtyAfter"::text AS qty FROM "StockMovement"
+        WHERE "branchId" = ANY(${bIds}::uuid[]) AND "itemId" = ANY(${iIds}::uuid[]) AND "createdAt" < ${from}
+        ORDER BY "branchId", "itemId", "createdAt" DESC`,
+    ]);
+    const get = (rows: { branchId: string; itemId: string; qty: string }[], b: string, i: string) =>
+      Fx.of(rows.find((r) => r.branchId === b && r.itemId === i)?.qty ?? 0);
+    const out = [];
+    for (const b of branches) {
+      const prices = await this.pricesFor(this.prisma, a.companyId, b.franchiseeId, iIds, to);
+      const lines = items.map((i) => {
+        const consumed = get(used, b.id, i.id);
+        const got = get(supplied, b.id, i.id);
+        const open = Fx.ZERO.max(get(opening, b.id, i.id));
+        const gap = Fx.ZERO.max(consumed.sub(got).sub(open));
+        const price = prices.get(i.id);
+        return {
+          itemId: i.id, name: i.name, baseUnit: i.baseUnit, storageUnit: i.storageUnit, storageFactor: i.storageFactor.toString(),
+          consumed: consumed.toFixed(4), supplied: got.toFixed(4), opening: open.toFixed(4), gap: gap.toFixed(4),
+          gapValue: price ? price.mul(gap).round() : null,
+          coverage: consumed.isPos() ? Math.min(100, Math.round(got.add(open).div(consumed).toNumber() * 100)) : null,
+        };
+      }).filter((l) => Fx.of(l.consumed).isPos() || Fx.of(l.supplied).isPos());
+      const gapValue = lines.reduce((s, l) => s + (l.gapValue ?? 0), 0);
+      out.push({
+        branchId: b.id, branchName: b.name, franchiseeId: b.franchiseeId, franchiseeName: b.franchisee?.name ?? '',
+        gapValue, gapItems: lines.filter((l) => Fx.of(l.gap).isPos()).length, lines,
+      });
+    }
+    out.sort((x, y) => y.gapValue - x.gapValue);
+    return { from, to, branches: out };
+  }
+
   // ═════════════ أدوات ═════════════
 
   private async load(a: Actor, id: string, side: 'branch' | 'any') {

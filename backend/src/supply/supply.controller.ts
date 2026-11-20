@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { SupplyStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
@@ -166,7 +166,18 @@ export class SupplyController {
     return this.supply.savePriceList(a.companyId, id, dto);
   }
 
-  // ───── الطلبات ─────
+  /** التزام فروع الامتياز بالشراء من المنشأة: الاستهلاك النظري مقابل المتاح من توريدها */
+  @RequirePermission('franchise.fees', 'supply.settings')
+  @Get('compliance')
+  compliance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string) {
+    const end = to ? new Date(`${to.slice(0, 10)}T00:00:00Z`) : new Date();
+    const start = from ? new Date(`${from.slice(0, 10)}T00:00:00Z`) : new Date(end.getTime() - 30 * 86400_000);
+    if (to) end.setUTCDate(end.getUTCDate() + 1);
+    if (!(start < end)) throw new BadRequestException('فترة غير صحيحة');
+    return this.supply.compliance(actor(a), start, end);
+  }
+
+    // ───── الطلبات ─────
 
   @RequirePermission('supply.request')
   @Get('suggest/:branchId')

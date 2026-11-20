@@ -44,6 +44,7 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
   { key: 'supply', label: 'التوريد للفروع', icon: 'moves', items: [
     { href: '/supply', label: 'طلبات التوريد', perm: ['supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive'], feature: 'inventory' },
+    { href: '/supply/compliance', label: 'التزام الامتياز', perm: ['franchise.fees', 'supply.settings'], feature: 'inventory' },
     { href: '/supply/settings', label: 'إعدادات التوريد', perm: ['supply.settings'], feature: 'inventory' },
   ] },
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [

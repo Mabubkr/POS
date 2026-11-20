@@ -159,6 +159,23 @@ describe('التوريد للفروع', () => {
     assert.deepEqual(await level(cups, franchiseBranch), { qty: 80, value: 2400 }, 'رصيد الامتياز بسعر التوريد');
   });
 
+  it('التزام الامتياز: كاشير الفرع باع ما يستهلك 150 كوبًا ولم يستلم من المنشأة إلا 80', async () => {
+    // استهلاك الوصفات من مبيعات كاشير فرع الامتياز
+    await c.prisma.stockMovement.create({
+      data: {
+        companyId: f.companyId, branchId: franchiseBranch, itemId: cups, type: 'SALE', quantity: '-150', unitCost: '30', value: '-4500',
+        qtyAfter: '-70', valueAfter: '-2100', refType: 'ORDER', refId: randomUUID(),
+      },
+    });
+    const r = await call('GET', '/admin/supply/compliance', undefined, O);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    const b = r.j.branches.find((x: { branchId: string }) => x.branchId === franchiseBranch);
+    const l = b.lines.find((x: { itemId: string }) => x.itemId === cups);
+    assert.deepEqual([Number(l.consumed), Number(l.supplied), Number(l.gap), l.gapValue, l.coverage], [150, 80, 70, 2100, 53]);
+    assert.deepEqual([b.gapValue, b.gapItems], [2100, 1]);
+    assert.ok(!r.j.branches.some((x: { branchId: string }) => x.branchId === f.branchId), 'الفروع المملوكة خارج التقرير');
+  });
+
   it('المراحل تُضبط من الإعدادات، ونطاق الفرع لا يصرف من المستودع، والكاشير يحتاج الصلاحية', async () => {
     const flow = await call('PUT', '/admin/supply/flow', { owned: { review: false, approve: true }, franchise: { review: true, approve: true }, coverDays: { owned: 2, franchise: 30 } }, O);
     assert.equal(flow.s, 200, JSON.stringify(flow.j));
