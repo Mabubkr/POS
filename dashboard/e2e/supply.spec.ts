@@ -99,4 +99,26 @@ test.describe('التوريد للفروع', () => {
     await page.getByLabel('ينتهي خلال').selectOption('60');
     await expect(page.locator('.kpi-label').filter({ hasText: 'ينتهي خلال 60 يوم' })).toBeVisible();
   });
+
+  test('رحلات التوزيع: السيارة في الإعدادات، والمخطِّط يعرض المستودع والسيارة، ورابط سائق خاطئ يُرفض', async ({ page }) => {
+    await page.goto('/supply/settings');
+    await page.getByRole('button', { name: 'سيارات التوزيع' }).click();
+    await expect(page.getByRole('cell', { name: 'سيارة التوزيع 1' })).toBeVisible();
+    await page.getByRole('button', { name: '+ سيارة' }).click();
+    const v = page.getByRole('dialog', { name: 'سيارة جديدة' });
+    await v.getByLabel('الاسم *').fill('ناقل خارجي');
+    await v.getByRole('button', { name: 'حفظ' }).click();
+    await expect(page.getByRole('cell', { name: 'ناقل خارجي' })).toBeVisible();
+
+    await page.goto('/supply/trips');
+    await expect(page.getByText('لا رحلات في هذا اليوم')).toBeVisible();
+    await page.getByRole('button', { name: '+ رحلة' }).click();
+    const plan = page.getByRole('dialog', { name: 'رحلة جديدة' });
+    await expect(plan.getByLabel('من (المستودع)').locator('option', { hasText: 'فرع العليا' })).toHaveCount(1);
+    await expect(plan.getByLabel('السيارة').locator('option', { hasText: 'ناقل خارجي' })).toHaveCount(1);
+    await expect(plan.getByRole('button', { name: 'حفظ الرحلة' })).toBeDisabled();
+
+    await page.goto('/driver?t=not-a-real-token-at-all-xx');
+    await expect(page.getByText('رابط الرحلة غير صالح')).toBeVisible();
+  });
 });

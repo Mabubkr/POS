@@ -1049,3 +1049,6 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .steps-inline li::before { content: ''; position: absolute; inset-inline-start: 0; top: 0.45em; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--border); }
 .steps-inline li.done { color: var(--text); }
 .steps-inline li.done::before { background: var(--accent); border-color: var(--accent); }
+
+/* رحلات التوزيع */
+.trip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }

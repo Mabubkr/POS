@@ -1948,3 +1948,79 @@ model PurchaseOrderLine {
   @@index([orderId])
   @@index([branchId])
 }
+
+// ═════════════ رحلات التوزيع (المرحلة ب) ═════════════
+
+enum TripStatus {
+  PLANNED   // مخطَّطة: تُعدّل المحطات
+  DEPARTED  // خرجت: صُرفت طلباتها والسائق يسلّم
+  COMPLETED // كل المحطات سُلّمت أو تعذّرت
+  CANCELLED
+}
+
+enum StopStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+/// سيارة توزيع للمنشأة (أو ناقل خارجي باسمه)
+model Vehicle {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  plate     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  trips Trip[]
+
+  @@unique([companyId, name])
+}
+
+/// رحلة يومية من مستودع: محطات مرتبة، كل محطة طلب توريد لفرع
+model Trip {
+  id          String     @id @default(uuid()) @db.Uuid
+  companyId   String     @db.Uuid
+  number      String
+  date        DateTime   @db.Date
+  sourceId    String     @db.Uuid
+  vehicleId   String?    @db.Uuid
+  driverName  String?
+  driverPhone String?
+  status      TripStatus @default(PLANNED)
+  /// رابط السائق: يفتح صفحة الرحلة ويسجّل التسليم بلا حساب
+  driverToken String     @unique
+  notes       String?
+  createdById String?    @db.Uuid
+  departedAt  DateTime?
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+
+  vehicle Vehicle?   @relation(fields: [vehicleId], references: [id])
+  stops   TripStop[]
+
+  @@unique([companyId, number])
+  @@index([companyId, date])
+}
+
+model TripStop {
+  id          String     @id @default(uuid()) @db.Uuid
+  tripId      String     @db.Uuid
+  seq         Int
+  branchId    String     @db.Uuid
+  requestId   String     @db.Uuid
+  status      StopStatus @default(PENDING)
+  deliveredAt DateTime?
+  /// إثبات التسليم: من استلم في الفرع
+  receivedBy  String?
+  note        String?
+  failReason  String?
+  lat         Float?
+  lng         Float?
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+  @@index([requestId])
+}

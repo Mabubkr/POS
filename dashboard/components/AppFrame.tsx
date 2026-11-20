@@ -45,6 +45,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { key: 'supply', label: 'التوريد للفروع', icon: 'moves', items: [
     { href: '/supply', label: 'طلبات التوريد', perm: ['supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive'], feature: 'inventory' },
     { href: '/supply/purchase-orders', label: 'أوامر الشراء للفروع', perm: ['inventory.purchases', 'supply.receive', 'supply.request'], feature: 'purchasing' },
+    { href: '/supply/trips', label: 'رحلات التوزيع', perm: ['supply.issue'], feature: 'inventory' },
     { href: '/supply/expiry', label: 'الصلاحية والدفعات', perm: ['supply.issue', 'supply.receive', 'supply.request', 'supply.settings'], feature: 'inventory' },
     { href: '/supply/compliance', label: 'التزام الامتياز', perm: ['franchise.fees', 'supply.settings'], feature: 'inventory' },
     { href: '/supply/settings', label: 'إعدادات التوريد', perm: ['supply.settings'], feature: 'inventory' },
@@ -103,7 +104,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   const [authed, setAuthed] = useState<boolean | null>(null);
   useEffect(() => { setAuthed(!!getToken()); }, [path]);
   const landing = path === '/' && authed === false;
-  const bare = landing || path === '/login' || path === '/support-session' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m';
+  const bare = landing || path === '/login' || path === '/support-session' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m' || path === '/driver';
   // الصفحات العامة (التعريفية، الدخول، التجربة، إدارة المنصة) لا تحمل شعار أي شركة: أيقونة المتصفح لشعار الشركة داخل حسابها فقط
   useEffect(() => {
     if (!bare) return;

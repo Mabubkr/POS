@@ -470,6 +470,7 @@ export async function seedCoffeeDemo(
   await prisma.branch.update({ where: { id: second.id }, data: { supplySourceId: main.id, deliveryMode: 'PICKUP' } });
   // مستودع جدة: موقع مخزون لا يبيع، يظهر في تبويب «المستودعات والمصانع»
   await prisma.branch.create({ data: { companyId: C, code: 'WH-JED', name: 'مستودع جدة', city: 'جدة', locationType: 'WAREHOUSE' } });
+  await prisma.vehicle.create({ data: { companyId: C, name: 'سيارة التوزيع 1', plate: 'ر س ع 4521' } });
   const supply = new SupplyService(prisma);
   const costs = await prisma.stockLevel.findMany({ where: { branchId: main.id } });
   await supply.savePriceList(C, null, {

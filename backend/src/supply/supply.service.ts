@@ -5,6 +5,7 @@ import { Fx } from '../inventory/fx';
 import { JLine, journal, move, nextNumber } from '../inventory/ledger';
 import { lotsOnHand, pickFefo } from '../inventory/lots';
 import { countryOf } from '../org/countries';
+import { stopDeliveredByReceipt } from './trip-stops';
 import { afterReview, afterSubmit, flowOf, OPEN, SupplyFlow, waitingFor } from './flow';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
@@ -474,6 +475,9 @@ export class SupplyService {
       }
       await tx.supplyRequest.update({ where: { id }, data: { status: 'RECEIVED', receivedAt: now, receivedById: a.userId ?? null } });
     }, TX);
+    // استلام الفرع إثبات تسليم لمحطته في الرحلة إن لم يسجّله السائق
+    const who = a.userId ? (await this.prisma.user.findUnique({ where: { id: a.userId }, select: { name: true } }))?.name : null;
+    await stopDeliveredByReceipt(this.prisma, id, who ?? 'الفرع').catch(() => undefined);
     return this.get(a, id);
   }
 

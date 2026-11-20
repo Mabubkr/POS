@@ -2,6 +2,7 @@ import { ArgumentsHost, Catch, HttpException, Logger } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { sendToSentry } from './sentry';
 
 export type ErrorSource = 'SERVER' | 'DASHBOARD' | 'CASHIER' | 'PLATFORM';
 
@@ -23,6 +24,8 @@ export async function recordError(prisma: PrismaService, e: {
     const signature = createHash('sha1')
       .update(`${e.source}|${message.replace(/\d+/g, '#')}|${path}|${e.companyId ?? ''}`)
       .digest('hex');
+    // نسخة لـ Sentry (على الخادم الفعلي): تنبيهات فورية ومتابعة خارج لوحة المنصة
+    sendToSentry({ source: e.source, message, detail: e.detail, path, companyId: e.companyId, version: e.version, signature });
     await prisma.errorLog.upsert({
       where: { signature },
       create: {
