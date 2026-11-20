@@ -57,6 +57,7 @@ class InvoiceLineDto {
   @IsNumberString() unitPrice: string; // هللة لكل وحدة مُدخلة، قبل الضريبة
   @IsOptional() @IsInt() @Min(0) lineDiscount?: number;
   @IsOptional() @IsInt() @Min(0) taxRateBp?: number;
+  @IsOptional() @IsUUID() poLineId?: string;
 }
 
 class InvoiceDto {

@@ -14,7 +14,7 @@ export interface InvoiceInput {
   otherCharges?: number;
   chargesVat?: number;
   notes?: string;
-  lines: { itemId: string; quantity: string; unit: 'BASE' | 'PURCHASE'; unitPrice: string; lineDiscount?: number; taxRateBp?: number }[];
+  lines: { itemId: string; quantity: string; unit: 'BASE' | 'PURCHASE'; unitPrice: string; lineDiscount?: number; taxRateBp?: number; poLineId?: string | null }[];
 }
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
@@ -43,8 +43,10 @@ export class PurchasesService {
         unitPrice: l.unitPrice,
         lineDiscount: l.lineDiscount ?? 0,
         taxRateBp: l.taxRateBp ?? 1500,
+        poLineId: l.poLineId || null,
       };
     });
+    await this.checkPoLines(companyId, input.branchId, raw);
     let calc;
     try {
       calc = computeInvoice(raw, input.discount ?? 0, input.otherCharges ?? 0, input.chargesVat ?? 0);
@@ -66,8 +68,24 @@ export class PurchasesService {
       vatAmount: calc.lines[i].vatAmount,
       landedCost: calc.lines[i].landedCost,
       unitCost: calc.lines[i].unitCost.toFixed(6),
+      poLineId: r.poLineId,
     }));
     return { lines, subtotal: calc.subtotal, vatAmount: calc.vatAmount, total: calc.total };
+  }
+
+  /** سطر من أمر شراء مستلم: نفس الصنف والفرع، والكمية المستلمة نفسها، ولم يُفوتر بعد */
+  private async checkPoLines(companyId: string, branchId: string, raw: { itemId: string; quantity: string; factor: string; poLineId: string | null }[]) {
+    const ids = raw.map((r) => r.poLineId).filter((x): x is string => !!x);
+    if (!ids.length) return;
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('سطر أمر الشراء مكرر في الفاتورة');
+    const po = await this.prisma.purchaseOrderLine.findMany({ where: { id: { in: ids }, order: { companyId } } });
+    for (const r of raw.filter((x) => x.poLineId)) {
+      const l = po.find((x) => x.id === r.poLineId);
+      if (!l || l.branchId !== branchId || l.itemId !== r.itemId) throw new BadRequestException('سطر أمر شراء لا يطابق الفاتورة');
+      if (l.receivedQty == null) throw new BadRequestException('سطر أمر الشراء لم يُستلم بعد');
+      if (l.invoiceLineId) throw new BadRequestException('سطر أمر الشراء مُفوتر مسبقًا');
+      if (Fx.of(r.quantity).mul(r.factor).cmp(l.receivedQty) !== 0) throw new BadRequestException('كمية سطر أمر الشراء في الفاتورة هي المستلمة في الفرع');
+    }
   }
 
   private async checkRefs(companyId: string, branchId: string, supplierId: string) {
@@ -141,6 +159,15 @@ export class PurchasesService {
 
       const jl: { account: string; amount: number; branchId?: string; supplierId?: string; itemId?: string }[] = [];
       for (const l of inv.lines) {
+        if (l.poLineId) {
+          // استُلم في الفرع ودخل المخزون بسعر الأمر: الفاتورة تُقفل «بانتظار الفاتورة»، والفرق فرق سعر
+          const po = await tx.purchaseOrderLine.findUniqueOrThrow({ where: { id: l.poLineId } });
+          if (po.invoiceLineId) throw new BadRequestException('سطر أمر الشراء مُفوتر مسبقًا');
+          jl.push({ account: '2150', amount: po.receivedValue, branchId: inv.branchId, supplierId: inv.supplierId });
+          jl.push({ account: '5400', amount: l.landedCost - po.receivedValue, branchId: inv.branchId, itemId: l.itemId });
+          await tx.purchaseOrderLine.update({ where: { id: po.id }, data: { invoiceLineId: l.id } });
+          continue;
+        }
         const p = (await move(
           tx,
           { companyId, branchId: inv.branchId, itemId: l.itemId, type: 'PURCHASE', refType: 'PURCHASE_INVOICE', refId: inv.id, refLineId: l.id, userId },
@@ -158,6 +185,12 @@ export class PurchasesService {
         memo: `فاتورة مشتريات ${inv.number} — ${inv.supplier.name}${inv.supplierInvoiceNo ? ` (${inv.supplierInvoiceNo})` : ''}`,
         lines: jl,
       });
+      // أمر شراء فُوترت كل أسطره المستلمة: يُقفل
+      const orders = await tx.purchaseOrderLine.findMany({ where: { id: { in: inv.lines.map((l) => l.poLineId).filter((x): x is string => !!x) } }, select: { orderId: true } });
+      for (const orderId of new Set(orders.map((o) => o.orderId))) {
+        const open = await tx.purchaseOrderLine.count({ where: { orderId, invoiceLineId: null, OR: [{ receivedQty: null }, { receivedQty: { gt: 0 } }] } });
+        if (!open) await tx.purchaseOrder.update({ where: { id: orderId }, data: { status: 'CLOSED' } });
+      }
       return tx.purchaseInvoice.update({
         where: { id },
         data: { status: 'POSTED', postedAt: new Date(), postedById: userId },

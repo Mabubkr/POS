@@ -10,7 +10,7 @@ import { exclusive } from '../prisma/job-lease';
 @Module({
   controllers: [InventoryController],
   providers: [PurchasesService, StockService, ProductionService],
-  exports: [StockService],
+  exports: [StockService, PurchasesService],
 })
 export class InventoryModule implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;

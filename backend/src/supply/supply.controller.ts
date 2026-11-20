@@ -7,6 +7,7 @@ import {
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { assertBranch } from '../auth/scope';
 import { Actor, SupplyService } from './supply.service';
+import { PurchaseOrdersService } from './purchase-orders.service';
 
 class LineDto {
   @IsUUID() itemId: string;
@@ -103,13 +104,118 @@ class FlowDto {
   @ValidateNested() @Type(() => CoverDto) coverDays: CoverDto;
 }
 
+class PoLineDto {
+  @IsUUID() branchId: string;
+  @IsUUID() itemId: string;
+  @IsNumberString() quantity: string;
+  @IsOptional() @IsNumberString() unitPrice?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(5000) taxRateBp?: number;
+}
+
+class PoDto {
+  @IsUUID() supplierId: string;
+  @IsDateString() deliveryDate: string;
+  @IsOptional() @IsDateString() adjustUntil?: string | null;
+  @IsOptional() @IsString() notes?: string;
+  @IsOptional() @IsBoolean() send?: boolean;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => PoLineDto) lines: PoLineDto[];
+}
+
+class RepeatDto {
+  @IsArray() @IsDateString({}, { each: true }) dates: string[];
+}
+
+class PoInvoiceDto {
+  @IsOptional() @IsString() supplierInvoiceNo?: string;
+  @IsDateString() date: string;
+  @IsOptional() @IsUUID() branchId?: string;
+}
+
+export class AdjustLineDto {
+  @IsUUID() lineId: string;
+  @IsNumberString() quantity: string;
+}
+
+class AdjustDto {
+  @IsArray() @ValidateNested({ each: true }) @Type(() => AdjustLineDto) lines: AdjustLineDto[];
+}
+
+class PoReceiveDto {
+  @IsUUID() branchId: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => ReceivedLineDto) lines: ReceivedLineDto[];
+}
+
 const actor = (a: AdminContext): Actor => ({ companyId: a.companyId, userId: a.userId, branchIds: a.branchIds ?? null, via: 'DASHBOARD' });
 
 /** التوريد للفروع: الطلب ← المراجعة (المبيعات) ← الاعتماد (المالية) ← الصرف (المستودع) ← الاستلام (الفرع) */
 @Controller('admin/supply')
 @UseGuards(AdminAuthGuard)
 export class SupplyController {
-  constructor(private readonly supply: SupplyService) {}
+  constructor(private readonly supply: SupplyService, private readonly po: PurchaseOrdersService) {}
+
+  // ───── أوامر الشراء للفروع (المورّد يوصّل مباشرة) ─────
+
+  @RequirePermission('inventory.purchases', 'supply.receive', 'supply.request')
+  @Get('purchase-orders')
+  orders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.po.list(actor(a), { status, from, to });
+  }
+
+  @RequirePermission('inventory.purchases', 'supply.receive', 'supply.request')
+  @Get('purchase-orders/:id')
+  order(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.po.get(actor(a), id);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-orders')
+  createOrder(@CurrentAdmin() a: AdminContext, @Body() dto: PoDto) {
+    assertBranch(a, ...dto.lines.map((l) => l.branchId));
+    return this.po.create(actor(a), dto);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Put('purchase-orders/:id')
+  updateOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PoDto) {
+    assertBranch(a, ...dto.lines.map((l) => l.branchId));
+    return this.po.update(actor(a), id, dto);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-orders/:id/send')
+  sendOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.po.send(actor(a), id);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-orders/:id/cancel')
+  cancelOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.po.cancel(actor(a), id);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-orders/:id/repeat')
+  repeatOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RepeatDto) {
+    return this.po.repeat(actor(a), id, dto.dates);
+  }
+
+  @RequirePermission('inventory.purchases')
+  @Post('purchase-orders/:id/invoice')
+  invoiceOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PoInvoiceDto) {
+    return this.po.invoice(actor(a), id, dto);
+  }
+
+  @RequirePermission('supply.request')
+  @Put('purchase-orders/:id/adjust')
+  adjustOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AdjustDto) {
+    return this.po.adjust(actor(a), id, dto.lines);
+  }
+
+  @RequirePermission('supply.receive')
+  @Post('purchase-orders/:id/receive')
+  receiveOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PoReceiveDto) {
+    return this.po.receive(actor(a), id, dto.branchId, dto.lines);
+  }
 
   // ───── الإعدادات ─────
 

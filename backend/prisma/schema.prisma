@@ -1076,6 +1076,8 @@ model PurchaseInvoiceLine {
   landedCost       Int     // التكلفة الداخلة للمخزون = lineNet − allocDiscount + allocCharges
   unitCost         Decimal @db.Decimal(24, 6) // landedCost / baseQty (لكل وحدة أساسية)
   returnedBaseQty  Decimal @default(0) @db.Decimal(18, 4)
+  /// سطر أمر شراء استُلم في الفرع قبل الفاتورة: لا يدخل المخزون مرة أخرى، ويُقفل «بضاعة بانتظار الفاتورة»
+  poLineId         String? @db.Uuid
 
   invoice          PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   returnLines      PurchaseReturnLine[]
@@ -1886,4 +1888,58 @@ model SupplyRequestLine {
   request      SupplyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
   @@index([requestId])
+}
+
+// ═════════════════════════ أوامر الشراء للفروع (توريد مباشر من المورّد) ═════════════════════════
+
+enum PoStatus {
+  DRAFT      // مسودة المشتريات
+  SENT       // أُرسل للمورّد: الفروع تعدّل كمياتها قبل الموعد وتستلم
+  RECEIVED   // استلمت كل الفروع
+  CLOSED     // صدرت فواتيره
+  CANCELLED
+}
+
+/// أمر شراء من المشتريات لمورّد يوصّل مباشرة للفروع (البيض، الحليب الطازج): أسطر لكل فرع
+model PurchaseOrder {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  number       String
+  supplierId   String    @db.Uuid
+  status       PoStatus  @default(DRAFT)
+  deliveryDate DateTime  @db.Date
+  /// آخر موعد لتعديل الفروع كمياتها (null = حتى الاستلام)
+  adjustUntil  DateTime?
+  notes        String?
+  createdById  String?   @db.Uuid
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  lines        PurchaseOrderLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status, deliveryDate])
+}
+
+model PurchaseOrderLine {
+  id            String    @id @default(uuid()) @db.Uuid
+  orderId       String    @db.Uuid
+  branchId      String    @db.Uuid
+  itemId        String    @db.Uuid
+  quantity      Decimal   @db.Decimal(18, 4) // بالوحدة الأساسية
+  unitPrice     Decimal   @db.Decimal(24, 6) // هللة لكل وحدة أساسية، قبل الضريبة
+  taxRateBp     Int       @default(1500)
+  receivedQty   Decimal?  @db.Decimal(18, 4)
+  receivedValue Int       @default(0)        // ما دخل المخزون (دائن «بانتظار الفاتورة»)
+  receivedAt    DateTime?
+  receivedById  String?   @db.Uuid
+  shortReason   String?
+  expiryDate    DateTime? @db.Date
+  invoiceLineId String?   @db.Uuid           // سطر فاتورة المورد المرحّلة
+
+  order         PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([branchId])
 }

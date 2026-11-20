@@ -4,7 +4,8 @@ import { IsArray, IsBoolean, IsNumberString, IsOptional, IsString, IsUUID, Valid
 import { CurrentDevice, DeviceAuthGuard, DeviceContext } from '../auth/device-auth.guard';
 import { can } from '../auth/permissions';
 import { PrismaService } from '../prisma/prisma.service';
-import { ReceivedLineDto } from './supply.controller';
+import { AdjustLineDto, ReceivedLineDto } from './supply.controller';
+import { PurchaseOrdersService } from './purchase-orders.service';
 import { Actor, SupplyService } from './supply.service';
 
 class DeviceLineDto {
@@ -20,6 +21,11 @@ class DeviceRequestDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => DeviceLineDto) lines: DeviceLineDto[];
 }
 
+class DeviceAdjustDto {
+  @IsUUID() userId: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => AdjustLineDto) lines: AdjustLineDto[];
+}
+
 class DeviceReceiveDto {
   @IsUUID() userId: string;
   @IsArray() @ValidateNested({ each: true }) @Type(() => ReceivedLineDto) lines: ReceivedLineDto[];
@@ -29,7 +35,7 @@ class DeviceReceiveDto {
 @Controller('sync/supply')
 @UseGuards(DeviceAuthGuard)
 export class SupplyDeviceController {
-  constructor(private readonly supply: SupplyService, private readonly prisma: PrismaService) {}
+  constructor(private readonly supply: SupplyService, private readonly po: PurchaseOrdersService, private readonly prisma: PrismaService) {}
 
   private async actor(d: DeviceContext, userId: string, perm: string): Promise<Actor> {
     const u = await this.prisma.user.findFirst({
@@ -44,13 +50,14 @@ export class SupplyDeviceController {
   @Get()
   async overview(@CurrentDevice() d: DeviceContext) {
     const a: Actor = { companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER' };
-    const [suggestion, open] = await Promise.all([
+    const [suggestion, open, deliveries] = await Promise.all([
       this.supply.suggest(d.companyId, d.branchId),
       this.supply.list(a, { branchId: d.branchId, limit: 30 }),
+      this.po.forBranch(d.companyId, d.branchId),
     ]);
     const mine = open.filter((r) => r.branchId === d.branchId && !['RECEIVED', 'CANCELLED', 'REJECTED'].includes(r.status));
     const recent = open.filter((r) => r.branchId === d.branchId && ['RECEIVED', 'REJECTED'].includes(r.status)).slice(0, 5);
-    return { suggestion, open: mine, recent };
+    return { suggestion, open: mine, recent, deliveries };
   }
 
   @Get('requests/:id')
@@ -69,5 +76,21 @@ export class SupplyDeviceController {
   async receive(@CurrentDevice() d: DeviceContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DeviceReceiveDto) {
     const a = await this.actor(d, dto.userId, 'supply.receive');
     return this.supply.receive(a, id, { lines: dto.lines });
+  }
+
+  /** توريد المورّد المباشر: تعديل كميات الفرع قبل الموعد */
+  @Post('deliveries/:id/adjust')
+  @HttpCode(200)
+  async adjust(@CurrentDevice() d: DeviceContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DeviceAdjustDto) {
+    const a = await this.actor(d, dto.userId, 'supply.request');
+    return this.po.adjust(a, id, dto.lines);
+  }
+
+  /** استلام توريد المورّد في الفرع */
+  @Post('deliveries/:id/receive')
+  @HttpCode(200)
+  async receiveDelivery(@CurrentDevice() d: DeviceContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DeviceReceiveDto) {
+    const a = await this.actor(d, dto.userId, 'supply.receive');
+    return this.po.receive(a, id, d.branchId, dto.lines);
   }
 }

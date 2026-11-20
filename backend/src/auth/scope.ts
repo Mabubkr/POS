@@ -112,6 +112,8 @@ export const BRANCH_OF: [RegExp, (db: PrismaService, id: string) => Promise<(str
     return d ? [d.branchId, d.toBranchId] : [null];
   }],
   [/^\/admin\/menu-qr\/branches\/:id/, async (_db, id) => [id]],
+  // أمر شراء للفروع: يراه كل فرع له فيه أسطر
+  [/^\/admin\/supply\/purchase-orders\/:id/, async (db, id) => (await db.purchaseOrderLine.findMany({ where: { orderId: id }, select: { branchId: true } })).map((l) => l.branchId)],
   // طلب التوريد: يراه الفرع الطالب والمستودع المورّد
   [/^\/admin\/supply\/requests\/:id/, async (db, id) => {
     const r = await db.supplyRequest.findUnique({ where: { id }, select: { branchId: true, sourceId: true } });
