@@ -180,7 +180,8 @@ void main() {
       file.createSync(recursive: true);
       file.writeAsStringSync('$text\n');
     }
-    expect(file.readAsStringSync().trim(), text.trim(),
+    // نهايات الأسطر قد تتحول في ويندوز عند السحب من git
+    expect(file.readAsStringSync().replaceAll('\r\n', '\n').trim(), text.trim(),
         reason: 'حسابات الكاشير تغيّرت: حدّث العيّنة بـ UPDATE_FIXTURES=1 وشغّل اختبار الخادم reconcile');
   });
 }
