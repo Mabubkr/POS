@@ -4,6 +4,7 @@ import { Prisma, ZatcaDocType, ZatcaDocument } from '@prisma/client';
 import { sellerOf } from '../org/seller';
 import { ownerAt } from '../org/ownership';
 import { PrismaService } from '../prisma/prisma.service';
+import { recordError } from '../platform/errors';
 import { exclusive } from '../prisma/job-lease';
 import {
   INITIAL_PIH, UblDocument, buildCanonicalXml, buildQr, finalXml, hashXml,
@@ -245,7 +246,26 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     if (!countryOf(order.branch.countryCode).zatca) return;
     // الجهاز المربوط بمفتاحه يصدر مستنداته ويوقّعها بنفسه (سلسلة العدّاد ملكه): الخادم لا يصدر له
     const dev = await this.prisma.device.findUnique({ where: { id: order.deviceId }, select: { zatcaKeyOnDevice: true } });
-    if (dev?.zatcaKeyOnDevice) return;
+    if (dev?.zatcaKeyOnDevice) {
+      // الجهاز لم يوقّع مستند هذا الطلب (تعذّر التوقيع، أو ربط لم يكتمل عنده): لا يُصدر الخادم بدلًا منه
+      // (العدّاد ملك الجهاز)، لكن لا يمر صامتًا — تنبيه في سلامة الطلبات وفي متابعة الأخطاء
+      const need = order.status === 'PAID' ? 'INVOICE' : 'CREDIT_NOTE';
+      const has = await this.prisma.zatcaDocument.count({ where: { orderId: order.id, type: need } });
+      const flagged = has || (await this.prisma.orderFlag.count({ where: { orderId: order.id, kind: 'ZATCA_UNSIGNED' } }));
+      if (!flagged) {
+        await this.prisma.orderFlag.createMany({
+          data: [{
+            companyId: order.companyId, branchId: order.branchId, orderId: order.id, userId: order.userId, kind: 'ZATCA_UNSIGNED', amount: order.total,
+            text: `${need === 'INVOICE' ? 'فاتورة' : 'إشعار دائن'} الطلب ${order.orderNumber} لم يوقّعه الجهاز ولم يُرسل للهيئة — راجع ربط الجهاز`,
+          }],
+        }).catch(() => undefined);
+        await recordError(this.prisma, {
+          source: 'SERVER', message: 'ZatcaUnsigned: طلب من جهاز مربوط بمفتاحه بلا مستند موقّع', path: 'zatca/ensureDocuments',
+          companyId: order.companyId, detail: `order ${order.id} device ${order.deviceId} status ${order.status}`,
+        }).catch(() => undefined);
+      }
+      return;
+    }
 
     // المرتجع: إشعار دائن بمبلغ المرتجع فقط، مرجعه فاتورة الطلب الأصلي
     if (order.status === 'REFUNDED') {

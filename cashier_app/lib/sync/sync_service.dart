@@ -11,6 +11,7 @@ import '../core/i18n.dart';
 import '../core/money.dart';
 import '../zatca/device_signer.dart';
 import '../zatca/key_store.dart';
+import '../zatca/onboarding.dart';
 
 enum SyncState { online, offline, syncing }
 
@@ -60,6 +61,24 @@ class SyncService extends ChangeNotifier {
       }
     }
     await db.saveOrder(order);
+  }
+
+  /// ربط بالهيئة ضاع رده الأخير: يُكمل من حالة الخادم إن كان مفتاح الجهاز المؤقت هو المحفوظ (يُستدعى مع كل قراءة للحالة)
+  Future<bool> recoverZatcaLink(Map<String, dynamic> status) async {
+    final id = api.config.deviceId;
+    final done = await recoverLostLink(
+      status: status,
+      vault: DeviceKeyVault(SecureSecretStore(), id),
+      onLinked: (cert, icv, pih) async {
+        await db.set(certificateKvKey(id), jsonEncode(cert.toJson()));
+        await db.set(chainKvKey(id), jsonEncode(ChainState(icv, pih).toJson()));
+      },
+    );
+    if (done) {
+      await zatcaSigner.reload();
+      ErrorReporter.add(tr('أُكمل ربط الجهاز بالهيئة بعد انقطاع'), null, screen: 'zatca');
+    }
+    return done;
   }
 
   /// شعار المنشأة محفوظ محليًا (يظهر بدون إنترنت، ويُطبع في الفاتورة)

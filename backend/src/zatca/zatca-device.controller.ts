@@ -9,7 +9,9 @@ import { companyState } from '../auth/access';
 import { AuditService } from '../audit/audit.service';
 import { ZatcaService } from './zatca.service';
 import { countryOf } from '../org/countries';
-import { finishDeviceOnboarding, startDeviceOnboarding, submitDeviceCsr } from './device-onboarding';
+import { certificatePayload, finishDeviceOnboarding, startDeviceOnboarding, submitDeviceCsr } from './device-onboarding';
+import { certificateFromToken } from './signer';
+import { INITIAL_PIH } from './ubl';
 import { certExpiry } from './cert-expiry';
 
 class DeviceAuthDto {
@@ -41,6 +43,14 @@ class DeviceFinishDto extends DeviceAuthDto {
  * الجهاز موثَّق برمزه، والمستخدم الذي يُدخل الرمز يُتحقَّق من رمزه السري وصلاحيته «zatca.manage»،
  * وتُسجَّل العملية باسمه في سجل التدقيق. محاولات الرمز السري الخاطئة محدودة.
  */
+function safeCert(token: string) {
+  try {
+    return certificatePayload(certificateFromToken(token));
+  } catch {
+    return null;
+  }
+}
+
 @Controller('sync/zatca')
 @UseGuards(DeviceAuthGuard)
 export class ZatcaDeviceController {
@@ -56,7 +66,7 @@ export class ZatcaDeviceController {
   @Get('status')
   async status(@CurrentDevice() d: DeviceContext) {
     const [dev, company, state] = await Promise.all([
-      this.prisma.device.findUniqueOrThrow({ where: { id: d.deviceId }, select: { zatcaStatus: true, zatcaOnboardedAt: true, zatcaCsidExpires: true, zatcaLog: true, zatcaKeyOnDevice: true, zatcaDeviceKey: true } }),
+      this.prisma.device.findUniqueOrThrow({ where: { id: d.deviceId }, select: { zatcaStatus: true, zatcaOnboardedAt: true, zatcaCsidExpires: true, zatcaLog: true, zatcaKeyOnDevice: true, zatcaDeviceKey: true, zatcaToken: true, invoiceCounter: true, lastInvoiceHash: true } }),
       this.prisma.company.findUniqueOrThrow({ where: { id: d.companyId }, select: { zatcaMode: true, zatcaEnv: true } }),
       companyState(this.prisma, d.companyId),
     ]);
@@ -74,6 +84,14 @@ export class ZatcaDeviceController {
       /** المفتاح الخاص على الجهاز، ومفتاحه العام (ليتأكد الكاشير أن المفتاح لديه) */
       keyOnDevice: dev.zatcaKeyOnDevice,
       deviceKey: dev.zatcaDeviceKey,
+      /**
+       * الشهادة وسلسلة العدّاد: إن ضاع رد خطوة الربط الأخيرة بعد أن حفظها الخادم، يكمل الجهاز الربط منها
+       * (مفتاحه المؤقت يطابق deviceKey) بدل أن يبيع بلا فواتير وهو يظن نفسه غير مربوط.
+       */
+      ...(dev.zatcaKeyOnDevice && dev.zatcaStatus === 'ACTIVE' && dev.zatcaToken ? {
+        certificate: safeCert(dev.zatcaToken),
+        chain: { icv: dev.invoiceCounter, pih: dev.lastInvoiceHash ?? INITIAL_PIH },
+      } : {}),
       lastError: dev.zatcaStatus === 'FAILED'
         ? ((dev.zatcaLog as { step: string; ok: boolean; detail?: string }[] | null) ?? []).filter((s) => !s.ok).map((s) => s.detail ?? s.step).pop() ?? null
         : null,

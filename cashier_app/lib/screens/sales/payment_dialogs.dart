@@ -290,9 +290,11 @@ class _PayDialogState extends State<_PayDialog> {
 }
 
 class _CashMoveDialog extends StatefulWidget {
-  const _CashMoveDialog({required this.available});
+  const _CashMoveDialog({required this.available, this.blind = false});
   /// النقد المتوقع في الدرج الآن (لا يُخرج أكثر منه)
   final int available;
+  /// العدّ الأعمى: المتوقع لا يُعرض للكاشير قبل إغلاق الوردية
+  final bool blind;
 
   @override
   State<_CashMoveDialog> createState() => _CashMoveDialogState();
@@ -317,7 +319,9 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
 
   String? get _problem {
     if (_value <= 0) return tr('أدخل المبلغ');
-    if (_type == 'OUT' && _value > widget.available) return tr('أكبر من النقد المتوقع في الدرج ({0})', [formatSar(widget.available)]);
+    if (_type == 'OUT' && _value > widget.available) {
+      return widget.blind ? tr('أكبر من النقد المتوقع في الدرج') : tr('أكبر من النقد المتوقع في الدرج ({0})', [formatSar(widget.available)]);
+    }
     if (_reason.startsWith('OTHER') && _note.text.trim().isEmpty) return tr('اكتب سبب الحركة في الملاحظة');
     return null;
   }
@@ -358,7 +362,7 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
               decoration: InputDecoration(
                 labelText: tr('المبلغ (ريال)'),
                 border: const OutlineInputBorder(),
-                helperText: tr('المتوقع في الدرج الآن: {0}', [formatSar(widget.available)]),
+                helperText: widget.blind ? null : tr('المتوقع في الدرج الآن: {0}', [formatSar(widget.available)]),
               ),
               onChanged: (_) => setState(() {}),
             ),

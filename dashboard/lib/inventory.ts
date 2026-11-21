@@ -48,7 +48,7 @@ export interface Supplier {
   address: string | null;
   paymentTermsDays: number;
   isActive: boolean;
-  balance: number;
+  balance: number | null;
 }
 
 export interface InvoiceLine {

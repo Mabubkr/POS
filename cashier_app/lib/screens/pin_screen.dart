@@ -146,7 +146,7 @@ class _PinScreenState extends State<PinScreen> {
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(tr('فُتحت {0}/{1} {2}:{3}. لا تُفتح وردية جديدة على الجهاز قبل إغلاقها.', [opened.day, opened.month, opened.hour.toString().padLeft(2, '0'), opened.minute.toString().padLeft(2, '0')])),
           const SizedBox(height: 8),
-          Text(tr('النقد المتوقع في الدرج: {0}', [formatSar(expected)])),
+          if (!(widget.sync.menu?.store.blindCashCount ?? false)) Text(tr('النقد المتوقع في الدرج: {0}', [formatSar(expected)])),
           TextField(
             controller: c,
             keyboardType: TextInputType.number,

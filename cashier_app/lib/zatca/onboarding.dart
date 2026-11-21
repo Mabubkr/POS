@@ -95,6 +95,9 @@ class DeviceOnboarding {
   }) async {
     final auth = {'userId': userId, 'pin': pin};
     var pendingCreated = false;
+    // بعد إرسال الخطوة الأخيرة قد يكون الخادم حفظ المفتاح وضاع الرد: لا يُحذف المفتاح المؤقت،
+    // فيكمل الجهاز الربط من حالة الخادم (recoverLostLink)
+    var finishSent = false;
     try {
       onStep?.call(tr('تجهيز بيانات الجهاز'));
       final s = await start(auth);
@@ -124,6 +127,7 @@ class DeviceOnboarding {
       final samples = complianceSamples(seller, key, compliance);
 
       onStep?.call(tr('فحص المطابقة وإصدار شهادة الإنتاج'));
+      finishSent = true;
       final f = await finish({...auth, 'samples': samples});
       if (f['status'] != 'ACTIVE') {
         await vault.discardPending();
@@ -139,10 +143,30 @@ class DeviceOnboarding {
       await onLinked(cert, (chain['icv'] as num?)?.toInt() ?? 0, chain['pih'] as String? ?? initialPih);
       return OnboardOutcome.success(cert);
     } catch (_) {
-      if (pendingCreated) await vault.discardPending();
+      if (pendingCreated && !finishSent) await vault.discardPending();
       rethrow;
     }
   }
+}
+
+/// ضاع رد خطوة الربط الأخيرة: الخادم فعّل الجهاز بمفتاحه وحفظه، والجهاز لم يعلم فلا يوقّع شيئًا.
+/// إن كان مفتاح الجهاز المؤقت هو المفتاح الذي حفظه الخادم، يُعتمد ويُكمل الربط بشهادة الخادم وسلسلته.
+/// true = أُكمل الربط الآن.
+Future<bool> recoverLostLink({
+  required Map<String, dynamic> status,
+  required DeviceKeyVault vault,
+  required Future<void> Function(DeviceCertificate cert, int icv, String pih) onLinked,
+}) async {
+  if (status['keyOnDevice'] != true || status['status'] != 'ACTIVE') return false;
+  final cert = status['certificate'], chain = status['chain'], key = status['deviceKey'];
+  if (cert is! Map<String, dynamic> || chain is! Map<String, dynamic> || key is! String) return false;
+  if (await vault.pending() == null) return false;
+  final spki = base64Decode(key);
+  if (await vault.matches(spki)) return false; // مربوط بهذا المفتاح فعلًا
+  if (!await vault.matches(spki, pendingKey: true)) return false; // مفتاح آخر: لا يُعتمد
+  await vault.promote();
+  await onLinked(DeviceCertificate.fromJson(cert), (chain['icv'] as num?)?.toInt() ?? 0, chain['pih'] as String? ?? initialPih);
+  return true;
 }
 
 /// مفتاح حفظ الشهادة في جدول kv المحلي

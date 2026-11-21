@@ -93,7 +93,11 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _loadZatca() async {
     _zatcaAt = DateTime.now();
     try {
-      final s = ZatcaState(await widget.sync.api.zatcaStatus());
+      final raw = await widget.sync.api.zatcaStatus();
+      try {
+        await widget.sync.recoverZatcaLink(raw);
+      } catch (_) {}
+      final s = ZatcaState(raw);
       if (mounted) setState(() => _zatca = s);
     } catch (_) {
       // بدون إنترنت أو خادم أقدم: يبقى آخر وضع معروف
@@ -428,7 +432,7 @@ class _SalesScreenState extends State<SalesScreen> {
     if (!mounted) return;
     final m = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => _CashMoveDialog(available: expected),
+      builder: (_) => _CashMoveDialog(available: expected, blind: widget.sync.menu?.store.blindCashCount ?? false),
     );
     if (m == null || !mounted) return;
     final approver = await authorize(
@@ -457,7 +461,10 @@ class _SalesScreenState extends State<SalesScreen> {
     }
     if (!mounted) return;
     final now = await widget.sync.db.expectedCash(widget.shift);
-    _snack(tr('{0}: {1} — المتوقع في الدرج الآن {2}', [tr(cashReasons[m['reason']] ?? ''), formatSar(m['amount'] as int), formatSar(now)]));
+    // العدّ الأعمى: لا يُكشف المتوقع (حركة نقد بهللة كانت تكفي لمعرفته قبل الإغلاق)
+    _snack((widget.sync.menu?.store.blindCashCount ?? false)
+        ? tr('{0}: {1}', [tr(cashReasons[m['reason']] ?? ''), formatSar(m['amount'] as int)])
+        : tr('{0}: {1} — المتوقع في الدرج الآن {2}', [tr(cashReasons[m['reason']] ?? ''), formatSar(m['amount'] as int), formatSar(now)]));
   }
 
   // ───── إغلاق الوردية ─────
@@ -530,6 +537,24 @@ class _SalesScreenState extends State<SalesScreen> {
       );
       if (counted == null || !mounted) return;
       final diff = counted - expected;
+      // العدّ الأعمى: المعدود الأول نهائي بلا كشف المتوقع (وإلا يرى الكاشير المتوقع ثم يعيد العدّ ليطابقه)
+      if (blind) {
+        final countedNow = counted;
+        final sure = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(tr('تأكيد المبلغ المعدود')),
+            content: Text(tr('سيُسجَّل {0} مبلغًا معدودًا نهائيًا، ويظهر الفرق في تقرير الإغلاق.', [formatSar(countedNow)])),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('تعديل المبلغ'))),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('تأكيد الإغلاق'))),
+            ],
+          ),
+        );
+        if (sure == true) break;
+        if (!mounted) return;
+        continue;
+      }
       if (diff == 0) break;
       final confirmed = await showDialog<bool>(
         context: context,

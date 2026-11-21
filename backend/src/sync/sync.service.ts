@@ -545,6 +545,16 @@ export class SyncService {
     const shift = o.shiftId
       ? await this.prisma.shift.findFirst({ where: { id: o.shiftId, branchId: device.branchId }, select: { businessDate: true } })
       : null;
+    // المراجعة: معرّفات الوردية والطاولة ومزوّد التوصيل يجب أن تكون من فرع الجهاز ومنشأته (لا يُنسب طلب لوردية فرع آخر)
+    if (o.shiftId && !shift && (await this.prisma.shift.count({ where: { id: o.shiftId } }))) {
+      return { id: o.id, result: 'rejected', reason: 'shift belongs to another branch' };
+    }
+    if (o.tableId && !(await this.prisma.diningTable.count({ where: { id: o.tableId, branchId: device.branchId } }))) {
+      return { id: o.id, result: 'rejected', reason: 'table not in this branch' };
+    }
+    if (o.deliveryProviderId && !(await this.prisma.deliveryProvider.count({ where: { id: o.deliveryProviderId, companyId: device.companyId } }))) {
+      return { id: o.id, result: 'rejected', reason: 'delivery provider not in this company' };
+    }
     const businessDate = shift?.businessDate ?? businessDateOf(new Date(o.createdAt), cutoff.minutes, cutoff.tz);
     // الشهر يُقفل بأيام العمل: ظهر يوم العمل بتوقيت الرياض يقع داخل حدود شهره
     const lateSync = await this.inClosedPeriod(device.branchId, new Date(businessDate.getTime() + 9 * 3600_000));

@@ -313,8 +313,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 _refund(o);
               },
             ),
-          // الإلغاء الكامل فقط لطلب لم يُرجع منه شيء (وإلا يُستخدم المرتجع للباقي)
-          if (o['status'] == 'PAID' && refunds.isEmpty)
+          // الإلغاء الكامل فقط لطلب من الوردية الحالية لم يُرجع منه شيء. طلب وردية سابقة أُغلق نقدها
+          // ويومها: إلغاؤه يُعيد النقد من درج وردية لم تبعه (فيظهر عليها عجز) ويغيّر أرقام يوم مقفل،
+          // فيُرد بالمرتجع (طلب جديد في هذه الوردية بإشعار دائن)
+          if (o['status'] == 'PAID' && refunds.isEmpty && o['shiftId'] == widget.shift['id'])
             TextButton.icon(
               icon: const Icon(Icons.block),
               style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),

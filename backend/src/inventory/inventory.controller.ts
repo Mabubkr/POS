@@ -374,8 +374,10 @@ export class InventoryController {
       where: { account: '2100', entry: { companyId: a.companyId }, supplierId: { not: null } },
       _sum: { debit: true, credit: true },
     });
+    // المراجعة: رصيد المورد على مستوى المنشأة كلها — لا يُعرض لمستخدم محصور في فروع
     return list.map((s) => {
       const b = balances.find((x) => x.supplierId === s.id);
+      if (a.branchIds) return { ...s, balance: null };
       return { ...s, balance: b ? Fx.of(b._sum.credit ?? 0).sub(b._sum.debit ?? 0).round() : 0 };
     });
   }
@@ -397,6 +399,8 @@ export class InventoryController {
   @RequirePermission('inventory.suppliers', 'inventory.payments')
   @Get('suppliers/:id/statement')
   statement(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    // كشف حساب المورد يشمل فواتير كل الفروع: للإدارة المركزية
+    if (a.branchIds) throw new ForbiddenException('كشف حساب المورد للإدارة المركزية');
     return this.purchases.statement(a.companyId, id);
   }
 
@@ -521,14 +525,23 @@ export class InventoryController {
 
   @RequirePermission('inventory.post')
   @Post('documents/:id/post')
-  postDoc(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+  async postDoc(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownDoc(a, id);
     return this.stock.postDoc(a.companyId, a.userId, id);
   }
 
   @RequirePermission('inventory.stock')
   @Delete('documents/:id')
-  deleteDoc(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+  async deleteDoc(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownDoc(a, id);
     return this.stock.deleteDocDraft(a.companyId, id);
+  }
+
+  /** المراجعة: الفرع المستلم يرى التحويل، لكن ترحيله أو حذفه للفرع المرسِل (صاحب المستند) */
+  private async ownDoc(a: AdminContext, id: string) {
+    if (!a.branchIds) return;
+    const d = await this.prisma.stockDocument.findFirst({ where: { id, companyId: a.companyId }, select: { branchId: true } });
+    if (d && !a.branchIds.includes(d.branchId)) throw new ForbiddenException('هذا المستند يتبع فرعًا آخر — يرحّله الفرع المرسِل');
   }
 
   // ───────────── التصنيع ─────────────

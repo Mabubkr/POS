@@ -183,6 +183,24 @@ describe('فواتير موقّعة على جهاز الكاشير', () => {
     await call('POST', '/sync/push', { shifts: [], orders: [o] }, H);
     const n = await c.prisma.zatcaDocument.count({ where: { orderId: o.id } });
     assert.equal(n, 0);
+    // المراجعة: لا يمر صامتًا — تنبيه «فاتورة لم تُرسل للهيئة» في سلامة الطلبات، مرة واحدة
+    let flags = 0;
+    for (let i = 0; i < 40 && !flags; i++) {
+      flags = await c.prisma.orderFlag.count({ where: { orderId: o.id, kind: 'ZATCA_UNSIGNED' } });
+      if (!flags) await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(flags, 1);
+    await zatca.processOrder(o.id);
+    assert.equal(await c.prisma.orderFlag.count({ where: { orderId: o.id, kind: 'ZATCA_UNSIGNED' } }), 1);
+  });
+
+  it('حالة الربط تحمل الشهادة والسلسلة لجهاز مربوط بمفتاحه (ليكمل ربطًا ضاع رده)', async () => {
+    const r = await call('GET', '/sync/zatca/status', undefined, H);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    assert.equal(r.j.keyOnDevice, true);
+    assert.equal(r.j.certificate.certificateBase64, certB64);
+    assert.equal(typeof r.j.chain.icv, 'number');
+    assert.ok(r.j.chain.pih);
   });
 
   it('مستند صدر عند الخادم قبل الربط: يصل الجهاز مع المنيو، فيوقّع تجزئته، ويُرسل', async () => {

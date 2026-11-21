@@ -344,7 +344,7 @@ export class ImportController {
       const email = opt(r.email)?.toLowerCase();
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new RowError('البريد غير صحيح');
       const password = str(r.password);
-      if (password && password.length < 6) throw new RowError('كلمة المرور 6 أحرف على الأقل');
+      if (password && password.length < 8) throw new RowError('كلمة المرور 8 أحرف على الأقل');
       if (password && !email) throw new RowError('كلمة المرور تحتاج بريدًا إلكترونيًا');
 
       const existing = await this.prisma.user.findFirst({
@@ -367,14 +367,24 @@ export class ImportController {
       const data = {
         name, roleId: role.id, email: email ?? null, isActive: bool(r.isActive),
         ...(pin ? pinData(pin) : {}),
-        ...(password ? { passwordHash: hashPassword(password) } : {}),
+        // مثل شاشة الموظفين: كلمة المرور المستوردة مؤقتة يغيّرها الموظف عند أول دخول
+        ...(password ? { passwordHash: hashPassword(password), mustChangePassword: true } : {}),
       };
+      // حد مستخدمي لوحة التحكم في الباقة (حساب جديد للوحة، أو تفعيل حساب بكلمة مرور)
+      if (password && data.isActive && !(existing?.passwordHash && existing.isActive)) {
+        const c = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { maxUsers: true } });
+        if (c.maxUsers != null) {
+          const n = await this.prisma.user.count({ where: { companyId: a.companyId, isActive: true, passwordHash: { not: null }, ...(existing ? { id: { not: existing.id } } : {}) } });
+          if (n >= c.maxUsers) throw new RowError(`باقتك تسمح بـ ${c.maxUsers} مستخدمين للوحة التحكم`);
+        }
+      }
       if (existing) {
         await this.prisma.$transaction([
           this.prisma.userBranch.deleteMany({ where: { userId: existing.id } }),
           this.prisma.user.update({
             where: { id: existing.id },
-            data: { ...data, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
+            // تغيّرت كلمة المرور أو أُوقف الحساب: تُلغى جلساته المفتوحة
+            data: { ...data, ...((password || !data.isActive) && existing.id !== a.userId ? { tokenVersion: { increment: 1 } } : {}), branches: { create: branchIds.map((branchId) => ({ branchId })) } },
           }),
         ]);
         await refreshPinKeys(this.prisma, existing.id);

@@ -65,6 +65,7 @@ class FakeServer {
   String complianceStatus = 'COMPLIANCE';
   bool wrongCertKey = false;
   bool throwOnFinish = false;
+  bool throwOnCsr = false;
   List<int>? spki;
   final verified = <String>[];
   FakeServer(this.csrInput);
@@ -76,6 +77,7 @@ class FakeServer {
       };
 
   Future<Map<String, dynamic>> csr(Map<String, dynamic> b) async {
+    if (throwOnCsr) throw const SocketException('offline');
     expect(b['otp'], '123456');
     if (complianceStatus != 'COMPLIANCE') return {'status': 'FAILED', 'error': 'Invalid OTP'};
     spki = _spkiOf(b['csr'] as String);
@@ -163,11 +165,39 @@ void main() {
     expect(await vault.pending(), isNull);
   });
 
-  test('انقطاع الاتصال أثناء الإنهاء: الخطأ يُرمى والمعلّق يُلغى', () async {
+  test('ضاع رد الإنهاء: المفتاح المعلّق يبقى، ثم يُكمل الربط من حالة الخادم', () async {
     server.throwOnFinish = true;
     await expectLater(flow().run(userId: 'u', pin: '1', otp: '123456'), throwsA(isA<SocketException>()));
-    expect(await vault.pending(), isNull);
+    expect(await vault.pending(), isNotNull, reason: 'الخادم ربما حفظ هذا المفتاح — لا يُحذف');
     expect(await vault.active(), isNull);
     expect(saved, isNull);
+
+    Future<void> onLinked(DeviceCertificate c, int icv, String pih) async {
+      saved = c;
+      chain = (icv, pih);
+    }
+
+    final status = {
+      'status': 'ACTIVE', 'keyOnDevice': true, 'deviceKey': base64Encode(server.spki!),
+      'certificate': _cert(server.spki!), 'chain': {'icv': 7, 'pih': 'UElILTc='},
+    };
+    // مفتاح آخر على الخادم: لا يُعتمد المعلّق
+    final other = {...status, 'deviceKey': base64Encode(publicKeySpki(generateDeviceKey()))};
+    expect(await recoverLostLink(status: other, vault: vault, onLinked: onLinked), isFalse);
+    expect(await vault.active(), isNull);
+
+    expect(await recoverLostLink(status: status, vault: vault, onLinked: onLinked), isTrue);
+    expect(publicKeySpki((await vault.active())!), server.spki);
+    expect(await vault.pending(), isNull);
+    expect(saved!.publicKeyDer, server.spki);
+    expect(chain, (7, 'UElILTc='));
+    // مرة ثانية: لا شيء
+    expect(await recoverLostLink(status: status, vault: vault, onLinked: onLinked), isFalse);
+  });
+
+  test('انقطاع قبل الإنهاء (طلب الشهادة): المعلّق يُلغى', () async {
+    server.throwOnCsr = true;
+    await expectLater(flow().run(userId: 'u', pin: '1', otp: '123456'), throwsA(isA<SocketException>()));
+    expect(await vault.pending(), isNull);
   });
 }

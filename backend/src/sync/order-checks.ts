@@ -12,7 +12,8 @@ import { can } from '../auth/permissions';
 
 export type FlagKind =
   | 'PRICE_BELOW_MENU' | 'UNKNOWN_PRODUCT' | 'UNKNOWN_MODIFIER'
-  | 'DISCOUNT_UNAUTHORIZED' | 'DISCOUNT_NO_APPROVER' | 'VOID_UNAUTHORIZED' | 'REFUND_UNAUTHORIZED' | 'UNKNOWN_USER';
+  | 'DISCOUNT_UNAUTHORIZED' | 'DISCOUNT_NO_APPROVER' | 'VOID_UNAUTHORIZED' | 'REFUND_UNAUTHORIZED' | 'UNKNOWN_USER'
+  | 'ZATCA_UNSIGNED';
 
 export const FLAG_LABEL: Record<FlagKind, string> = {
   PRICE_BELOW_MENU: 'سعر أقل من المنيو',
@@ -23,6 +24,7 @@ export const FLAG_LABEL: Record<FlagKind, string> = {
   VOID_UNAUTHORIZED: 'إلغاء بموافقة بلا صلاحية',
   REFUND_UNAUTHORIZED: 'مرتجع بموافقة بلا صلاحية',
   UNKNOWN_USER: 'موظف غير موجود',
+  ZATCA_UNSIGNED: 'فاتورة لم تُرسل للهيئة',
 };
 
 export interface Flag {

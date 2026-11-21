@@ -45,7 +45,8 @@ export default function SuppliersPage() {
     return form.id ? put(`/admin/inventory/suppliers/${form.id}`, b) : post('/admin/inventory/suppliers', b);
   }, () => setForm(null));
 
-  const total = list.reduce((s, x) => s + x.balance, 0);
+  const scoped = list.some((x) => x.balance === null);
+  const total = list.reduce((s, x) => s + (x.balance ?? 0), 0);
   const field = (k: keyof Form, label: string, ltr = false) => form && (
     <label>{label}<input dir={ltr ? 'ltr' : undefined} value={String(form[k] ?? '')} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
   );
@@ -63,9 +64,9 @@ export default function SuppliersPage() {
                 <td dir="ltr" className="small">{s.vatNumber}</td>
                 <td dir="ltr" className="small">{s.phone}</td>
                 <td className="small">{s.paymentTermsDays ? `${s.paymentTermsDays} يوم` : 'نقدًا'}</td>
-                <td className={s.balance > 0 ? '' : 'muted'}>{sar(s.balance)}</td>
+                <td className={(s.balance ?? 0) > 0 ? '' : 'muted'}>{s.balance === null ? '—' : sar(s.balance)}</td>
                 <td className="row-actions">
-                  <button className="btn small" onClick={() => run(async () => setStmt(await api<Statement>(`/admin/inventory/suppliers/${s.id}/statement`)), () => undefined)}>كشف حساب</button>
+                  {!scoped && <button className="btn small" onClick={() => run(async () => setStmt(await api<Statement>(`/admin/inventory/suppliers/${s.id}/statement`)), () => undefined)}>كشف حساب</button>}
                   <button className="btn small" onClick={() => setPay({ supplierId: s.id, name: s.name, amount: '', method: 'BANK', date: today(), reference: '' })}>سداد</button>
                   <button className="btn ghost small" onClick={() => setForm({ ...s, vatNumber: s.vatNumber ?? '', crNumber: s.crNumber ?? '', phone: s.phone ?? '', email: s.email ?? '', address: s.address ?? '', paymentTermsDays: String(s.paymentTermsDays) })}>تعديل</button>
                 </td>
@@ -73,7 +74,7 @@ export default function SuppliersPage() {
             ))}
             {!list.length && <tr><td colSpan={6} className="muted">لا يوجد موردون</td></tr>}
           </tbody>
-          {!!list.length && <tfoot><tr><td colSpan={4}><strong>إجمالي المستحق للموردين</strong></td><td><strong>{sar(total)}</strong></td><td /></tr></tfoot>}
+          {!!list.length && !scoped && <tfoot><tr><td colSpan={4}><strong>إجمالي المستحق للموردين</strong></td><td><strong>{sar(total)}</strong></td><td /></tr></tfoot>}
         </table>
       </div>
 
