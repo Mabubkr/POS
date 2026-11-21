@@ -4,6 +4,8 @@ import 'menu.dart';
 import 'promotions.dart';
 import '../core/i18n.dart';
 
+// ح-06: معرّفات مرتبة زمنيًا (الإصدار 7): الطلبات الجديدة تُضاف لآخر فهرس المفتاح في الخادم بدل مواضع عشوائية
+// في فهرس بعشرات الملايين (أقل قراءة من القرص مع كل طلب)
 const _uuid = Uuid();
 
 enum OrderType { DRIVE_THRU, DINE_IN, TAKEAWAY, DELIVERY }
@@ -16,7 +18,7 @@ const orderTypeLabels = {
 };
 
 class CartLine {
-  final String id = _uuid.v4();
+  final String id = _uuid.v7();
   final Product product;
   final List<Modifier> modifiers;
   int quantity;

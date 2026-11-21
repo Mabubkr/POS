@@ -76,7 +76,9 @@ class ApiClient {
               if (oldestOutsideBatch != null) 'oldestOutsideBatch': oldestOutsideBatch,
               if (zatcaSignatures.isNotEmpty) 'zatcaSignatures': zatcaSignatures,
             }))
-        .timeout(_timeout);
+        // ح-02: دفعة كبيرة بعد انقطاع تحتاج وقتًا أطول (100 طلب ≈ دقيقة كحد أقصى)؛ المهلة القصيرة كانت تقطعها
+        // قبل الرد فيعيد الجهاز إرسالها مرة بعد مرة
+        .timeout(Duration(seconds: 10 + orders.length ~/ 2));
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
     return jsonDecode(utf8.decode(r.bodyBytes));
   }

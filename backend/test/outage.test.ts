@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
 import { hashToken } from '../src/auth/device-auth.guard';
-import { bearer, cleanup, client, Ctx, Fixture, paidOrder, sameBusinessDayAgo, seed, shift, startApp } from './helpers';
+import { bearer, cleanup, client, Ctx, Fixture, paidOrder, sameBusinessDayAgo, seed, settle, shift, startApp } from './helpers';
 
 type O = ReturnType<typeof paidOrder>;
 type Result = { id: string; result: string; reason?: string };
@@ -61,6 +61,7 @@ describe('الانقطاع والمزامنة', () => {
       assert.equal(r.total, o.total);
     }
     assert.equal(new Set(rows.map((r) => r.businessDate.toISOString())).size, 1, 'كلها في يوم الوردية');
+    await settle(c, f.companyId);
     const docs = await c.prisma.zatcaDocument.count({ where: { orderId: { in: orders.map((o) => o.id) } } });
     assert.equal(docs, 300, 'فاتورة هيئة لكل طلب');
   });
@@ -72,6 +73,7 @@ describe('الانقطاع والمزامنة', () => {
     assert.equal(r.filter((x) => x.result === 'duplicate').length, 40);
     assert.equal(r.filter((x) => x.result === 'accepted').length, 60);
     assert.equal(await count(orders.map((o) => o.id)), 100);
+    await settle(c, f.companyId);
     const docs = await c.prisma.zatcaDocument.groupBy({ by: ['orderId'], where: { orderId: { in: orders.map((o) => o.id) } }, _count: true });
     assert.equal(docs.length, 100);
     assert.ok(docs.every((d) => d._count === 1), 'لا فاتورة هيئة مكررة');
@@ -85,6 +87,7 @@ describe('الانقطاع والمزامنة', () => {
       assert.equal(pair.join(), 'accepted,duplicate', `طلب ${i}: واحدة تقبل والأخرى تكرار`);
     }
     assert.equal(await count(orders.map((o) => o.id)), 50);
+    await settle(c, f.companyId);
     const docs = await c.prisma.zatcaDocument.count({ where: { orderId: { in: orders.map((o) => o.id) } } });
     assert.equal(docs, 50);
   });
@@ -99,12 +102,31 @@ describe('الانقطاع والمزامنة', () => {
     const two = offline(100, 1, 3600_000, s2);
     const [r1, r2] = await Promise.all([push(one), push(two, H2)]);
     assert.ok([...r1, ...r2].every((x) => x.result === 'accepted'));
+    await settle(c, f.companyId);
     for (const [dev, list] of [[f.deviceId, one], [d2.id, two]] as const) {
       const icv = (await c.prisma.zatcaDocument.findMany({ where: { deviceId: dev, orderId: { in: list.map((o) => o.id) } }, select: { icv: true } })).map((x) => x.icv).sort((x, y) => x - y);
       assert.equal(icv.length, 100);
       assert.equal(new Set(icv).size, 100, 'لا عدّاد مكرر');
       assert.equal(icv[icv.length - 1] - icv[0], 99, 'بلا فجوات');
     }
+  });
+
+  it('ح-02: أكثر من أربع دفعات كبيرة معًا: الزائدة «مشغول» فورًا (503) بلا حفظ جزئي، وإعادة المحاولة تُقبل، والدفعة الصغيرة لا تنتظر', async () => {
+    const batches = [0, 1, 2, 3, 4, 5].map((k) => offline(30, 7001 + k * 100, 600_000));
+    const small = offline(2, 7301, 60_000);
+    const send = (o: O[]) => call('POST', '/sync/push', { shifts: [], orders: o }, f.deviceHeaders);
+    const rs = await Promise.all([...batches.map(send), send(small)]);
+    const busy = rs.slice(0, 6).filter((r) => r.s === 503);
+    assert.ok(busy.length >= 1, `حالات: ${rs.map((r) => r.s).join(',')}`);
+    assert.equal(rs[6].s, 200, 'الدفعة الصغيرة (بيع عادي) لا تُرد');
+    for (let i = 0; i < 6; i++) {
+      if (rs[i].s === 503) {
+        assert.equal(await count(batches[i].map((o) => o.id)), 0, 'المرفوضة لم يُحفظ منها شيء');
+        const again = await push(batches[i]);
+        assert.ok(again.every((x) => x.result === 'accepted'));
+      }
+    }
+    assert.equal(await count(batches.flat().map((o) => o.id)), 180);
   });
 
   it('مرتجع وصل قبل طلبه الأصلي: يُرفض مؤقتًا، ويُقبل تلقائيًا حين يصل الأصل', async () => {

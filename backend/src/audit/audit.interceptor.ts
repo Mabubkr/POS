@@ -4,6 +4,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from './audit.service';
 import { AuditRoute, Ctx, diff, matchRoute, Snap } from './audit.registry';
 
+/** تعديلات تمس ما يسحبه الكاشير: تُحدّث علامة المنيو فتسحبه الأجهزة مع دفعها التالي (خلال ثوانٍ) */
+const CASHIER_FACING = ['/admin/menu/', '/admin/promotions', '/admin/tenders', '/admin/channels', '/admin/branches', '/admin/company',
+  '/admin/roles', '/admin/tables', '/admin/users', '/admin/import', '/admin/zatca', '/admin/devices'];
+
 /**
  * يسجّل كل تعديل ناجح من لوحة التحكم: الحدث، من قام به، ولقطة «قبل/بعد» للكيانات المعروفة
  * (المنتجات والأسعار والأدوار والمستخدمين والإعدادات…) لاستخراج ما تغيّر بالضبط.
@@ -31,6 +35,9 @@ export class AuditInterceptor implements NestInterceptor {
       mergeMap((before) => next.handle().pipe(
         tap((res) => {
           c.res = res;
+          if (CASHIER_FACING.some((p) => path.startsWith(p))) {
+            void this.prisma.company.updateMany({ where: { id: admin.companyId }, data: { menuChangedAt: new Date() } }).catch(() => undefined);
+          }
           void this.finish(route, c, before, admin, method, path, req);
         }),
       )),

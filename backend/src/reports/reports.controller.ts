@@ -6,7 +6,7 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '.
 import { resolveBranches } from '../org/branch-filter';
 import { businessDateOf, dateOnly, ymd } from '../org/business-day';
 import { CATALOG, REPORTS } from './catalog';
-import { F } from './engine';
+import { F, openDatesOf } from './engine';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -71,6 +71,7 @@ export class ReportCenterController {
         await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '90s'`);
         // ذاكرة أكبر للتجميع والترتيب بدل الكتابة على القرص (للتقرير فقط)
         await tx.$executeRawUnsafe(`SET LOCAL work_mem = '32MB'`);
+        f.openDates = await openDatesOf(tx, f);
         return def.run({ prisma: tx as unknown as PrismaService, f, q, cutoff: co.dayCutoffMinutes });
       }, { timeout: 100_000, maxWait: 10_000 });
     } catch (e) {

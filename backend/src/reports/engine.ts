@@ -34,6 +34,20 @@ export interface F {
   hasCustomer?: boolean;
   /** الملغاة أيضًا (s = 0) لعدّها — كل المقاييس مضروبة في s أو مفلترة بها */
   includeVoided?: boolean;
+  /**
+   * ح-03: تواريخ الأيام غير المجمَّعة في الفترة (اليوم المفتوح عادةً)، تُقرأ مسبقًا. بدونها يقدّر المخطِّط أن
+   * طلبات «الأيام غير المجمَّعة» ثلث الشهر فيمسح جدول الطلبات كله (ملايين الصفوف، 17–23 ثانية لشهر من 500 فرع).
+   */
+  openDates?: string[];
+}
+
+/** تواريخ الأيام غير المجمَّعة في الفترة (لـ F.openDates) */
+export async function openDatesOf(db: Prisma.TransactionClient, f: Pick<F, 'companyId' | 'from' | 'to' | 'branchIds'>) {
+  const rows = await db.$queryRaw<{ d: string }[]>`
+    SELECT DISTINCT to_char(bd.date, 'YYYY-MM-DD') AS d FROM "BusinessDay" bd
+    WHERE bd."companyId" = ${f.companyId}::uuid AND bd.date BETWEEN ${day(f.from)} AND ${day(f.to)} AND (bd.status <> 'CLOSED' OR bd."rolledAt" IS NULL)
+    ${f.branchIds ? Prisma.sql`AND bd."branchId" = ANY(${f.branchIds}::uuid[])` : Prisma.empty}`;
+  return rows.map((r) => r.d);
 }
 
 /** تاريخ يوم العمل كقيمة date صريحة (لا يتأثر بالمنطقة الزمنية لجلسة قاعدة البيانات) */
@@ -222,7 +236,7 @@ const OCOLS = Prisma.sql`o.id AS oid, o."branchId", o."businessDate", o."userId"
 const ROLLED = (alias: string) => Prisma.sql`EXISTS (SELECT 1 FROM "BusinessDay" bd WHERE bd."branchId" = ${Prisma.raw(alias)}."branchId" AND bd.date = ${Prisma.raw(alias)}."businessDate" AND bd.status = 'CLOSED' AND bd."rolledAt" IS NOT NULL)`;
 
 /** طلبات الأيام غير المجمَّعة فقط (اليوم المفتوح عادةً): مجموعة صغيرة من (فرع، يوم) تُقرأ من فهرس (branchId, businessDate) */
-const UNROLLED = (f: F) => Prisma.sql`(o."branchId", o."businessDate") IN (
+const UNROLLED = (f: F) => Prisma.sql`${f.openDates ? Prisma.sql`o."businessDate" = ANY(${f.openDates}::date[]) AND ` : Prisma.empty}(o."branchId", o."businessDate") IN (
   SELECT bd."branchId", bd.date FROM "BusinessDay" bd
   WHERE bd."companyId" = ${f.companyId}::uuid AND bd.date BETWEEN ${day(f.from)} AND ${day(f.to)} AND (bd.status <> 'CLOSED' OR bd."rolledAt" IS NULL))`;
 

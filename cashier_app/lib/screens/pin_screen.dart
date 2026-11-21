@@ -119,7 +119,7 @@ class _PinScreenState extends State<PinScreen> {
     if (openingCash == null || !mounted) return;
 
     final Map<String, dynamic> shift = {
-      'id': const Uuid().v4(),
+      'id': const Uuid().v7(),
       'userId': staff.id,
       'openedAt': DateTime.now().toUtc().toIso8601String(),
       'openingCash': openingCash,

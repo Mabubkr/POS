@@ -109,6 +109,15 @@ export function client(base: string) {
 
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
+/** ح-02: الدفعات الكبيرة (أكثر من 10 طلبات) تُعالج في الخلفية بعد الرد — الاختبار يُكمل طابور منشأته قبل الفحص */
+export async function settle(c: Ctx, companyId: string) {
+  const { OrderPostService } = await import('../src/sync/order-post.service');
+  const post = c.app.get(OrderPostService);
+  for (let i = 0; i < 100; i++) {
+    if (!(await post.drain(true, companyId))) break;
+  }
+}
+
 /** طلب مدفوع نقدًا بصنف واحد ومجاميع متسقة (السعر شامل الضريبة 15%) */
 export function paidOrder(f: Fixture, shiftId: string, opts: { productId?: string; gross?: number; createdAt?: string; extra?: Record<string, unknown> } = {}) {
   const gross = opts.gross ?? 1150;

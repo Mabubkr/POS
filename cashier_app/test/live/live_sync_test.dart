@@ -122,6 +122,19 @@ void main() {
     expect(sync.pending, 0);
   });
 
+  test('ح-04: تعديل في لوحة التحكم يصل الجهاز مع دفعه التالي (لا ينتظر السحب الدوري كل 5 دقائق)', () async {
+    final r = await http.post(Uri.parse('$server/admin/menu/categories'),
+        headers: {'authorization': 'Bearer ${env['LIVE_OWNER_TOKEN']}', 'content-type': 'application/json'}, body: jsonEncode({'name': 'حلويات اليوم'}));
+    expect(r.statusCode, lessThan(300), reason: r.body);
+    final sw = Stopwatch()..start();
+    // الجهاز يدفع كل 15 ثانية؛ هنا كل ثانية حتى يظهر التعديل (ذاكرة الخادم للعلامة 10 ثوانٍ)
+    while (!sync.menu!.categories.any((c) => c.name == 'حلويات اليوم') && sw.elapsed < const Duration(seconds: 30)) {
+      await sync.pushNow();
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    expect(sync.menu!.categories.any((c) => c.name == 'حلويات اليوم'), isTrue, reason: 'المنيو الجديد وصل خلال ${sw.elapsed.inSeconds} ث');
+  });
+
   test('إغلاق الوردية: النقد المتوقع على الجهاز = تقرير الوردية في الخادم، والمبيعات = ما باعه الجهاز', () async {
     final expected = await db.expectedCash(shift);
     await db.saveShift({...shift, 'closedAt': DateTime.now().toUtc().toIso8601String(), 'closingCash': expected, 'expectedCash': expected});

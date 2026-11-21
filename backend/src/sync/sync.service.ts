@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { PaymentMethod, Prisma } from '@prisma/client';
 import { ensureTenders } from '../org/tenders';
 import { CASH_REASONS } from '../org/cash';
@@ -50,6 +50,17 @@ export class SyncService {
 
   private transferCheck = new Map<string, number>();
 
+  /** ح-04: علامة تغيّر المنيو للمنشأة (ذاكرة 10 ثوانٍ: آلاف الدفعات في الدقيقة لا تقرأها كل مرة) */
+  private stamps = new Map<string, { at: number; v: string }>();
+  async menuStamp(companyId: string) {
+    const c = this.stamps.get(companyId);
+    if (c && Date.now() - c.at < 10_000) return c.v;
+    const co = await this.prisma.company.findUnique({ where: { id: companyId }, select: { menuChangedAt: true } });
+    const v = co?.menuChangedAt?.toISOString() ?? '0';
+    this.stamps.set(companyId, { at: Date.now(), v });
+    return v;
+  }
+
   /** يوم عمل فرع الجهاز: بدايته (إعداد الفرع، وإلا المنشأة) ومنطقته الزمنية */
   private async cutoffOf(companyId: string, branchId: string): Promise<DayRule> {
     const c = await branchCutoffs(this.prisma, companyId);
@@ -61,6 +72,8 @@ export class SyncService {
    * سعر الفرع (BranchPrice) يتقدّم على السعر الافتراضي.
    */
   async getMenu(device: DeviceContext) {
+    // العلامة قبل القراءة: تعديل أثناء القراءة يغيّرها فيسحب الجهاز مرة أخرى (لا يفوته)
+    const stamp = await this.menuStamp(device.companyId);
     await ensureTenders(this.prisma, device.companyId);
     // نقل ملكية حلّ تاريخه: الإيصال يُطبع باسم المالك الجديد ورقمه الضريبي
     // (مرة في الدقيقة لكل منشأة: 1000 جهاز يسحب المنيو كل 5 دقائق)
@@ -123,6 +136,7 @@ export class SyncService {
 
     return {
       serverTime: new Date().toISOString(),
+      menuStamp: stamp,
       // فرع الامتياز: الإيصال باسم شركة الامتياز ورقمها الضريبي (الشعار والعلامة التجارية للمنشأة)
       store: {
         companyName: sellerOf(branch).name, // البائع القانوني
@@ -237,7 +251,28 @@ export class SyncService {
     };
   }
 
+  /**
+   * ح-02: دفعات كبيرة (أجهزة عادت بعد انقطاع) تُعالج أربعًا في وقت واحد لكل نسخة خادم. الزائد يُرد عليه فورًا
+   * «مشغول» فيعيد الجهاز المحاولة بعد 15 ثانية — بدل أن تتكدّس مئات الدفعات فتبطؤ مبيعات بقية الفروع
+   * وتتجاوز مهلة الأجهزة فتعيد إرسالها (عاصفة إعادة إرسال).
+   */
+  private bigActive = 0;
+  private readonly bigMax = Math.max(1, Number(process.env.SYNC_BIG_BATCHES ?? 4));
+
   async push(device: DeviceContext, dto: SyncPushDto, invalid?: { shifts: InvalidItem[]; orders: InvalidItem[]; cashMovements: InvalidItem[] }) {
+    if (dto.orders.length <= 10) return this.pushNow(device, dto, invalid);
+    if (this.bigActive >= this.bigMax) {
+      throw new ServiceUnavailableException('الخادم يزامن دفعات كبيرة الآن — يعيد الجهاز الإرسال تلقائيًا بعد قليل');
+    }
+    this.bigActive++;
+    try {
+      return await this.pushNow(device, dto, invalid);
+    } finally {
+      this.bigActive--;
+    }
+  }
+
+  private async pushNow(device: DeviceContext, dto: SyncPushDto, invalid?: { shifts: InvalidItem[]; orders: InvalidItem[]; cashMovements: InvalidItem[] }) {
     const cutoff = await this.cutoffOf(device.companyId, device.branchId);
     const dayCloses: { date: Date; at: Date }[] = [];
     for (const s of dto.shifts) {
@@ -280,9 +315,12 @@ export class SyncService {
     // لا لكل طلب (جهاز عاد بعد انقطاع بمئات الطلبات ليوم مقفل)
     const touched: Touched = new Map();
     const orders: OrderSyncResult[] = [];
+    // ح-02: الدفعة العادية (طلبات قليلة) تُعالج فورًا؛ الكبيرة تُحفظ ويُرد عليها، ومعالجتها في الخلفية
+    const inline = dto.orders.length <= 10;
     for (const o of dto.orders) {
-      orders.push(await this.pushOrder(device, o, cutoff, touched));
+      orders.push(await this.pushOrder(device, o, cutoff, touched, inline));
     }
+    if (!inline) this.post.kick();
 
     // حركات النقد: بعد الورديات (تتبع وردية الجهاز نفسه ويومها)
     const cashMovements: { id: string; result: 'accepted' | 'duplicate' | 'rejected'; reason?: string }[] = [];
@@ -325,7 +363,7 @@ export class SyncService {
     }
     // بعد وصول طلبات الدفعة وتحديث ما بقي على الجهاز: إقفال اليوم بآخر وردية
     for (const c of dayCloses) await this.days.requestClose(device.companyId, device.branchId, c.date, c.at);
-    return { serverTime: new Date().toISOString(), orders, cashMovements };
+    return { serverTime: new Date().toISOString(), menuStamp: await this.menuStamp(device.companyId), orders, cashMovements };
   }
 
   private async pushCashMovement(device: DeviceContext, m: SyncCashMovementDto, touched: Touched) {
@@ -474,6 +512,7 @@ export class SyncService {
     o: SyncOrderDto,
     cutoff: DayRule,
     touched: Touched,
+    inline = true,
   ): Promise<OrderSyncResult> {
     const pays = toPayments(o, await this.tendersOf(device.companyId));
     if (typeof pays === 'string') return { id: o.id, result: 'rejected', reason: pays };
@@ -513,7 +552,7 @@ export class SyncService {
             },
           }),
         ]);
-        await this.post.process(o.id);
+        if (inline) await this.post.process(o.id);
         touch(touched, existing.businessDate, 0);
         return { id: o.id, result: 'accepted' };
       }
@@ -528,7 +567,7 @@ export class SyncService {
         const have = await this.prisma.zatcaDocument.findMany({ where: { orderId: o.id }, select: { type: true } });
         if (o.zatca.some((d) => !have.some((h) => h.type === d.type))) {
           await this.prisma.order.update({ where: { id: o.id }, data: { zatcaDeviceDocs: o.zatca as unknown as Prisma.InputJsonValue, postedAt: null } });
-          await this.post.process(o.id);
+          if (inline) await this.post.process(o.id);
         }
       }
       return { id: o.id, result: 'duplicate' };
@@ -619,7 +658,7 @@ export class SyncService {
         },
       });
       // الفاتورة الإلكترونية، ثم خصم مكونات الوصفات، ثم تنبيهات السلامة (م4) — بطابور مضمون (م6)
-      await this.post.process(o.id);
+      if (inline) await this.post.process(o.id);
       touch(touched, businessDate, 1);
       return { id: o.id, result: 'accepted' };
     } catch (e) {

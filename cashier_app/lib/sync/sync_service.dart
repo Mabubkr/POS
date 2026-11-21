@@ -89,6 +89,10 @@ class SyncService extends ChangeNotifier {
   Timer? _pruneTimer;
   bool _busy = false;
 
+  /// ح-04: علامة تغيّر المنيو كما وصلت مع آخر منيو؛ تختلف في رد الدفع = تعديل جديد في لوحة التحكم
+  String? _menuStamp;
+  bool _menuPulling = false;
+
   Future<void> start() async {
     final cached = await db.get('menu');
     if (cached != null) menu = Menu.fromJson(jsonDecode(cached));
@@ -124,8 +128,11 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<void> pullMenu() async {
+    if (_menuPulling) return;
+    _menuPulling = true;
     try {
       final json = await api.getMenu();
+      _menuStamp = json['menuStamp'] as String? ?? _menuStamp;
       await db.set('menu', jsonEncode(json));
       menu = Menu.fromJson(json);
       activeCountry = menu!.store.country;
@@ -135,6 +142,8 @@ class SyncService extends ChangeNotifier {
     } catch (e) {
       debugPrint('menu pull failed: $e');
       state = SyncState.offline;
+    } finally {
+      _menuPulling = false;
     }
     notifyListeners();
   }
@@ -190,6 +199,9 @@ class SyncService extends ChangeNotifier {
         zatcaSignatures: backlog,
       );
       noteServerTime(res['serverTime'] as String?, sentAt);
+      // تعديل في المنيو أو الأسعار أو الموظفين: يُسحب الآن بدل انتظار السحب الدوري (كل 5 دقائق)
+      final stamp = res['menuStamp'] as String?;
+      if (stamp != null && _menuStamp != null && stamp != _menuStamp) unawaited(pullMenu());
       zatcaSigner.markBacklogSent(backlog.map((b) => b['id'] as String));
       {
         await db.markShiftsSent(shifts);

@@ -213,7 +213,7 @@ class _SalesScreenState extends State<SalesScreen> {
       if (name == null) return;
     }
     final entry = {
-      'id': _uuid.v4(),
+      'id': _uuid.v7(),
       'label': name,
       'createdAt': DateTime.now().toIso8601String(),
       'userId': widget.user.id,
@@ -297,7 +297,7 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _payWith(Tender t, Menu menu) async {
     if (cart.isEmpty) return;
     if (t.requiresRef || (t.kind == 'CARD' && _terminal != null)) return _split(menu, only: t);
-    await _pay([t.payment(_uuid.v4(), cart.total, DateTime.now().toUtc().toIso8601String())]);
+    await _pay([t.payment(_uuid.v7(), cart.total, DateTime.now().toUtc().toIso8601String())]);
   }
 
   /// تقسيم الدفع على أكثر من طريقة، مع النقد المستلم والباقي
@@ -331,7 +331,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final orderNumber = await widget.sync.db.nextOrderNumber();
     final invoice = await widget.sync.nextInvoice();
     final order = paidOrderMap(
-      cart: cart, id: _uuid.v4(), invoice: invoice, shiftId: widget.shift['id'], userId: widget.user.id,
+      cart: cart, id: _uuid.v7(), invoice: invoice, shiftId: widget.shift['id'], userId: widget.user.id,
       orderNumber: orderNumber, payments: payments, now: now, phone: phone,
     );
     final change = payments.fold<int>(0, (s, p) => s + ((p['tendered'] as int?) ?? (p['amount'] as int)) - (p['amount'] as int));
@@ -445,7 +445,7 @@ class _SalesScreenState extends State<SalesScreen> {
     if (approver == null || !mounted) return;
     final move = {
       ...m,
-      'id': _uuid.v4(),
+      'id': _uuid.v7(),
       'shiftId': widget.shift['id'],
       'userId': widget.user.id,
       if (approver.id != widget.user.id) 'approvedById': approver.id,

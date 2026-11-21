@@ -16,6 +16,8 @@ datasource db {
 model Company {
   id         String   @id @default(uuid()) @db.Uuid
   name       String
+  /// آخر تعديل يمس ما يسحبه الكاشير (المنيو، الأسعار، العروض، الموظفون…): الأجهزة تقارنه مع كل دفع فتسحب المنيو فورًا
+  menuChangedAt DateTime?
   nameEn     String?
   vatNumber  String?  // الرقم الضريبي (15 رقمًا)
   crNumber   String?  // السجل التجاري

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -45,6 +46,8 @@ class LocalDb implements SignerStorage {
     }
     // 2: إقفال يوم العمل بآخر وردية
     await add('shifts', 'ends_day', 'INTEGER NOT NULL DEFAULT 0');
+    // ح-05: البحث بالوقت (طلبات اليوم، نقد الوردية، الأكثر مبيعًا) بفهرس بدل المرور على كل طلبات 90 يومًا
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at)');
     // 3: إدخال وإخراج النقد في الوردية
     await db.execute('''
           CREATE TABLE IF NOT EXISTS cash_movements (
@@ -191,15 +194,17 @@ class LocalDb implements SignerStorage {
         'payload': jsonEncode(order),
       };
 
-  Future<void> saveOrder(Map<String, dynamic> order) =>
-      db.insert('orders', _orderRow(order), conflictAlgorithm: ConflictAlgorithm.replace);
+  Future<void> saveOrder(Map<String, dynamic> order) async {
+    await db.insert('orders', _orderRow(order), conflictAlgorithm: ConflictAlgorithm.replace);
+    _countTop(order);
+  }
 
   /// الطلب ومستنده الموقّع وتقدّم عدّاد الهيئة معًا: إما يُحفظان أو لا يُحفظ أيّ منهما
   @override
   Future<void> saveOrderWithKv(Map<String, dynamic> order, String key, String value) => db.transaction((t) async {
         await t.insert('orders', _orderRow(order), conflictAlgorithm: ConflictAlgorithm.replace);
         await t.insert('kv', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
-      });
+      }).then((_) => _countTop(order));
 
   /// الطلبات منذ وقت معيّن (الأحدث أولًا) مع حالة المزامنة في المفاتيح _synced و _syncError
   Future<List<Map<String, dynamic>>> ordersSince(String isoTime) async {
@@ -333,15 +338,33 @@ class LocalDb implements SignerStorage {
 
   Future<void> savePinnedProducts(List<String> ids) => set('pinned_products', jsonEncode(ids));
 
-  /// الأصناف الأكثر بيعًا على هذا الجهاز منذ وقت معيّن (بالكمية)
-  Future<List<String>> topProducts(String sinceIso, {int limit = 16}) async {
-    final counts = <String, int>{};
-    for (final o in await ordersSince(sinceIso)) {
-      if (o['status'] != 'PAID') continue;
-      for (final i in o['items'] as List) {
-        counts[i['productId']] = (counts[i['productId']] ?? 0) + (i['quantity'] as int);
-      }
+  /// الأصناف الأكثر بيعًا على هذا الجهاز منذ وقت معيّن (بالكمية).
+  /// ح-05: تُستدعى بعد كل بيع، وفرع مزدحم فيه آلاف الطلبات في 14 يومًا (نحو ثانية على الآيباد لو قُرئت كلها
+  /// كل مرة). تُحسب مرة كل 6 ساعات خارج خيط الواجهة، وتُحدَّث بكل بيع جديد.
+  Map<String, int>? _top;
+  DateTime? _topAt;
+  final _topSeen = <String>{};
+
+  void _countTop(Map<String, dynamic> o) {
+    final top = _top;
+    if (top == null || o['status'] != 'PAID' || !_topSeen.add(o['id'] as String)) return;
+    for (final i in (o['items'] as List?) ?? const []) {
+      final id = i['productId'] as String?;
+      if (id != null) top[id] = (top[id] ?? 0) + ((i['quantity'] as num?)?.toInt() ?? 1);
     }
+  }
+
+  Future<List<String>> topProducts(String sinceIso, {int limit = 16}) async {
+    if (_top == null || DateTime.now().difference(_topAt!) > const Duration(hours: 6)) {
+      final rows = await db.query('orders', columns: ['id', 'payload'], where: "created_at >= ? AND status = 'PAID'", whereArgs: [sinceIso]);
+      final payloads = [for (final r in rows) r['payload'] as String];
+      _top = await Isolate.run(() => _countProducts(payloads));
+      _topAt = DateTime.now();
+      _topSeen
+        ..clear()
+        ..addAll(rows.map((r) => r['id'] as String));
+    }
+    final counts = _top!;
     final ids = counts.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
     return ids.take(limit).toList();
   }
@@ -408,4 +431,17 @@ class LocalDb implements SignerStorage {
           whereArgs: [s['id'], s['closedAt'], s['closingCash'], s['expectedCash'], s['endsDay'] == true ? 1 : 0]);
     }
   }
+}
+
+/// عدّ كميات الأصناف من نصوص الطلبات (يعمل في خيط منفصل)
+Map<String, int> _countProducts(List<String> payloads) {
+  final counts = <String, int>{};
+  for (final t in payloads) {
+    final o = jsonDecode(t) as Map<String, dynamic>;
+    for (final i in (o['items'] as List?) ?? const []) {
+      final id = i['productId'] as String?;
+      if (id != null) counts[id] = (counts[id] ?? 0) + ((i['quantity'] as num?)?.toInt() ?? 1);
+    }
+  }
+  return counts;
 }

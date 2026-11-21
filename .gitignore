@@ -32,3 +32,5 @@ out/
 dashboard/out/
 installer/output/
 installer/vcredist/
+
+backend/test/load/results-*.json

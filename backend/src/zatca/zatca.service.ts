@@ -236,36 +236,47 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async ensureDocuments(orderId: string) {
-    const order = await this.prisma.order.findUnique({
+    // ح-02: الفحوص الخفيفة أولًا (الطلب بلا أسطره، وضع المنشأة، الدولة، ربط الجهاز) — أغلب الطلبات تنتهي هنا
+    // (الربط مطفأ، أو الجهاز يوقّع بنفسه) دون قراءة الطلب كاملًا بفرعه ومنشأته وامتيازه
+    const o = await this.prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
-    }).then((o) => (o ? this.atSaleOwner(o) : o));
-    if (!order || (order.status !== 'PAID' && order.status !== 'VOIDED' && order.status !== 'REFUNDED')) return;
-    if (order.branch.company.zatcaMode === 'OFF') return;
+      select: {
+        id: true, status: true, deviceId: true, companyId: true, branchId: true, userId: true, total: true, orderNumber: true,
+        branch: { select: { countryCode: true, company: { select: { zatcaMode: true } } } },
+      },
+    });
+    if (!o || (o.status !== 'PAID' && o.status !== 'VOIDED' && o.status !== 'REFUNDED')) return;
+    if (o.branch.company.zatcaMode === 'OFF') return;
     // فواتير الهيئة للفروع في السعودية فقط
-    if (!countryOf(order.branch.countryCode).zatca) return;
+    if (!countryOf(o.branch.countryCode).zatca) return;
     // الجهاز المربوط بمفتاحه يصدر مستنداته ويوقّعها بنفسه (سلسلة العدّاد ملكه): الخادم لا يصدر له
-    const dev = await this.prisma.device.findUnique({ where: { id: order.deviceId }, select: { zatcaKeyOnDevice: true } });
+    const dev = await this.prisma.device.findUnique({ where: { id: o.deviceId }, select: { zatcaKeyOnDevice: true } });
     if (dev?.zatcaKeyOnDevice) {
       // الجهاز لم يوقّع مستند هذا الطلب (تعذّر التوقيع، أو ربط لم يكتمل عنده): لا يُصدر الخادم بدلًا منه
       // (العدّاد ملك الجهاز)، لكن لا يمر صامتًا — تنبيه في سلامة الطلبات وفي متابعة الأخطاء
-      const need = order.status === 'PAID' ? 'INVOICE' : 'CREDIT_NOTE';
-      const has = await this.prisma.zatcaDocument.count({ where: { orderId: order.id, type: need } });
-      const flagged = has || (await this.prisma.orderFlag.count({ where: { orderId: order.id, kind: 'ZATCA_UNSIGNED' } }));
+      const need = o.status === 'PAID' ? 'INVOICE' : 'CREDIT_NOTE';
+      const has = await this.prisma.zatcaDocument.count({ where: { orderId: o.id, type: need } });
+      const flagged = has || (await this.prisma.orderFlag.count({ where: { orderId: o.id, kind: 'ZATCA_UNSIGNED' } }));
       if (!flagged) {
         await this.prisma.orderFlag.createMany({
           data: [{
-            companyId: order.companyId, branchId: order.branchId, orderId: order.id, userId: order.userId, kind: 'ZATCA_UNSIGNED', amount: order.total,
-            text: `${need === 'INVOICE' ? 'فاتورة' : 'إشعار دائن'} الطلب ${order.orderNumber} لم يوقّعه الجهاز ولم يُرسل للهيئة — راجع ربط الجهاز`,
+            companyId: o.companyId, branchId: o.branchId, orderId: o.id, userId: o.userId, kind: 'ZATCA_UNSIGNED', amount: o.total,
+            text: `${need === 'INVOICE' ? 'فاتورة' : 'إشعار دائن'} الطلب ${o.orderNumber} لم يوقّعه الجهاز ولم يُرسل للهيئة — راجع ربط الجهاز`,
           }],
         }).catch(() => undefined);
         await recordError(this.prisma, {
           source: 'SERVER', message: 'ZatcaUnsigned: طلب من جهاز مربوط بمفتاحه بلا مستند موقّع', path: 'zatca/ensureDocuments',
-          companyId: order.companyId, detail: `order ${order.id} device ${order.deviceId} status ${order.status}`,
+          companyId: o.companyId, detail: `order ${o.id} device ${o.deviceId} status ${o.status}`,
         }).catch(() => undefined);
       }
       return;
     }
+
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { items: true, payments: true, branch: { include: { company: true, franchisee: true } } },
+    }).then((x) => (x ? this.atSaleOwner(x) : x));
+    if (!order) return;
 
     // المرتجع: إشعار دائن بمبلغ المرتجع فقط، مرجعه فاتورة الطلب الأصلي
     if (order.status === 'REFUNDED') {

@@ -123,6 +123,25 @@ describe('المزامنة', () => {
     assert.equal((await call('PUT', `/admin/branches/${f.branchId}`, { name: 'الفرع الأول', dayCutoffMinutes: 900 }, O)).s, 400);
   });
 
+  it('ح-04: تعديل المنيو في لوحة التحكم يغيّر علامة المنيو في رد الدفع (فيسحبه الجهاز فورًا)', async () => {
+    const { SyncService } = await import('../src/sync/sync.service');
+    const svc = c.app.get(SyncService) as unknown as { stamps: Map<string, unknown> };
+    const m = await call('GET', '/sync/menu', undefined, f.deviceHeaders);
+    assert.equal(typeof m.j.menuStamp, 'string');
+    const p1 = await call('POST', '/sync/push', { shifts: [], orders: [] }, f.deviceHeaders);
+    assert.equal(p1.j.menuStamp, m.j.menuStamp, 'بلا تعديل: نفس العلامة');
+    const r = await call('POST', '/admin/menu/categories', { name: 'حلويات' }, bearer(f.ownerToken));
+    assert.ok(r.s < 300, JSON.stringify(r.j));
+    let changed = false;
+    for (let i = 0; i < 40 && !changed; i++) {
+      svc.stamps.clear(); // تجاوز ذاكرة العشر ثوانٍ في الاختبار
+      const p2 = await call('POST', '/sync/push', { shifts: [], orders: [] }, f.deviceHeaders);
+      changed = p2.j.menuStamp !== m.j.menuStamp;
+      if (!changed) await new Promise((res) => setTimeout(res, 50));
+    }
+    assert.ok(changed, 'العلامة تغيّرت بعد التعديل');
+  });
+
   it('جهاز بلا رمز صحيح لا يدفع طلبات', async () => {
     const r = await call('POST', '/sync/push', { shifts: [], orders: [] }, { 'x-device-id': f.deviceId, authorization: 'Bearer wrong' });
     assert.equal(r.s, 401);

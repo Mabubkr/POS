@@ -118,7 +118,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
     final now = DateTime.now().toUtc().toIso8601String();
     final refund = <String, dynamic>{
-      'id': _uuid.v4(),
+      'id': _uuid.v7(),
       'shiftId': widget.shift['id'],
       'userId': widget.user.id,
       'orderNumber': await widget.sync.db.nextOrderNumber(),
@@ -140,7 +140,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       'voidReason': draft.reason,
       'voidedAt': now,
       'items': draft.items,
-      'payments': [draft.tender.payment(_uuid.v4(), draft.total, now)],
+      'payments': [draft.tender.payment(_uuid.v7(), draft.total, now)],
     };
     // إشعار دائن موقّع على الجهاز بمبلغ المرتجع، مرجعه فاتورة الطلب الأصلي
     await widget.sync.saveOrder(refund, zatca: 'CREDIT_NOTE', billingReference: invoiceDocNumber(order));
@@ -544,7 +544,7 @@ class _RefundDialogState extends State<_RefundDialog> {
       vatGross += g - net;
       netSum += net;
       items.add({
-        'id': _uuid.v4(),
+        'id': _uuid.v7(),
         'productId': l['productId'],
         'nameSnapshot': l['nameSnapshot'],
         'quantity': _qty[i],
