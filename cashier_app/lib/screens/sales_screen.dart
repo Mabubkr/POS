@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/money.dart';
 import '../core/permissions.dart';
+import '../models/order_build.dart';
 import '../models/cart.dart';
 import '../models/cash.dart';
 import '../models/menu.dart';
@@ -325,44 +326,10 @@ class _SalesScreenState extends State<SalesScreen> {
     final now = DateTime.now().toUtc().toIso8601String();
     final orderNumber = await widget.sync.db.nextOrderNumber();
     final invoice = await widget.sync.nextInvoice();
-    final order = <String, dynamic>{
-      'id': _uuid.v4(),
-      ...invoice,
-      'shiftId': widget.shift['id'],
-      'userId': widget.user.id,
-      if (cart.table != null) 'tableId': cart.table!.id,
-      'orderNumber': orderNumber,
-      'type': cart.type.name,
-      if (cart.provider != null) 'deliveryProviderId': cart.provider!.id,
-      'status': 'PAID',
-      'subtotal': cart.subtotal,
-      'discount': cart.discountNet,
-      if (cart.discountById != null && cart.hasManualDiscount) 'discountById': cart.discountById,
-      if (!cart.promo.isEmpty) 'promotions': cart.promo.snapshot,
-      'vatAmount': cart.vat,
-      'total': cart.total,
-      'createdAt': now,
-      'paidAt': now,
-      if (cart.startedAt != null) 'startedAt': cart.startedAt!.toUtc().toIso8601String(),
-      if (cart.carPlate.trim().isNotEmpty) 'carPlate': cart.carPlate.trim(),
-      if (cart.carColor != null) 'carColor': cart.carColor,
-      if (phone.isNotEmpty) 'customerPhone': phone,
-      'items': [
-        for (final l in cart.lines)
-          {
-            'id': l.id,
-            'productId': l.product.id,
-            'nameSnapshot': l.title,
-            'quantity': l.quantity,
-            'unitPrice': l.unitGross,
-            'taxRateBp': l.product.taxRateBp,
-            'lineTotal': l.lineNet,
-            'modifiers': l.modifiers.map((m) => m.toJson()).toList(),
-            if (l.notes != null) 'notes': l.notes,
-          }
-      ],
-      'payments': payments,
-    };
+    final order = paidOrderMap(
+      cart: cart, id: _uuid.v4(), invoice: invoice, shiftId: widget.shift['id'], userId: widget.user.id,
+      orderNumber: orderNumber, payments: payments, now: now, phone: phone,
+    );
     final change = payments.fold<int>(0, (s, p) => s + ((p['tendered'] as int?) ?? (p['amount'] as int)) - (p['amount'] as int));
 
     // الحفظ المحلي أولًا — لا ننتظر الشبكة (والفاتورة تُوقَّع على الجهاز إن كان مربوطًا بالهيئة)

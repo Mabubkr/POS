@@ -408,7 +408,7 @@ export function aggregateSql(spec: AggSpec, f: F) {
 
 /** يحوّل قيم Postgres (Decimal/bigint/Date) إلى أرقام ونصوص قابلة للعرض */
 export function normalize(rows: Record<string, unknown>[], columns: Col[]) {
-  return rows.map((r) => {
+  const out = rows.map((r) => {
     const o: Record<string, unknown> = {};
     for (const c of columns) {
       const v = r[c.key];
@@ -421,6 +421,40 @@ export function normalize(rows: Record<string, unknown>[], columns: Col[]) {
     }
     return o;
   });
+  balanceRounding(rows, out, columns);
+  return out;
+}
+
+/**
+ * تقريب متوازن لأعمدة المبالغ: القيم الموزّعة (حصة كل صنف من خصم الفاتورة وضريبتها) كسور،
+ * وتقريب كل سطر وحده يجعل مجموع العمود يختلف هللة أو أكثر عن الإجمالي الدقيق، فيختلف تقرير
+ * الأصناف عن ملخص المبيعات. هنا يُقرَّب المجموع الدقيق، ويُوزَّع الفرق على الأسطر الأكبر كسرًا.
+ */
+function balanceRounding(raw: Record<string, unknown>[], out: Record<string, unknown>[], columns: Col[]) {
+  for (const c of columns) {
+    // الأعمدة التي تُجمع فقط (المتوسطات لا)
+    if (c.type !== 'money' || !c.total) continue;
+    let exact = 0, rounded = 0;
+    const frac: { i: number; r: number }[] = [];
+    raw.forEach((r, i) => {
+      const v = r[c.key];
+      const n = v instanceof Prisma.Decimal ? Number(v) : typeof v === 'number' ? v : null;
+      if (n == null || out[i][c.key] == null) return;
+      exact += n;
+      rounded += out[i][c.key] as number;
+      frac.push({ i, r: n - (out[i][c.key] as number) });
+    });
+    let diff = Math.round(exact) - rounded;
+    if (!diff) continue;
+    // الفرق موجب: نرفع الأسطر التي خسرت أكثر بالتقريب؛ سالب: نخفض التي كسبت أكثر
+    frac.sort((x, y) => (diff > 0 ? y.r - x.r : x.r - y.r));
+    for (const { i } of frac) {
+      if (!diff) break;
+      const step = diff > 0 ? 1 : -1;
+      out[i][c.key] = (out[i][c.key] as number) + step;
+      diff -= step;
+    }
+  }
 }
 
 export function totalsOf(rows: Record<string, unknown>[], columns: Col[]) {

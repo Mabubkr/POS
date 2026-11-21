@@ -129,7 +129,17 @@ class Cart {
   int get total => grossBeforeDiscount - discountGross;
   int get vat {
     final g = grossBeforeDiscount;
-    return g == 0 ? 0 : (_vatBeforeDiscount * total / g).round();
+    if (g == 0) return 0;
+    // مع الخصم والسلة بنسبة واحدة: الضريبة على الإجمالي مرة واحدة = round(الإجمالي × ن ÷ (1+ن))،
+    // فلا تتراكم فروق تقريب الأسطر (كانت تصل هللتين أو ثلاثًا عن 15% بالضبط)
+    final rates = {for (final l in lines) l.product.taxRateBp};
+    if (discountGross > 0 && rates.length == 1) {
+      final r = rates.first;
+      final exact = (total * r / (10000 + r)).round();
+      // الخصم الصافي لا يكون سالبًا (خصم هللة أو هللتين أصغر من فرق التقريب)
+      if (_netBeforeDiscount - (total - exact) >= 0) return exact;
+    }
+    return (_vatBeforeDiscount * total / g).round();
   }
   int get subtotal => total - vat;
   int get discountNet => _netBeforeDiscount - subtotal;
