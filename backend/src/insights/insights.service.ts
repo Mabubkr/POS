@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { businessDateOf, ymd } from '../org/business-day';
+import { sinceSql, sinceWhere } from '../auth/scope';
 import { aggregateSql, F } from '../reports/engine';
 import { InsightsWatchService } from './watch.service';
 import { FLAG_LABEL, FlagKind } from '../sync/order-checks';
@@ -13,7 +14,8 @@ import { FLAG_LABEL, FlagKind } from '../sync/order-checks';
  *  ٣) الملخص اليومي: أبرز ما تغيّر أمس وما يحتاج انتباهًا، بقوالب نصية ثابتة.
  */
 
-export interface Scope { companyId: string; branchIds: string[] | null }
+/** since: فروع اشترتها شركة الامتياز ← تاريخ الشراء (لا ترى مبيعات المالك السابق) */
+export interface Scope { companyId: string; branchIds: string[] | null; since?: Record<string, string> | null }
 
 export type Severity = 'high' | 'medium';
 export interface Finding {
@@ -80,8 +82,9 @@ export class InsightsService {
     return { to, from, baseFrom, cutoff: co.dayCutoffMinutes };
   }
 
-  private branchCond(s: Scope, col = Prisma.sql`o."branchId"`) {
-    return s.branchIds ? Prisma.sql`AND ${col} = ANY(${s.branchIds}::uuid[])` : Prisma.empty;
+  private branchCond(s: Scope, col = Prisma.sql`o."branchId"`, raw: [string, string] = ['o."branchId"', 'o."businessDate"']) {
+    const scope = s.branchIds ? Prisma.sql`AND ${col} = ANY(${s.branchIds}::uuid[])` : Prisma.empty;
+    return Prisma.sql`${scope}${sinceSql(s.since, raw[0], raw[1])}`;
   }
 
   private async orderStats(s: Scope, by: 'userId' | 'branchId', baseFrom: Date, from: Date, to: Date): Promise<Row[]> {
@@ -125,7 +128,7 @@ export class InsightsService {
           COUNT(*) FILTER (WHERE sh."expectedCash" - sh."closingCash" > 1000)::int AS "shortShifts"
         FROM "Shift" sh JOIN "Branch" b ON b.id = sh."branchId"
         WHERE b."companyId" = ${s.companyId}::uuid AND sh."closedAt" IS NOT NULL AND sh."closingCash" IS NOT NULL AND sh."expectedCash" IS NOT NULL
-          AND sh."businessDate" BETWEEN ${ymd(from)}::date AND ${ymd(to)}::date ${this.branchCond(s, Prisma.sql`sh."branchId"`)}
+          AND sh."businessDate" BETWEEN ${ymd(from)}::date AND ${ymd(to)}::date ${this.branchCond(s, Prisma.sql`sh."branchId"`, ['sh."branchId"', 'sh."businessDate"'])}
         GROUP BY 1`,
     ]);
     const ids = [...new Set([...byUser.map((r) => r.key), ...cash.map((c) => c.uid)])];
@@ -217,6 +220,7 @@ export class InsightsService {
       companyId: s.companyId,
       createdAt: { gte: since },
       ...(s.branchIds ? { branchId: { in: s.branchIds } } : {}),
+      ...(s.since ? { order: sinceWhere(s.since) } : {}),
       ...(onlyOpen ? { reviewedAt: null } : {}),
     };
     const rows = await this.prisma.orderFlag.findMany({
@@ -247,7 +251,7 @@ export class InsightsService {
 
   async reviewFlag(s: Scope, id: string, by: string, note: string | null) {
     const r = await this.prisma.orderFlag.updateMany({
-      where: { id, companyId: s.companyId, ...(s.branchIds ? { branchId: { in: s.branchIds } } : {}) },
+      where: { id, companyId: s.companyId, ...(s.branchIds ? { branchId: { in: s.branchIds } } : {}), ...(s.since ? { order: sinceWhere(s.since) } : {}) },
       data: { reviewedAt: new Date(), reviewedById: by, reviewNote: note },
     });
     return r.count > 0;
@@ -260,7 +264,7 @@ export class InsightsService {
 
   private async computeMenu(s: Scope, days: number) {
     const { from, to } = await this.period(s.companyId, days);
-    const f: F = { companyId: s.companyId, from, to, branchIds: s.branchIds, includeRefunds: true };
+    const f: F = { companyId: s.companyId, from, to, branchIds: s.branchIds, since: s.since, includeRefunds: true };
     const q = aggregateSql({ fact: 'line', dims: ['productId', 'product', 'categoryId', 'category'], measures: ['qty', 'net', 'cost'] }, f);
     const rows = (await this.prisma.$queryRaw<Record<string, unknown>[]>(q.sql)).map((r) => ({
       productId: String(r.productId), product: String(r.product), categoryId: r.categoryId ? String(r.categoryId) : '-', category: String(r.category),

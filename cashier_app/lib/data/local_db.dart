@@ -213,18 +213,23 @@ class LocalDb implements SignerStorage {
     }).toList();
   }
 
-  Future<List<Map<String, dynamic>>> pendingOrders({int limit = 100}) async {
-    final r = await db.query('orders',
-        where: 'synced = 0', orderBy: 'created_at', limit: limit);
-    return r.map((e) => jsonDecode(e['payload'] as String) as Map<String, dynamic>).toList();
+  Future<List<Map<String, dynamic>>> pendingOrders({int limit = 100}) async =>
+      [for (final r in await pendingOrderRows(limit: limit)) r.order];
+
+  /// الطلبات المعلّقة مع نصها المحفوظ كما أُرسل: علامة «أُرسل» تُوضع فقط إن لم يتغير بعد الإرسال
+  Future<List<({Map<String, dynamic> order, String sent})>> pendingOrderRows({int limit = 100}) async {
+    final r = await db.query('orders', where: 'synced = 0', orderBy: 'created_at', limit: limit);
+    return [for (final e in r) (order: jsonDecode(e['payload'] as String) as Map<String, dynamic>, sent: e['payload'] as String)];
   }
 
-  Future<void> markOrderSynced(String id) =>
-      db.update('orders', {'synced': 1, 'sync_error': null}, where: 'id = ?', whereArgs: [id]);
+  /// [sent]: النص الذي أُرسل. إلغاء أو تسليم أثناء المزامنة يغيّر الطلب فيبقى معلّقًا ويُرسل في الدورة التالية
+  /// (بدونه كانت النسخة الجديدة تُعلَّم «أُرسلت» ولا تصل الخادم أبدًا).
+  Future<void> markOrderSynced(String id, {String? sent}) => db.update('orders', {'synced': 1, 'sync_error': null},
+      where: sent == null ? 'id = ?' : 'id = ? AND payload = ?', whereArgs: [id, if (sent != null) sent]);
 
   /// الطلب المرفوض يبقى محفوظًا محليًا مع سبب الرفض لمراجعته، ولا يُعاد إرساله تلقائيًا
-  Future<void> markOrderRejected(String id, String reason) =>
-      db.update('orders', {'synced': -1, 'sync_error': reason}, where: 'id = ?', whereArgs: [id]);
+  Future<void> markOrderRejected(String id, String reason, {String? sent}) => db.update('orders', {'synced': -1, 'sync_error': reason},
+      where: sent == null ? 'id = ?' : 'id = ? AND payload = ?', whereArgs: [id, if (sent != null) sent]);
 
   /// عدد الطلبات غير المرسلة، وأقدم طلب خارج أول [batch] (لإبلاغ الخادم بحالة الجهاز)
   Future<({int total, String? oldestOutsideBatch})> pendingStatus({int batch = 100}) async {
@@ -373,7 +378,8 @@ class LocalDb implements SignerStorage {
   }
 
   Future<List<Map<String, dynamic>>> pendingShifts() async {
-    final r = await db.query('shifts', where: 'synced = 0');
+    // حد الخادم للدفعة الواحدة؛ الباقي في الدورة التالية
+    final r = await db.query('shifts', where: 'synced = 0', orderBy: 'opened_at', limit: 100);
     return r
         .map((s) => {
               'id': s['id'],
@@ -391,6 +397,15 @@ class LocalDb implements SignerStorage {
   Future<void> markShiftsSynced(List<String> ids) async {
     for (final id in ids) {
       await db.update('shifts', {'synced': 1}, where: 'id = ?', whereArgs: [id]);
+    }
+  }
+
+  /// الورديات المرسلة كما أُرسلت: إغلاق الوردية أثناء المزامنة يتركها معلّقة لتُرسل مغلقة
+  Future<void> markShiftsSent(List<Map<String, dynamic>> sent) async {
+    for (final s in sent) {
+      await db.update('shifts', {'synced': 1},
+          where: 'id = ? AND closed_at IS ? AND closing_cash IS ? AND expected_cash IS ? AND ends_day = ?',
+          whereArgs: [s['id'], s['closedAt'], s['closingCash'], s['expectedCash'], s['endsDay'] == true ? 1 : 0]);
     }
   }
 }

@@ -17,7 +17,7 @@ export class InsightsController {
   constructor(private readonly insights: InsightsService, private readonly watch: InsightsWatchService) {}
 
   private scope(a: AdminContext): Scope {
-    return { companyId: a.companyId, branchIds: a.branchIds ?? null };
+    return { companyId: a.companyId, branchIds: a.branchIds ?? null, since: a.since ?? null };
   }
 
   @RequirePermission('insights.view')

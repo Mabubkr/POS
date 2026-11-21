@@ -89,6 +89,10 @@ class FakeDb extends Fake implements LocalDb {
   @override
   Future<List<Map<String, dynamic>>> pendingOrders({int limit = 100}) async => const [];
   @override
+  Future<List<({Map<String, dynamic> order, String sent})>> pendingOrderRows({int limit = 100}) async => const [];
+  @override
+  Future<void> markShiftsSent(List<Map<String, dynamic>> sent) async {}
+  @override
   Future<List<Map<String, dynamic>>> pendingCashMovements() async => const [];
   @override
   Future<int> pendingCount() async => 0;

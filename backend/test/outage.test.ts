@@ -137,4 +137,23 @@ describe('الانقطاع والمزامنة', () => {
     assert.equal(r.filter((x) => x.result === 'accepted').length, 10);
     assert.equal(await count(orders.map((o) => o.id)), 20);
   });
+
+  it('عنصر مخالف في الدفعة (ملاحظة نقد طويلة، 12 عرضًا) يُرفض وحده، والبقية تُقبل: الجهاز لا يتوقف عن المزامنة', async () => {
+    const good = offline(5, 6001, 5 * 60_000);
+    const bad = { ...offline(1, 6010, 60_000)[0], promotions: Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, name: 'عرض', amount: 1 })) };
+    const longNote = { id: randomUUID(), shiftId: s.id, userId: f.ownerId, type: 'OUT', reason: 'BANK_DEPOSIT', amount: 1000, reference: 'R'.repeat(70), createdAt: new Date().toISOString() };
+    const okMove = { ...longNote, id: randomUUID(), reference: 'DEP-1' };
+    const r = await call('POST', '/sync/push', { shifts: [], orders: [...good, bad], cashMovements: [longNote, okMove] }, f.deviceHeaders);
+    assert.equal(r.s, 200, JSON.stringify(r.j).slice(0, 300));
+    const res = r.j.orders as Result[];
+    assert.equal(res.filter((x) => x.result === 'accepted').length, 5);
+    const rej = res.find((x) => x.id === bad.id)!;
+    assert.equal(rej.result, 'rejected');
+    assert.match(rej.reason ?? '', /promotions/);
+    const moves = r.j.cashMovements as Result[];
+    assert.equal(moves.find((x) => x.id === longNote.id)?.result, 'rejected');
+    assert.equal(moves.find((x) => x.id === okMove.id)?.result, 'accepted');
+    const saved = await c.prisma.syncRejection.findMany({ where: { refId: { in: [bad.id, longNote.id] } } });
+    assert.equal(saved.length, 2, 'المرفوض محفوظ للإدارة بنصه');
+  });
 });

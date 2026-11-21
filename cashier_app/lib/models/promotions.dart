@@ -97,10 +97,14 @@ class PromoResult {
   bool get isEmpty => total == 0;
 
   /// لقطة تُحفظ مع الطلب وتُرسل للخادم للتقارير
-  List<Map<String, dynamic>> get snapshot => [
-        for (final e in byPromo.entries)
-          if (e.value.amount > 0) {'id': e.key, 'name': e.value.name, 'amount': e.value.amount}
-      ];
+  /// (أعلى 10 عروض قيمةً: حد الخادم؛ مبلغ الخصم الكامل في الطلب نفسه لا يتأثر)
+  List<Map<String, dynamic>> get snapshot {
+    final list = [
+      for (final e in byPromo.entries)
+        if (e.value.amount > 0) {'id': e.key, 'name': e.value.name, 'amount': e.value.amount}
+    ]..sort((a, b) => (b['amount'] as int).compareTo(a['amount'] as int));
+    return list.take(10).toList();
+  }
 }
 
 class _Unit {

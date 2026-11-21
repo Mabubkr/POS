@@ -249,13 +249,13 @@ export class SupplyController {
   @RequirePermission('supply.settings', 'supply.review', 'supply.approve')
   @Get('price-lists')
   priceLists(@CurrentAdmin() a: AdminContext) {
-    return this.supply.priceLists(a.companyId);
+    return this.supply.priceLists(a.companyId, { branchIds: a.branchIds ?? null, franchiseeId: a.franchiseeId });
   }
 
   @RequirePermission('supply.settings', 'supply.review', 'supply.approve')
   @Get('price-lists/:listId')
   priceList(@CurrentAdmin() a: AdminContext, @Param('listId', ParseUUIDPipe) id: string) {
-    return this.supply.priceList(a.companyId, id);
+    return this.supply.priceList(a.companyId, id, { branchIds: a.branchIds ?? null, franchiseeId: a.franchiseeId });
   }
 
   @RequirePermission('supply.settings')

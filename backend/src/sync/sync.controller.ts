@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { CurrentDevice, DeviceAuthGuard, DeviceContext } from '../auth/device-auth.guard';
-import { SyncPushDto } from './sync.dto';
+import { splitPush, SyncPushEnvelope } from './sync.dto';
 import { SyncService } from './sync.service';
 
 @Controller('sync')
@@ -17,7 +17,9 @@ export class SyncController {
   /** الجهاز يدفع الورديات والطلبات المسجّلة محليًا */
   @Post('push')
   @HttpCode(200)
-  push(@CurrentDevice() device: DeviceContext, @Body() dto: SyncPushDto) {
-    return this.sync.push(device, dto);
+  push(@CurrentDevice() device: DeviceContext, @Body() body: SyncPushEnvelope) {
+    // كل عنصر يُتحقق وحده: المخالف يُرفض وحده ولا يوقف مزامنة الجهاز
+    const { dto, invalid } = splitPush(body);
+    return this.sync.push(device, dto, invalid);
   }
 }

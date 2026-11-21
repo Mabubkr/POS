@@ -366,6 +366,8 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
             if (_reason != 'FLOAT_IN') ...[
               TextField(
                 controller: _ref,
+                // حدود الخادم نفسها: حقل أطول كان يرفض دفعة المزامنة كلها
+                maxLength: 60,
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
                   labelText: _reason == 'BANK_DEPOSIT' ? tr('رقم إيصال الإيداع') : tr('رقم الفاتورة أو الإيصال (اختياري)'),
@@ -376,6 +378,7 @@ class _CashMoveDialogState extends State<_CashMoveDialog> {
             ],
             TextField(
               controller: _note,
+              maxLength: 200,
               decoration: InputDecoration(
                 labelText: _reason.startsWith('OTHER') ? tr('السبب *') : tr('ملاحظة (اختياري)'),
                 hintText: _reason == 'PETTY_EXPENSE' ? tr('مثل: شراء ثلج، أدوات تنظيف') : null,

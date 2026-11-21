@@ -144,7 +144,9 @@ class SyncService extends ChangeNotifier {
     _busy = true;
     try {
       final shifts = await db.pendingShifts();
-      final orders = await db.pendingOrders();
+      final rows = await db.pendingOrderRows();
+      final orders = [for (final r in rows) r.order];
+      final sentText = {for (final r in rows) r.order['id'] as String: r.sent};
       final moves = await db.pendingCashMovements();
       final status = await db.pendingStatus();
       if (shifts.isNotEmpty || orders.isNotEmpty || moves.isNotEmpty) {
@@ -171,13 +173,13 @@ class SyncService extends ChangeNotifier {
       noteServerTime(res['serverTime'] as String?, sentAt);
       zatcaSigner.markBacklogSent(backlog.map((b) => b['id'] as String));
       {
-        await db.markShiftsSynced(shifts.map((s) => s['id'] as String).toList());
+        await db.markShiftsSent(shifts);
         for (final r in res['orders'] as List) {
           if (r['result'] == 'rejected') {
-            await db.markOrderRejected(r['id'], r['reason'] ?? '');
+            await db.markOrderRejected(r['id'], r['reason'] ?? '', sent: sentText[r['id']]);
             ErrorReporter.add(tr('طلب رفضه الخادم: {0}', [r['reason'] ?? '']), null, screen: 'sync');
           } else {
-            await db.markOrderSynced(r['id']); // accepted أو duplicate
+            await db.markOrderSynced(r['id'], sent: sentText[r['id']]); // accepted أو duplicate
           }
         }
         for (final r in (res['cashMovements'] as List?) ?? const []) {

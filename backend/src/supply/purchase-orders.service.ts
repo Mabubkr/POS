@@ -8,6 +8,16 @@ import { Actor } from './supply.service';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
 const inScope = (a: Actor, id: string) => !a.branchIds || a.branchIds.includes(id);
+
+/**
+ * أمر الشراء قد يجمع فروعًا لأكثر من شركة امتياز: من نطاقه فروع محددة يرى أسطره ويعدّل كمياته
+ * ويستلمها فقط؛ ما يمس الأمر كله (تعديل، إرسال، إلغاء، تكرار) لمن يشمل نطاقه كل فروع الأمر.
+ */
+function assertWhole(a: Actor, branchIds: string[]) {
+  if (a.branchIds && branchIds.some((b) => !a.branchIds!.includes(b))) {
+    throw new ForbiddenException('أمر الشراء يشمل فروعًا خارج نطاقك؛ تعدّله الإدارة المركزية');
+  }
+}
 const day = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00Z`);
 
 export interface PoLineInput { branchId: string; itemId: string; quantity: string; unitPrice?: string; taxRateBp?: number }
@@ -85,6 +95,7 @@ export class PurchaseOrdersService {
 
   async create(a: Actor, v: PoInput & { send?: boolean }) {
     const lines = await this.cleanLines(a.companyId, v.supplierId, v.lines);
+    assertWhole(a, lines.map((l) => l.branchId));
     const o = await this.prisma.$transaction(async (tx) => {
       const number = await nextNumber(tx, a.companyId, 'PURCHASE_ORDER', 'PO');
       return tx.purchaseOrder.create({
@@ -102,7 +113,9 @@ export class PurchaseOrdersService {
   async update(a: Actor, id: string, v: PoInput) {
     const o = await this.load(a.companyId, id);
     if (o.status !== 'DRAFT') throw new BadRequestException('يُعدّل الأمر قبل إرساله فقط');
+    assertWhole(a, o.lines.map((l) => l.branchId));
     const lines = await this.cleanLines(a.companyId, v.supplierId, v.lines);
+    assertWhole(a, lines.map((l) => l.branchId));
     await this.prisma.$transaction([
       this.prisma.purchaseOrderLine.deleteMany({ where: { orderId: id } }),
       this.prisma.purchaseOrder.update({
@@ -117,6 +130,7 @@ export class PurchaseOrdersService {
   }
 
   async send(a: Actor, id: string) {
+    assertWhole(a, (await this.load(a.companyId, id)).lines.map((l) => l.branchId));
     const n = await this.prisma.purchaseOrder.updateMany({ where: { id, companyId: a.companyId, status: 'DRAFT' }, data: { status: 'SENT', sentAt: new Date() } });
     if (!n.count) throw new ConflictException('الأمر ليس مسودة');
     return this.get(a, id);
@@ -124,6 +138,7 @@ export class PurchaseOrdersService {
 
   async cancel(a: Actor, id: string) {
     const o = await this.load(a.companyId, id);
+    assertWhole(a, o.lines.map((l) => l.branchId));
     if (!['DRAFT', 'SENT'].includes(o.status) || o.lines.some((l) => l.receivedQty != null)) throw new ConflictException('يُلغى الأمر قبل أي استلام فقط');
     await this.prisma.purchaseOrder.update({ where: { id }, data: { status: 'CANCELLED' } });
     return this.get(a, id);
@@ -132,6 +147,7 @@ export class PurchaseOrdersService {
   /** أمر دوري: نسخة مرسلة من الأمر لكل تاريخ، بالكميات والأسعار نفسها، وموعد التعديل بالفارق نفسه */
   async repeat(a: Actor, id: string, dates: string[]) {
     const o = await this.load(a.companyId, id);
+    assertWhole(a, o.lines.map((l) => l.branchId));
     const clean = [...new Set(dates.map((d) => d.slice(0, 10)))].filter((d) => d !== o.deliveryDate.toISOString().slice(0, 10)).sort();
     if (!clean.length || clean.length > 31) throw new BadRequestException('اختر من يوم إلى 31 يومًا');
     const lead = o.adjustUntil ? o.deliveryDate.getTime() - o.adjustUntil.getTime() : null;
@@ -224,7 +240,10 @@ export class PurchaseOrdersService {
   /** فواتير المورد من المستلم: مسودة لكل فرع بأسطره المستلمة غير المفوترة، تُطابق بفاتورة المورد ثم تُرحّل */
   async invoice(a: Actor, id: string, v: { supplierInvoiceNo?: string; date: string; branchId?: string }) {
     const o = await this.load(a.companyId, id);
-    const open = o.lines.filter((l) => l.receivedQty != null && Fx.of(l.receivedQty).isPos() && !l.invoiceLineId && (!v.branchId || l.branchId === v.branchId));
+    if (v.branchId && !inScope(a, v.branchId)) throw new ForbiddenException('الفرع خارج نطاقك');
+    // فواتير المورّد لفروع النطاق فقط
+    const open = o.lines.filter((l) => l.receivedQty != null && Fx.of(l.receivedQty).isPos() && !l.invoiceLineId
+      && (!v.branchId || l.branchId === v.branchId) && inScope(a, l.branchId));
     const drafted = await this.prisma.purchaseInvoiceLine.findMany({ where: { poLineId: { in: open.map((l) => l.id) }, invoice: { status: 'DRAFT' } }, select: { poLineId: true } });
     const lines = open.filter((l) => !drafted.some((d) => d.poLineId === l.id));
     if (!lines.length) throw new BadRequestException('لا أسطر مستلمة بانتظار الفاتورة');

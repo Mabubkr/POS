@@ -1,3 +1,4 @@
+import { sinceWhere } from '../auth/scope';
 import {
   ConflictException,
   BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, UseGuards,
@@ -108,6 +109,8 @@ export class ZatcaController {
       ...(status ? { status: status as ZatcaDocStatus } : {}),
       ...(branchId ? { branchId } : {}),
       ...(a.branchIds && !branchId ? { branchId: { in: a.branchIds } } : {}),
+      // فرع مشترى: فواتير المالك السابق (برقمه الضريبي) لا تظهر للمالك الجديد
+      ...(a.since ? { order: sinceWhere(a.since) } : {}),
     };
     const take = 50;
     const skip = (Math.max(1, parseInt(page) || 1) - 1) * take;
@@ -133,7 +136,9 @@ export class ZatcaController {
   /** تنزيل ملف XML للمستند */
   @Get('documents/:id/xml')
   async xml(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
-    const doc = await this.prisma.zatcaDocument.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
+    const doc = await this.prisma.zatcaDocument.findFirst({
+      where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}), ...(a.since ? { order: sinceWhere(a.since) } : {}) },
+    });
     if (!doc) throw new NotFoundException();
     let xml: string;
     try {

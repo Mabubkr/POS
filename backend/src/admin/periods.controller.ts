@@ -1,6 +1,6 @@
 import { tenderTotals } from '../org/tenders';
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { IsBoolean, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
@@ -67,6 +67,15 @@ export async function salesSnapshot(prisma: PrismaService, branchId: string, sta
   };
 }
 
+/**
+ * فرع اشترته شركة الامتياز: شهور ما قبل تاريخ الشراء تخص المالك السابق، فلا تراها ولا تقفلها ولا تعيد فتحها.
+ * الشهر الذي حدث فيه الشراء يقفله المركز (فيه أيام للمالكين).
+ */
+function ownsMonth(a: AdminContext, branchId: string, periodStart: Date) {
+  const from = a.since?.[branchId];
+  return !from || periodStart.toISOString().slice(0, 10) >= from;
+}
+
 @Controller('admin')
 @UseGuards(AdminAuthGuard)
 @RequirePermission('periods.close')
@@ -97,6 +106,7 @@ export class PeriodsController {
     const branch = await this.prisma.branch.findFirst({ where: { id: branchId, companyId: a.companyId } });
     if (!branch) throw new NotFoundException('الفرع غير موجود');
     const { start, end } = monthRange(month);
+    if (!ownsMonth(a, branchId, start)) throw new ForbiddenException('هذا الشهر قبل انتقال الفرع لشركتكم');
     if (end.getTime() > Date.now()) {
       return { ready: false, reason: 'الشهر لم ينتهِ بعد', blockers: [], warnings: [], snapshot: await salesSnapshot(this.prisma, branchId, start, end) };
     }
@@ -180,7 +190,7 @@ export class PeriodsController {
       _count: true,
     });
     const branches = await this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true } });
-    return Promise.all(closes.map(async (c) => {
+    return Promise.all(closes.filter((c) => ownsMonth(a, c.branchId, c.periodStart)).map(async (c) => {
       const lateAgg = await this.prisma.order.aggregate({
         where: { branchId: c.branchId, lateSync: true, businessDate: businessRange(c.periodStart, c.periodEnd) },
         _count: true,
@@ -201,7 +211,7 @@ export class PeriodsController {
   @RequirePermission('periods.close', 'reports.view')
   async lateOrders(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
     const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
-    if (!c) throw new NotFoundException();
+    if (!c || !ownsMonth(a, c.branchId, c.periodStart)) throw new NotFoundException();
     const orders = await this.prisma.order.findMany({
       where: { branchId: c.branchId, lateSync: true, businessDate: businessRange(c.periodStart, c.periodEnd) },
       orderBy: { createdAt: 'asc' },
@@ -214,7 +224,7 @@ export class PeriodsController {
   @Delete('periods/:id')
   async reopen(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
     const c = await this.prisma.periodClose.findFirst({ where: { id, companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) } });
-    if (!c) throw new NotFoundException();
+    if (!c || !ownsMonth(a, c.branchId, c.periodStart)) throw new NotFoundException();
     await this.prisma.periodClose.delete({ where: { id } });
     return { reopened: true };
   }

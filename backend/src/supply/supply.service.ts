@@ -81,16 +81,22 @@ export class SupplyService {
 
   // ───── قوائم أسعار الامتياز ─────
 
-  priceLists(companyId: string) {
+  /** المستخدم بنطاق فروع (فرع أو شركة امتياز) يرى القائمة العامة وقائمة شركته فقط، لا أسعار امتياز آخر */
+  private listScope(scope?: { branchIds: string[] | null; franchiseeId?: string | null }): Prisma.SupplyPriceListWhereInput {
+    if (!scope?.branchIds) return {};
+    return { OR: [{ franchiseeId: null }, ...(scope.franchiseeId ? [{ franchiseeId: scope.franchiseeId }] : [])] };
+  }
+
+  priceLists(companyId: string, scope?: { branchIds: string[] | null; franchiseeId?: string | null }) {
     return this.prisma.supplyPriceList.findMany({
-      where: { companyId },
+      where: { companyId, ...this.listScope(scope) },
       orderBy: [{ isActive: 'desc' }, { validFrom: 'desc' }],
       include: { _count: { select: { prices: true } } },
     });
   }
 
-  async priceList(companyId: string, id: string) {
-    const l = await this.prisma.supplyPriceList.findFirst({ where: { id, companyId }, include: { prices: true } });
+  async priceList(companyId: string, id: string, scope?: { branchIds: string[] | null; franchiseeId?: string | null }) {
+    const l = await this.prisma.supplyPriceList.findFirst({ where: { id, companyId, ...this.listScope(scope) }, include: { prices: true } });
     if (!l) throw new NotFoundException();
     return { ...l, prices: l.prices.map((p) => ({ itemId: p.itemId, unitPrice: p.unitPrice.toString() })) };
   }

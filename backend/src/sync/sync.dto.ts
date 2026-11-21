@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { plainToInstance, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -15,6 +15,8 @@ import {
   IsUUID,
   Min,
   ValidateNested,
+  ValidationError,
+  validateSync,
 } from 'class-validator';
 import { CashMoveType, OrderStatus, OrderType, PaymentMethod } from '@prisma/client';
 import { ALL_CASH_REASONS } from '../org/cash';
@@ -154,4 +156,55 @@ export class SyncPushDto {
   /** تواقيع الجهاز لمستندات صدرت عند الخادم قبل ربطه بمفتاحه */
   @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => SyncZatcaSignatureDto)
   zatcaSignatures?: SyncZatcaSignatureDto[];
+}
+
+/**
+ * غلاف الدفعة كما تصل من الجهاز: العناصر تُتحقق واحدًا واحدًا (splitPush) لا الدفعة كلها.
+ * كان عنصر واحد مخالف (ملاحظة نقد أطول من الحد، أو أكثر من 10 عروض) يرفض الدفعة كلها بخطأ 400،
+ * فيعيدها الجهاز كل 15 ثانية ويتوقف عن المزامنة نهائيًا وهو يظهر «بدون إنترنت».
+ */
+export class SyncPushEnvelope {
+  @IsArray() @ArrayMaxSize(500) shifts: unknown[];
+  @IsArray() @ArrayMaxSize(200) orders: unknown[];
+  @IsOptional() @IsArray() @ArrayMaxSize(500) cashMovements?: unknown[];
+  @IsOptional() @IsInt() @Min(0) pendingTotal?: number;
+  @IsOptional() @IsDateString() oldestOutsideBatch?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(200) zatcaSignatures?: unknown[];
+}
+
+export interface InvalidItem { id: string; raw: unknown; reason: string }
+
+function check<T extends object>(cls: new () => T, list: unknown[] | undefined) {
+  const ok: T[] = [];
+  const bad: InvalidItem[] = [];
+  for (const raw of list ?? []) {
+    const item = plainToInstance(cls, raw);
+    const errors = validateSync(item as object, { whitelist: true, forbidUnknownValues: false });
+    if (!errors.length) ok.push(item);
+    else {
+      const id = raw && typeof raw === 'object' && typeof (raw as { id?: unknown }).id === 'string' ? (raw as { id: string }).id : '';
+      bad.push({ id, raw, reason: `invalid: ${flatten(errors).slice(0, 3).join('; ')}` });
+    }
+  }
+  return { ok, bad };
+}
+
+function flatten(errors: ValidationError[], path = ''): string[] {
+  return errors.flatMap((e) => {
+    const p = path ? `${path}.${e.property}` : e.property;
+    return [...Object.values(e.constraints ?? {}).map((c) => `${p}: ${c}`), ...flatten(e.children ?? [], p)];
+  });
+}
+
+/** يفصل العناصر السليمة عن المخالفة: السليمة تُعالج، والمخالف يُرفض وحده ويُحفظ للإدارة */
+export function splitPush(body: SyncPushEnvelope) {
+  const shifts = check(SyncShiftDto, body.shifts);
+  const orders = check(SyncOrderDto, body.orders);
+  const cash = check(SyncCashMovementDto, body.cashMovements);
+  const sigs = check(SyncZatcaSignatureDto, body.zatcaSignatures);
+  const dto = Object.assign(new SyncPushDto(), {
+    shifts: shifts.ok, orders: orders.ok, cashMovements: cash.ok, zatcaSignatures: sigs.ok,
+    pendingTotal: body.pendingTotal, oldestOutsideBatch: body.oldestOutsideBatch,
+  });
+  return { dto, invalid: { shifts: shifts.bad, orders: orders.bad, cashMovements: cash.bad } };
 }

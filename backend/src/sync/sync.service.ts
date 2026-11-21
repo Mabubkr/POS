@@ -14,7 +14,8 @@ import { PIN_ITERATIONS } from '../auth/pin';
 import { OrderPostService } from './order-post.service';
 import { StockService } from '../inventory/stock.service';
 import { DeviceContext } from '../auth/device-auth.guard';
-import { SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
+import { InvalidItem, SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './sync.dto';
+import { recordError } from '../platform/errors';
 import { branchCutoffs } from '../org/cutoff';
 import { countryOf } from '../org/countries';
 
@@ -236,7 +237,7 @@ export class SyncService {
     };
   }
 
-  async push(device: DeviceContext, dto: SyncPushDto) {
+  async push(device: DeviceContext, dto: SyncPushDto, invalid?: { shifts: InvalidItem[]; orders: InvalidItem[]; cashMovements: InvalidItem[] }) {
     const cutoff = await this.cutoffOf(device.companyId, device.branchId);
     const dayCloses: { date: Date; at: Date }[] = [];
     for (const s of dto.shifts) {
@@ -288,12 +289,23 @@ export class SyncService {
     for (const m of dto.cashMovements ?? []) {
       cashMovements.push(await this.pushCashMovement(device, m, touched));
     }
+    // عناصر لم تجتز التحقق: تُرفض وحدها وتُحفظ للإدارة بنصها (الوردية المخالفة تُسجَّل خطأً للمتابعة)
+    for (const x of invalid?.orders ?? []) orders.push({ id: x.id, result: 'rejected', reason: x.reason });
+    for (const x of invalid?.cashMovements ?? []) cashMovements.push({ id: x.id, result: 'rejected', reason: x.reason });
+    for (const x of invalid?.shifts ?? []) {
+      await recordError(this.prisma, { source: 'SERVER', message: `SyncShiftRejected: ${x.reason}`, path: 'sync/push', companyId: device.companyId, detail: JSON.stringify(x.raw).slice(0, 2000) }).catch(() => undefined);
+    }
     // تواقيع الجهاز للمستندات المعلّقة من قبل ربطه بمفتاحه
     if (dto.zatcaSignatures?.length) {
       await this.zatca.acceptBacklogSignatures(device.deviceId, dto.zatcaSignatures).catch(() => 0);
     }
     for (const t of touched.values()) await this.days.afterOrderChange(device.companyId, device.branchId, t.date, t.added);
-    await this.noteRejections(device, dto, orders, cashMovements).catch(() => undefined);
+    const asSent = {
+      ...dto,
+      orders: [...dto.orders, ...((invalid?.orders.map((x) => x.raw) ?? []) as SyncOrderDto[])],
+      cashMovements: [...(dto.cashMovements ?? []), ...((invalid?.cashMovements.map((x) => x.raw) ?? []) as SyncCashMovementDto[])],
+    };
+    await this.noteRejections(device, asSent, orders, cashMovements).catch(() => undefined);
     // مرتجع رُفض لأن طلبه الأصلي لم يصل بعد (جهاز آخر، أو الأصل تأخر): يُعاد تلقائيًا حين يصل الأصل
     await this.retryWaitingRefunds(device.companyId, orders.filter((r) => r.result === 'accepted').map((r) => r.id)).catch(() => undefined);
 
