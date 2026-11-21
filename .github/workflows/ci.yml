@@ -132,6 +132,8 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: SQLite لاختبارات قاعدة الكاشير على لينكس
+        run: sudo apt-get install -y libsqlite3-dev
       - run: flutter pub get
       - name: التحليل (الأخطاء والتحذيرات تُفشل الفحص)
         run: flutter analyze --no-fatal-infos
