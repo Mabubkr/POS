@@ -57,14 +57,15 @@ class LocalDb implements SignerStorage {
         ''');
   }
 
-  static Future<LocalDb> open() async {
+  /// [path] لاختبارات التكامل فقط: قاعدة مؤقتة لا تمس قاعدة الكاشير الحقيقية على الجهاز
+  static Future<LocalDb> open({String? path}) async {
     if (Platform.isWindows || Platform.isLinux) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
-    final path = await _dbPath();
+    final file = path ?? await _dbPath();
     final db = await openDatabase(
-      path,
+      file,
       version: 3,
       // 2: إقفال يوم العمل بآخر وردية (ends_day)
       // الترقيات تتحقق من وجود العمود: نسخة أقدم مثبتة على الجهاز قد تفتح القاعدة وتعيد رقم إصدارها
