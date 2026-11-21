@@ -136,3 +136,44 @@ jobs:
       - name: التحليل (الأخطاء والتحذيرات تُفشل الفحص)
         run: flutter analyze --no-fatal-infos
       - run: flutter test
+
+  cashier-live:
+    name: الكاشير مع الخادم الحقيقي (مزامنة وانقطاع وإغلاق وردية)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pos
+          POSTGRES_PASSWORD: pos
+          POSTGRES_DB: pos_live
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U pos" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://pos:pos@localhost:5432/pos_live
+      JWT_SECRET: ci-test-secret
+      DATA_KEY: ci-test-data-key
+      DEMO_PURGE_DAYS: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: SQLite لقاعدة الكاشير على لينكس
+        run: sudo apt-get install -y libsqlite3-dev
+      - name: الخادم (تثبيت + ترحيل)
+        working-directory: backend
+        run: npm ci && npx prisma generate && npx prisma migrate deploy
+      - name: الكاشير (الحزم)
+        working-directory: cashier_app
+        run: flutter pub get
+      - name: الاختبار
+        working-directory: backend
+        run: npm run test:live
