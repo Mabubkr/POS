@@ -294,6 +294,8 @@ export class SyncService {
     }
     for (const t of touched.values()) await this.days.afterOrderChange(device.companyId, device.branchId, t.date, t.added);
     await this.noteRejections(device, dto, orders, cashMovements).catch(() => undefined);
+    // مرتجع رُفض لأن طلبه الأصلي لم يصل بعد (جهاز آخر، أو الأصل تأخر): يُعاد تلقائيًا حين يصل الأصل
+    await this.retryWaitingRefunds(device.companyId, orders.filter((r) => r.result === 'accepted').map((r) => r.id)).catch(() => undefined);
 
     // حالة مزامنة الجهاز: ما بقي عليه بعد هذه الدفعة (يظهر في لوحة التحكم وعند إقفال الفترة)
     if (dto.pendingTotal !== undefined) {
@@ -407,6 +409,20 @@ export class SyncService {
    * إعادة معالجة طلب مرفوض بنصّه المحفوظ (بعد إصلاح السبب: إعادة صنف محذوف، تفعيل طريقة دفع…).
    * يُعالَج كأنه وصل من جهازه الأصلي.
    */
+  private async retryWaitingRefunds(companyId: string, acceptedIds: string[]) {
+    if (!acceptedIds.length) return;
+    const waiting = await this.prisma.syncRejection.findMany({
+      where: { companyId, kind: 'ORDER', resolvedAt: null, reason: { contains: 'original order not found' } },
+      select: { id: true, payload: true },
+      take: 200,
+    });
+    const ids = new Set(acceptedIds);
+    for (const w of waiting) {
+      const of = (w.payload as { refundOfId?: string } | null)?.refundOfId;
+      if (of && ids.has(of)) await this.retryRejection(companyId, w.id, 'تلقائي: وصل الطلب الأصلي');
+    }
+  }
+
   async retryRejection(companyId: string, id: string, by: string) {
     const r = await this.prisma.syncRejection.findFirst({ where: { id, companyId } });
     if (!r) return null;

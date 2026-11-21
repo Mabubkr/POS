@@ -497,13 +497,37 @@ class _SyncBadge extends StatelessWidget {
       SyncState.syncing => (Icons.sync, tr('مزامنة…'), Colors.blue),
       SyncState.offline => (Icons.cloud_off, tr('بدون إنترنت'), Colors.orange),
     };
+    final skew = sync.clockSkew;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(children: [
         Icon(icon, color: color),
         const SizedBox(width: 4),
         Text(sync.pending > 0 ? tr('{0} · {1} معلّق', [label, sync.pending]) : label),
+        // ساعة الجهاز خاطئة: مبيعات الوردية قد تُحسب ليوم آخر وتظهر الفاتورة بوقت خاطئ
+        if (sync.clockWrong && skew != null) ...[
+          const SizedBox(width: 8),
+          Tooltip(
+            message: tr('اضبط التاريخ والوقت من إعدادات الجهاز (تلقائي)، ثم أعد فتح الوردية إن كان اليوم خاطئًا'),
+            child: Chip(
+              avatar: const Icon(Icons.schedule, color: Colors.white, size: 18),
+              backgroundColor: Colors.red.shade700,
+              label: Text(
+                skew.isNegative
+                    ? tr('ساعة الجهاز متأخرة {0}', [_span(skew.abs())])
+                    : tr('ساعة الجهاز متقدمة {0}', [_span(skew)]),
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          ),
+        ],
       ]),
     );
+  }
+
+  static String _span(Duration d) {
+    if (d.inDays >= 1) return tr('{0} يوم', [d.inDays]);
+    if (d.inHours >= 1) return tr('{0} ساعة', [d.inHours]);
+    return tr('{0} دقيقة', [d.inMinutes]);
   }
 }

@@ -68,7 +68,7 @@ Map<String, dynamic> randomOrder(Random r, int n, {bool withPromos = true}) {
       cart.setDiscount(fixed: 1 + r.nextInt(cart.grossAfterPromo + 50), approvedBy: 'sup');
   }
   final total = cart.total;
-  final at = '2026-11-21T07:30:00.000Z';
+  const at = '2026-11-21T07:30:00.000Z';
   final payments = <Map<String, dynamic>>[];
   switch (r.nextInt(3)) {
     case 0: // نقد بفئة أكبر

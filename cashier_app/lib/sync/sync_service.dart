@@ -31,6 +31,21 @@ class SyncService extends ChangeNotifier {
   DateTime? lastSync;
   Menu? menu;
 
+  /// فرق ساعة الجهاز عن الخادم (موجب = الجهاز متقدم) من آخر مزامنة ناجحة.
+  /// يوم العمل والفاتورة يُبنيان على ساعة الجهاز، فالساعة الخاطئة تضع مبيعات الوردية في يوم خاطئ.
+  Duration? clockSkew;
+  static const clockTolerance = Duration(minutes: 5);
+  bool get clockWrong => clockSkew != null && clockSkew!.abs() > clockTolerance;
+
+  /// يقارن ساعة الجهاز بوقت الخادم المرسل في الرد ([sentAt] وقت الإرسال: نصف زمن الرحلة يُطرح)
+  void noteServerTime(String? serverTime, DateTime sentAt, {DateTime? now}) {
+    final st = serverTime == null ? null : DateTime.tryParse(serverTime);
+    if (st == null) return;
+    final t = now ?? DateTime.now();
+    final mid = sentAt.add(t.difference(sentAt) ~/ 2);
+    clockSkew = mid.toUtc().difference(st.toUtc());
+  }
+
   /// توقيع الفواتير على الجهاز (إن كان مربوطًا بالهيئة بمفتاحه)
   late final DeviceInvoiceSigner zatcaSigner = DeviceInvoiceSigner(db, DeviceKeyVault(SecureSecretStore(), api.config.deviceId), api.config.deviceId);
 
@@ -144,6 +159,7 @@ class SyncService extends ChangeNotifier {
       } catch (e) {
         debugPrint('zatca backlog signing failed: $e');
       }
+      final sentAt = DateTime.now();
       final res = await api.push(
         shifts: shifts,
         orders: orders,
@@ -152,6 +168,7 @@ class SyncService extends ChangeNotifier {
         oldestOutsideBatch: status.oldestOutsideBatch,
         zatcaSignatures: backlog,
       );
+      noteServerTime(res['serverTime'] as String?, sentAt);
       zatcaSigner.markBacklogSent(backlog.map((b) => b['id'] as String));
       {
         await db.markShiftsSynced(shifts.map((s) => s['id'] as String).toList());
