@@ -33,7 +33,7 @@ test.describe('الفوترة الإلكترونية', () => {
     const devices = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'ربط أجهزة الكاشير بمنصة فاتورة' }) });
     const row = devices.getByRole('row').filter({ hasText: deviceName });
     await expect(row).toBeVisible();
-    await expect(row).toContainText('باقي 5 يوم');
+    await expect(row).toContainText('باقي 5 أيام');
     const warn = devices.locator('.warn-box').filter({ hasText: 'شهادات أجهزة تحتاج تجديدًا' });
     await expect(warn).toContainText(deviceName);
     await expect(warn).toContainText('من جهاز الكاشير نفسه');
