@@ -116,10 +116,38 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    const msg = Array.isArray(data?.message) ? data.message.join('، ') : data?.message ?? `خطأ ${res.status}`;
+    const msg = Array.isArray(data?.message) ? data.message.map(arValidation).join('، ') : data?.message ? arValidation(String(data.message)) : `خطأ ${res.status}`;
     throw new ApiError(res.status, msg);
   }
   return data as T;
+}
+
+const FIELD_AR: Record<string, string> = {
+  name: 'الاسم', nameEn: 'الاسم بالإنجليزية', email: 'البريد الإلكتروني', password: 'كلمة المرور', phone: 'الجوال', code: 'الكود',
+  title: 'العنوان', message: 'الرسالة', price: 'السعر', amount: 'المبلغ', date: 'التاريخ', city: 'المدينة', address: 'العنوان',
+};
+
+/** يترجم رسائل التحقق الإنجليزية الواردة من الخادم (class-validator) إلى العربية */
+export function arValidation(m: string): string {
+  let r = /^(\w+) must be longer than or equal to (\d+) characters?$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: لا يقل عن ${r[2]} ${Number(r[2]) <= 10 && Number(r[2]) >= 3 ? 'أحرف' : 'حرف'}`;
+  r = /^(\w+) must be shorter than or equal to (\d+) characters?$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: لا يزيد على ${r[2]} ${Number(r[2]) <= 10 && Number(r[2]) >= 3 ? 'أحرف' : 'حرفًا'}`;
+  r = /^(\w+) should not be empty$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: مطلوب`;
+  r = /^(\w+) must be an email$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: بريد إلكتروني غير صحيح`;
+  r = /^(\w+) must be a string$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: نص غير صحيح`;
+  r = /^(\w+) must be a number.*$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: يجب أن يكون رقمًا`;
+  r = /^(\w+) must not be less than (-?\d+)$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: لا يقل عن ${r[2]}`;
+  r = /^(\w+) must not be greater than (-?\d+)$/.exec(m);
+  if (r) return `${FIELD_AR[r[1]] ?? r[1]}: لا يزيد على ${r[2]}`;
+  if (m === 'Login required') return 'يلزم تسجيل الدخول';
+  if (m === 'Unauthorized') return 'غير مصرّح';
+  return m;
 }
 
 export const post = <T>(path: string, body: unknown) => api<T>(path, { method: 'POST', body: JSON.stringify(body) });

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ErrorBox, ExportMenu, Modal } from '../Shell';
 import Icon from '../Icon';
 import { PMe, ago, daysLeft, fmtDate, papi, ppost, pput } from '../../lib/platform';
+import { arDays } from '../../lib/arabic';
 
 interface Req {
   id: string; companyName: string; fullName: string; phone: string; email: string; city: string | null; businessType: string | null;
@@ -75,7 +76,7 @@ export default function Demo({ me, onChange }: { me: PMe; onChange: () => void }
         <div>
           <h2 style={{ marginBottom: 4 }}><Icon name="link" size={18} /> رابط الديمو للمشاركة</h2>
           <p className="muted small" style={{ margin: 0 }}>
-            من يفتح الرابط يسجل بياناته، فتُفتح له شركة تجريبية بقائمة مقهى ومبيعات ومشتريات 3 أسابيع، لمدة {trialDays} يومًا. أضف رمز مصدر لتعرف من أين جاء (مثل اسم المندوب أو الحملة).
+            من يفتح الرابط يسجل بياناته، فتُفتح له شركة تجريبية بقائمة مقهى ومبيعات ومشتريات 3 أسابيع، لمدة {arDays(trialDays)}. أضف رمز مصدر لتعرف من أين جاء (مثل اسم المندوب أو الحملة).
           </p>
         </div>
         <div className="share-row">
@@ -111,7 +112,7 @@ export default function Demo({ me, onChange }: { me: PMe; onChange: () => void }
                     {r.seedState === 'FAILED' && <div className="small neg">تعذّر تجهيز البيانات</div>}
                     {r.seedState === 'PENDING' && <div className="small faint">يُجهَّز…</div>}</td>
                   <td className="small">{ago(r.lastLoginAt, 'لم يدخل')}</td>
-                  <td className="small">{d == null ? '—' : d < 0 ? <span className="neg">انتهت</span> : <span className={d <= 3 ? 'warn-text' : ''}>{d} يوم</span>}</td>
+                  <td className="small">{d == null ? '—' : d < 0 ? <span className="neg">انتهت</span> : <span className={d <= 3 ? 'warn-text' : ''}>{arDays(d)}</span>}</td>
                   <td className="small">{r.owner ?? <span className="faint">—</span>}</td>
                   <td className="small nowrap">{ago(r.createdAt)}</td>
                   <td className="row-actions"><button className="btn small" onClick={() => { setOpen(r); setNotes(r.salesNotes ?? ''); }}>متابعة</button></td>

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { ErrorBox } from '../../components/Shell';
 import { api, post, saveSession, Session } from '../../lib/api';
+import { arDays } from '../../lib/arabic';
 
 const POINTS = [
   ['كاشير يعمل دون إنترنت', 'يبيع ويطبع الفاتورة حتى لو انقطع الاتصال، ويرسل كل شيء عند عودته.'],
@@ -58,7 +59,7 @@ function DemoForm() {
       <section className="demo-pitch">
         <span className="platform-mark" aria-hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span>
         <h1>جرّب نظام نقاط البيع على منشأة تجريبية جاهزة</h1>
-        <p className="lead">سجّل بياناتك وتدخل فورًا إلى نسخة تجريبية فيها فرعان ومنيو ومخزون ومشتريات ومبيعات 3 أسابيع، لتجرب كل شيء كأنك تديره. التجربة مجانية لمدة {days} يومًا.</p>
+        <p className="lead">سجّل بياناتك وتدخل فورًا إلى نسخة تجريبية فيها فرعان ومنيو ومخزون ومشتريات ومبيعات 3 أسابيع، لتجرب كل شيء كأنك تديره. التجربة مجانية لمدة {arDays(days)}.</p>
         <ul className="demo-points">
           {POINTS.map(([t, d]) => <li key={t}><strong>{t}</strong><span>{d}</span></li>)}
         </ul>

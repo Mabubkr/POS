@@ -17,6 +17,10 @@ interface Full extends Omit<Ticket, 'needsYou' | '_count'> {
   messages: { id: string; authorKind: string; authorName: string; body: string; createdAt: string }[];
 }
 const fmt = (d: string) => new Date(d).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+/** آخر شاشة فتحها المستخدم قبل الدعم (يحفظها الإطار العام في الجلسة) */
+const lastPage = () => {
+  try { return sessionStorage.getItem('pos_last_page') ?? ''; } catch { return ''; }
+};
 
 export default function SupportPage() {
   const { session } = useFrame();
@@ -49,7 +53,7 @@ export default function SupportPage() {
     const r = await post<{ id: string }>('/support/tickets', {
       ...form,
       // يساعد فريق الدعم: من أين فُتحت التذكرة وبأي متصفح
-      context: { page: document.referrer ? new URL(document.referrer).pathname : '', browser: navigator.userAgent.slice(0, 160) },
+      context: { page: lastPage(), browser: navigator.userAgent.slice(0, 160) },
     });
     setForm(null);
     await load();

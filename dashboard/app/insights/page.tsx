@@ -6,6 +6,7 @@ import Digest from '../../components/Digest';
 import OrderFlags from '../../components/OrderFlags';
 import { BenchmarkView, ChannelsView, FranchiseView, MarginView, SyncView } from '../../components/InsightsMore';
 import { api, sar } from '../../lib/api';
+import { arCount, arDays } from '../../lib/arabic';
 
 interface Finding {
   level: 'cashier' | 'branch'; id: string; name: string; branch: string | null;
@@ -82,9 +83,9 @@ function AnomaliesView() {
     <>
       <div className="toolbar">
         <div className="seg" role="group" aria-label="الفترة">
-          {[7, 14, 30].map((n) => <button key={n} className={`btn small ${days === n ? 'on' : ''}`} onClick={() => setDays(n)}>آخر {n} يومًا</button>)}
+          {[7, 14, 30].map((n) => <button key={n} className={`btn small ${days === n ? 'on' : ''}`} onClick={() => setDays(n)}>آخر {arDays(n)}</button>)}
         </div>
-        {d && <span className="muted small">{d.from} ← {d.to} · فُحص {d.checked.cashiers} كاشيرًا و{d.checked.branches} فرعًا</span>}
+        {d && <span className="muted small">{d.from} ← {d.to} · فُحص {arCount(d.checked.cashiers, 'كاشير واحد', 'كاشيران', 'كاشيرين', 'كاشيرًا')} و{arCount(d.checked.branches, 'فرع واحد', 'فرعان', 'فروع', 'فرعًا')}</span>}
       </div>
       <OrderFlags days={days} />
       <h3 className="of-title">أنماط غير معتادة لدى الكاشير والفروع</h3>
@@ -146,7 +147,7 @@ function MenuView() {
     <>
       <div className="toolbar">
         <div className="seg" role="group" aria-label="الفترة">
-          {[30, 60, 90].map((n) => <button key={n} className={`btn small ${days === n ? 'on' : ''}`} onClick={() => setDays(n)}>آخر {n} يومًا</button>)}
+          {[30, 60, 90].map((n) => <button key={n} className={`btn small ${days === n ? 'on' : ''}`} onClick={() => setDays(n)}>آخر {arDays(n)}</button>)}
         </div>
         <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="الفئة">
           <option value="">كل الفئات</option>

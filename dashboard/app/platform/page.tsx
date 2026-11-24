@@ -38,8 +38,9 @@ function Console() {
   const tab = params.get('tab') ?? 'overview';
   const go = (k: string) => router.replace(`/platform?tab=${k}`, { scroll: false });
 
+  // العنوان يُعاد ضبطه عند كل تبديل تبويب (التنقل من جهة العميل يعيد عنوان الصفحة الافتراضي)
+  useEffect(() => { document.title = 'إدارة المنصة'; }, [tab]);
   useEffect(() => {
-    document.title = 'إدارة المنصة';
     if (!platformToken()) { router.replace('/platform/login'); return; }
     papi<PMe>('/me').then(setMe).catch(() => undefined);
   }, [router]);

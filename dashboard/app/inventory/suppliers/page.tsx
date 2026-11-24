@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
 import { api, post, put, sar } from '../../../lib/api';
 import { Supplier, sarToHalalas, today } from '../../../lib/inventory';
+import { arDays } from '../../../lib/arabic';
 
 type Form = Omit<Supplier, 'id' | 'balance' | 'paymentTermsDays'> & { id?: string; paymentTermsDays: string };
 interface Statement {
@@ -63,7 +64,7 @@ export default function SuppliersPage() {
                 <td><strong>{s.name}</strong></td>
                 <td dir="ltr" className="small">{s.vatNumber}</td>
                 <td dir="ltr" className="small">{s.phone}</td>
-                <td className="small">{s.paymentTermsDays ? `${s.paymentTermsDays} يوم` : 'نقدًا'}</td>
+                <td className="small">{s.paymentTermsDays ? arDays(s.paymentTermsDays) : 'نقدًا'}</td>
                 <td className={(s.balance ?? 0) > 0 ? '' : 'muted'}>{s.balance === null ? '—' : sar(s.balance)}</td>
                 <td className="row-actions">
                   {!scoped && <button className="btn small" onClick={() => run(async () => setStmt(await api<Statement>(`/admin/inventory/suppliers/${s.id}/statement`)), () => undefined)}>كشف حساب</button>}

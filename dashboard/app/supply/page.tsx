@@ -5,6 +5,7 @@ import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { useFrame } from '../../components/AppFrame';
 import { api, Branch, canAny, post, sar } from '../../lib/api';
 import { BOXES, DELIVERY_MODE, packLabel, STATUS, Suggestion, SupplyLine, SupplyRequest, SupplyRow, Waiting } from '../../lib/supply';
+import { arDays } from '../../lib/arabic';
 
 type Tab = 'OPEN' | Waiting | 'DONE';
 const DONE = ['RECEIVED', 'REJECTED', 'CANCELLED'];
@@ -146,7 +147,7 @@ function NewRequest({ stores, onClose, onDone }: { stores: Branch[]; onClose: ()
         <h3>الأصناف</h3>
         <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> إظهار كل الأصناف</label>
       </div>
-      {sug && <p className="muted small">المقترح من مستويات الفرع، أو من استهلاك آخر 4 أسابيع لتغطية {sug.coverDays} يوم، ناقص الرصيد وما في الطريق.</p>}
+      {sug && <p className="muted small">المقترح من مستويات الفرع، أو من استهلاك آخر 4 أسابيع لتغطية {arDays(sug.coverDays)}، ناقص الرصيد وما في الطريق.</p>}
       <div className="table-scroll">
         <table>
           <thead><tr><th>الصنف</th><th>الرصيد</th><th>في الطريق</th><th>الحد الأدنى / الأعلى</th><th>المقترح</th><th>المطلوب</th></tr></thead>

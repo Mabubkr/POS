@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { API, Session, saveSession } from '../../lib/api';
+import { API, Session, arValidation, saveSession } from '../../lib/api';
 
 /**
  * بوابة دخول الدعم الفني: تُفتح من لوحة المنصة برمز مؤقت في رابط الصفحة (#t=…)،
@@ -20,7 +20,7 @@ export default function SupportSessionPage() {
     fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
       .then(async (r) => {
         const data = await r.json().catch(() => null);
-        if (!r.ok || !data?.support) throw new Error(data?.message ?? 'تعذّر بدء جلسة الدعم');
+        if (!r.ok || !data?.support) throw new Error(data?.message ? arValidation(String(data.message)) : 'تعذّر بدء جلسة الدعم');
         saveSession(token, data as Session);
         window.location.replace('/');
       })

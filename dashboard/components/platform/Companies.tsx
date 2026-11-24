@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ErrorBox, ExportMenu, Modal } from '../Shell';
 import { sar } from '../../lib/api';
 import { PCompany, PMe, PPlan, ago, canDo, daysLeft, fmtDate, papi, pdownload, ppost, pput, strongPassword } from '../../lib/platform';
+import { arDays } from '../../lib/arabic';
 
 const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const toNum = (v: string) => (v.trim() ? Number(v) : null);
@@ -191,7 +192,7 @@ export default function Companies({ me }: { me: PMe }) {
                   <td className="small nowrap">{ago(c.lastOrderAt, 'لا مبيعات')}</td>
                   <td className="small nowrap">
                     {c.subscriptionEndsAt
-                      ? <span className={d! < 0 ? 'neg' : d! <= 14 ? 'warn-text' : ''}>{c.subscriptionEndsAt.slice(0, 10)}{d! < 0 ? ' (منتهٍ)' : d! <= 14 ? ` (${d} يوم)` : ''}</span>
+                      ? <span className={d! < 0 ? 'neg' : d! <= 14 ? 'warn-text' : ''}>{c.subscriptionEndsAt.slice(0, 10)}{d! < 0 ? ' (منتهٍ)' : d! <= 14 ? ` (${arDays(d!)})` : ''}</span>
                       : <span className="faint">مفتوح</span>}
                   </td>
                   <td className="small flags-cell">

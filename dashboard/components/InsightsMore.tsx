@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ErrorBox } from './Shell';
 import { api, sar } from '../lib/api';
+import { arDays } from '../lib/arabic';
 
 const pct = (r: number | null | undefined) => (r == null ? '—' : `${(r * 100).toFixed(Math.abs(r) < 0.1 ? 1 : 0)}%`);
 const sev = (s: 'high' | 'medium') => <span className={`badge ${s === 'high' ? 'b-err' : 'b-warn'}`}>{s === 'high' ? 'مهمة' : 'متابعة'}</span>;
@@ -21,7 +22,7 @@ const Loading = () => <div className="empty">جارٍ التحليل…</div>;
 function Periods({ value, set, options }: { value: number; set: (n: number) => void; options: number[] }) {
   return (
     <div className="seg" role="group" aria-label="الفترة">
-      {options.map((n) => <button key={n} className={`btn small ${value === n ? 'on' : ''}`} onClick={() => set(n)}>آخر {n} يومًا</button>)}
+      {options.map((n) => <button key={n} className={`btn small ${value === n ? 'on' : ''}`} onClick={() => set(n)}>آخر {arDays(n)}</button>)}
     </div>
   );
 }

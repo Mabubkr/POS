@@ -1,10 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { ErrorBox } from '../../components/Shell';
 import { TwoFactorStep } from '../../components/TwoFactor';
-import { post, saveSession, Session } from '../../lib/api';
+import { api, getToken, post, saveSession, Session } from '../../lib/api';
 
 type LoginResult = (Session & { token: string; twoFactor?: undefined }) | { twoFactor: true; ticket: string };
 
@@ -16,6 +16,12 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   /** بعد كلمة المرور الصحيحة لحساب بتحقق ثنائي: تذكرة الخطوة الثانية */
   const [ticket, setTicket] = useState<string | null>(null);
+
+  // جلسة صالحة موجودة: لا حاجة لنموذج الدخول (الرمز المنتهي يُمسح تلقائيًا ويبقى النموذج)
+  useEffect(() => {
+    if (!getToken()) return;
+    api<Session>('/auth/me').then(() => router.replace('/')).catch(() => undefined);
+  }, [router]);
 
   function enter(res: Session & { token: string }) {
     saveSession(res.token, { user: res.user, company: res.company });

@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { API_ORIGIN, api, getToken, post, put, sar } from '../../lib/api';
+import { arDays } from '../../lib/arabic';
 
 interface Settings { mode: string; env: string; providerUrl: string | null; hasProviderKey: boolean }
 interface ZDevice {
@@ -244,7 +245,7 @@ export default function ZatcaPage() {
                           {d.zatcaCsidExpires ? d.zatcaCsidExpires.slice(0, 10) : '—'}
                           {d.certExpiry && (
                             <div className={d.certExpiry.level === 'soon' ? 'warn-text small' : 'danger-text small'}>
-                              {d.certExpiry.level === 'expired' ? 'منتهية' : `باقي ${d.certExpiry.days} يوم`}
+                              {d.certExpiry.level === 'expired' ? 'منتهية' : `باقي ${arDays(d.certExpiry.days)}`}
                             </div>
                           )}
                         </td>

@@ -183,10 +183,19 @@ export default function InventoryReportsPage() {
                 <tfoot>
                   <tr>
                     <td><strong>الإجمالي</strong></td><td><strong>{sar(trial.totalDebit)}</strong></td><td><strong>{sar(trial.totalCredit)}</strong></td>
-                    <td>{trial.totalDebit === trial.totalCredit ? <span className="badge b-ok">متوازن</span> : <span className="badge b-err">غير متوازن</span>}</td>
+                    <td>
+                      {trial.totalDebit === trial.totalCredit
+                        ? <span className="badge b-ok">متوازن</span>
+                        : branchId
+                          ? <span className="badge b-warn" title="قيود التحويل بين الفروع وقيود الموردين بلا فرع تظهر في طرف واحد عند تصفية فرع">فرق تحويلات بين الفروع: {sar(Math.abs(trial.totalDebit - trial.totalCredit))}</span>
+                          : <span className="badge b-err">غير متوازن</span>}
+                    </td>
                   </tr>
                 </tfoot>
               </table>
+              {branchId && trial.totalDebit !== trial.totalCredit && (
+                <p className="muted small">عند تصفية فرع واحد قد يختلف المدين عن الدائن بسبب قيود التحويل بين الفروع وقيود بلا فرع (مثل سداد الموردين). الفحص الحقيقي للتوازن يكون على «كل الفروع».</p>
+              )}
               <p className="muted small">يشمل قيود المخزون والمشتريات والموردين وتكلفة المبيعات. قيود الإيرادات تُضاف مع وحدة المحاسبة.</p>
             </div>
           )}

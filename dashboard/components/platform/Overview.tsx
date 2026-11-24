@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ErrorBox } from '../Shell';
 import Icon from '../Icon';
 import { PMe, ago, canDo, fmtDate, papi, pdownload } from '../../lib/platform';
+import { arDays } from '../../lib/arabic';
 
 interface Health {
   status: 'ok' | 'warn' | 'down';
@@ -18,7 +19,7 @@ interface Health {
   errors: Record<string, { open: number; hits: number }>;
 }
 
-const uptime = (s: number) => (s < 3600 ? `${Math.round(s / 60)} دقيقة` : s < 86400 ? `${Math.round(s / 3600)} ساعة` : `${Math.round(s / 86400)} يوم`);
+const uptime = (s: number) => (s < 3600 ? `${Math.round(s / 60)} دقيقة` : s < 86400 ? `${Math.round(s / 3600)} ساعة` : arDays(Math.round(s / 86400)));
 const kb = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} م.ب` : `${Math.round(b / 1024)} ك.ب`);
 const SOURCE: Record<string, string> = { SERVER: 'الخادم', DASHBOARD: 'لوحة التحكم', CASHIER: 'أجهزة الكاشير', PLATFORM: 'لوحة المنصة' };
 

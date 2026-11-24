@@ -66,7 +66,9 @@ async function readFile(file: File, def: ImportDef): Promise<{ rows: Row[]; unkn
   const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
   const norm = (h: string) => h.replace('*', '').trim();
   const byHeader = new Map(def.columns.map((c) => [c.header, c.key]));
-  const headers = raw.length ? Object.keys(raw[0]) : [];
+  // العناوين من السطر الأول نفسه (ملف عناوين فقط يُعرف كملف بلا بيانات لا كأعمدة ناقصة)
+  const headerRow = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: false })[0] ?? [];
+  const headers = headerRow.map((h) => String(h ?? '')).filter((h) => h !== '');
   const unknown = headers.filter((h) => !byHeader.has(norm(h)) && !h.startsWith('__EMPTY'));
   const missing = def.columns.filter((c) => c.required && !headers.some((h) => norm(h) === c.header)).map((c) => c.header);
   const rows = raw

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../../components/Shell';
 import { api, Branch, sar } from '../../../lib/api';
 import { packLabel } from '../../../lib/supply';
+import { arDays } from '../../../lib/arabic';
 
 interface Row {
   itemId: string; name: string; baseUnit: string; storageUnit: string | null; storageFactor: string;
@@ -45,7 +46,7 @@ export default function ExpiryPage() {
 
   const name = branches.find((b) => b.id === branchId)?.name ?? '';
   return (
-    <Shell title="الصلاحية والدفعات" exportInfo={`${name} — خلال ${days} يوم`}>
+    <Shell title="الصلاحية والدفعات" exportInfo={`${name} — خلال ${arDays(Number(days))}`}>
       <div className="row-inline">
         <label>الموقع
           <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
@@ -54,7 +55,7 @@ export default function ExpiryPage() {
         </label>
         <label>ينتهي خلال
           <select value={days} onChange={(e) => setDays(e.target.value)}>
-            {['3', '7', '14', '30', '60'].map((d) => <option key={d} value={d}>{d} يوم</option>)}
+            {['3', '7', '14', '30', '60'].map((d) => <option key={d} value={d}>{arDays(Number(d))}</option>)}
           </select>
         </label>
       </div>
@@ -62,7 +63,7 @@ export default function ExpiryPage() {
       {rep && (
         <section className="kpis">
           <div className={`kpi ${rep.expiredValue ? 'warn' : ''}`}><div className="kpi-label">منتهٍ في الرصيد</div><div className="kpi-value">{sar(rep.expiredValue)}</div></div>
-          <div className="kpi"><div className="kpi-label">ينتهي خلال {days} يوم</div><div className="kpi-value">{sar(rep.soonValue)}</div></div>
+          <div className="kpi"><div className="kpi-label">ينتهي خلال {arDays(Number(days))}</div><div className="kpi-value">{sar(rep.soonValue)}</div></div>
         </section>
       )}
       <div className="card">
@@ -73,14 +74,14 @@ export default function ExpiryPage() {
               <tr key={`${r.itemId}-${r.expiryDate}`}>
                 <td>{r.name}</td>
                 <td dir="ltr" className="mono">{r.expiryDate}</td>
-                <td>{r.daysLeft < 0 ? <span className="badge b-err">منتهٍ منذ {-r.daysLeft} يوم</span>
+                <td>{r.daysLeft < 0 ? <span className="badge b-err">منتهٍ منذ {arDays(-r.daysLeft)}</span>
                   : r.daysLeft === 0 ? <span className="badge b-err">ينتهي اليوم</span>
-                    : <span className={`badge ${r.daysLeft <= 3 ? 'b-warn' : ''}`}>{r.daysLeft} يوم</span>}</td>
+                    : <span className={`badge ${r.daysLeft <= 3 ? 'b-warn' : ''}`}>{arDays(r.daysLeft)}</span>}</td>
                 <td className="small">{packLabel(r.qty, r.baseUnit, r.storageUnit, r.storageFactor)}</td>
                 <td>{sar(r.value)}</td>
               </tr>
             ))}
-            {rep && !rep.rows.length && <tr><td colSpan={5} className="muted">لا دفعات تنتهي خلال {days} يوم</td></tr>}
+            {rep && !rep.rows.length && <tr><td colSpan={5} className="muted">لا دفعات تنتهي خلال {arDays(Number(days))}</td></tr>}
             {!rep && !error && <tr><td colSpan={5} className="muted">جارٍ التحميل…</td></tr>}
           </tbody>
         </table>

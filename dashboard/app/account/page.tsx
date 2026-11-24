@@ -5,6 +5,7 @@ import Shell, { ErrorBox } from '../../components/Shell';
 import { useFrame } from '../../components/AppFrame';
 import { TwoFactorSetup } from '../../components/TwoFactor';
 import { api, post, put, Session } from '../../lib/api';
+import { arDays } from '../../lib/arabic';
 
 const fmt = (d?: string | null) => (d ? new Date(d).toLocaleString('ar-SA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
@@ -191,7 +192,7 @@ export default function AccountPage() {
           <div className="plan-line">
             <strong>{c.plan ?? 'بدون باقة محددة'}</strong>
             {c.isDemo && <span className="badge b-warn">تجريبية</span>}
-            {ends != null && <span className={`small ${ends <= 14 ? 'warn-text' : 'muted'}`}>{ends < 0 ? 'منتهية' : `تنتهي بعد ${ends} يوم`}</span>}
+            {ends != null && <span className={`small ${ends <= 14 ? 'warn-text' : 'muted'}`}>{ends < 0 ? 'منتهية' : `تنتهي بعد ${arDays(ends)}`}</span>}
           </div>
           {features.length > 0 && (
             <ul className="feature-list">

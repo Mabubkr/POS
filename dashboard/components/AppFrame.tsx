@@ -7,6 +7,7 @@ import { api, canAny, getSession, getToken, hasFeature, imageSrc, logout, report
 import Icon from './Icon';
 import Landing from './Landing';
 import { modeLabel } from './SupportAccess';
+import { arDays } from '../lib/arabic';
 
 /**
  * هيكل التنقل: 6 أقسام رئيسية. كل قسم يفتح في القائمة الجانبية ليُظهر شاشاته،
@@ -109,8 +110,14 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!bare) return;
     document.querySelector('link[rel="icon"]')?.remove();
-    document.title = 'زمام';
+    // صفحات المنصة تضبط عنوانها بنفسها (دخول إدارة المنصة / إدارة المنصة)
+    if (!path.startsWith('/platform')) document.title = 'زمام';
   }, [bare, path]);
+  // آخر شاشة فتحها المستخدم قبل صفحة الدعم (تُرسل مع التذكرة ليعرف الفريق من أين جاء)
+  useEffect(() => {
+    if (path === '/support' || bare) return;
+    try { sessionStorage.setItem('pos_last_page', path); } catch { /* التخزين غير متاح */ }
+  }, [path, bare]);
   const [session, setSession] = useState<Session | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rail, setRail] = useState(false);
@@ -366,7 +373,7 @@ function DemoBar({ seedState, trialEndsAt }: { seedState?: string; trialEndsAt?:
   }
   return (
     <div className="demo-bar" role="note">
-      <span><strong>نسخة تجريبية</strong>{days != null ? ` · متبقٍ ${days} يوم` : ''}{seedState === 'FAILED' ? ' · تعذّر تجهيز البيانات التجريبية، فريقنا سيتواصل معك' : ' · البيانات المعروضة لمقهى تجريبي'}</span>
+      <span><strong>نسخة تجريبية</strong>{days != null ? ` · متبقٍ ${arDays(days)}` : ''}{seedState === 'FAILED' ? ' · تعذّر تجهيز البيانات التجريبية، فريقنا سيتواصل معك' : ' · البيانات المعروضة لمقهى تجريبي'}</span>
       <Link href="/support" className="btn small">تحدث معنا للاشتراك</Link>
     </div>
   );

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ErrorBox, Modal } from '../Shell';
 import { sar } from '../../lib/api';
 import { PFeature, PMe, PPlan, canDo, papi, ppost, pput } from '../../lib/platform';
+import { arDays } from '../../lib/arabic';
 
 interface Form {
   isNew: boolean; code: string; name: string; description: string; price: string;
@@ -68,7 +69,7 @@ export default function Plans({ me }: { me: PMe }) {
           <section key={p.code} className={`card plan-card ${p.archived ? 'dim' : ''}`}>
             <div className="card-head">
               <div>
-                <h2>{p.name} {p.isTrial && <span className="badge b-warn">تجريبية · {p.trialDays} يوم</span>}{p.archived && <span className="badge b-wait">مؤرشفة</span>}</h2>
+                <h2>{p.name} {p.isTrial && <span className="badge b-warn">تجريبية{p.trialDays != null ? ` · ${arDays(p.trialDays)}` : ''}</span>}{p.archived && <span className="badge b-wait">مؤرشفة</span>}</h2>
                 <div className="card-sub" dir="ltr" style={{ textAlign: 'end' }}>{p.code}</div>
               </div>
               <div className="plan-price">{p.priceMonthly != null ? <>{sar(p.priceMonthly)}<small> / شهر</small></> : <span className="faint small">السعر حسب الاتفاق</span>}</div>

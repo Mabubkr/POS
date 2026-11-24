@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ErrorBox } from './Shell';
 import { api, post, sar } from '../lib/api';
+import { arDays } from '../lib/arabic';
 
 /**
  * م4: طلبات وصلت من الأجهزة وتخالف المنيو أو الصلاحيات. الطلب نفسه مقبول (البيع تمّ)، والتنبيه
@@ -64,7 +65,7 @@ export default function OrderFlags({ days }: { days: number }) {
         </div>
       )}
       {!d && !error && <div className="empty">جارٍ التحميل…</div>}
-      {d && !items.length && <div className="empty">لا طلبات مخالفة {open ? 'تنتظر المراجعة ' : ''}في آخر {days} يومًا. ✓</div>}
+      {d && !items.length && <div className="empty">لا طلبات مخالفة {open ? 'تنتظر المراجعة ' : ''}في آخر {arDays(days)}. ✓</div>}
       {items.length > 0 && (
         <table>
           <thead><tr><th>التنبيه</th><th>الطلب</th><th>الكاشير / الفرع</th><th>الأثر</th><th>التفاصيل</th><th /></tr></thead>
