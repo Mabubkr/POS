@@ -1,0 +1,767 @@
+{
+  "version": 3,
+  "generatedAt": "2026-11-23T19:23:24.742Z",
+  "framework": "nextjs-app-router",
+  "devUrl": "http://localhost:3001",
+  "stack": {
+    "languages": [
+      "typescript"
+    ],
+    "runtime": "node",
+    "packageManager": "npm",
+    "buildTool": "next",
+    "repoType": "monorepo",
+    "uiLibraries": [],
+    "styling": [
+      "css"
+    ],
+    "testFrameworks": [],
+    "e2eFrameworks": []
+  },
+  "integrations": {
+    "github": {
+      "enabled": false,
+      "mcpServer": null
+    },
+    "jira": {
+      "enabled": true,
+      "mcpServer": "Atlassian_MCP",
+      "project": "SCRUM",
+      "epic": "SCRUM-5",
+      "cloud": "poskayan.atlassian.net"
+    },
+    "azureDevOps": {
+      "enabled": false,
+      "mcpServer": null
+    }
+  },
+  "settingsSnapshot": {
+    "authMode": "shared-credentials",
+    "browser": "built-in browser",
+    "note": "tasks authored from source (browser agents could not load); executed by the supervisor"
+  },
+  "auth": {
+    "mode": "per-role",
+    "defaultRole": "admin",
+    "credentialSource": "QA-tests/.qa-catalog/auth.local.json",
+    "rolesUsed": [
+      "admin"
+    ],
+    "rolesConfigured": [
+      "admin"
+    ]
+  },
+  "routes": [
+    {
+      "path": "/",
+      "sourceFile": "dashboard/app/page.tsx",
+      "fingerprint": "fd1f0d50bac3239fce388dab2cf276f288215e517ac9b82bfb013ccc04da22b5",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T01-dashboard-overview-kpis",
+        "T02-dashboard-filters-presets"
+      ]
+    },
+    {
+      "path": "/login",
+      "sourceFile": "dashboard/app/login/page.tsx",
+      "fingerprint": "027bf1a8b1f9ac4b12f64f4d48f408eb81f8a580cbe5fd206a1461741e8f683e",
+      "requiresAuth": false,
+      "rolesAllowed": [],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T03-login-success",
+        "T04-login-invalid-credentials"
+      ]
+    },
+    {
+      "path": "/account",
+      "sourceFile": "dashboard/app/account/page.tsx",
+      "fingerprint": "a17095e8d27830eb43024c98e845144f9f13e14a97f265b65d1dd53cb29bc14e",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T05-account-profile-save",
+        "T06-account-password-validation",
+        "T07-account-sessions-and-plan"
+      ]
+    },
+    {
+      "path": "/audit",
+      "sourceFile": "dashboard/app/audit/page.tsx",
+      "fingerprint": "95be8e63b960f3048fb2eca7649f725d32be4445c6f27f40d94843d7869ee158",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T08-audit-log-filters"
+      ]
+    },
+    {
+      "path": "/branches",
+      "sourceFile": "dashboard/app/branches/page.tsx",
+      "fingerprint": "d95cf99384ccf692ea3e1fad8ffc0829b3f5b31911749aeafb711e523545bf94",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T09-branches-create-branch",
+        "T10-branches-validation",
+        "T11-branches-region-franchisee-create",
+        "T12-branches-tabs-devices-modal"
+      ]
+    },
+    {
+      "path": "/categories",
+      "sourceFile": "dashboard/app/categories/page.tsx",
+      "fingerprint": "9fbfcd04b956443a17651bc1849ea7e0f6e4879c82c3cc27effd7d0881746d5c",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T13-categories-create-edit",
+        "T14-categories-validation",
+        "T15-categories-deactivate-confirm"
+      ]
+    },
+    {
+      "path": "/channels",
+      "sourceFile": "dashboard/app/channels/page.tsx",
+      "fingerprint": "61624649a851cfc0cd81b619948d1a4876cd7df8e62c5868ea921e46db75cba9",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T20-channels-provider-create",
+        "T21-channels-provider-validation",
+        "T22-channels-price-matrix-edit"
+      ]
+    },
+    {
+      "path": "/days",
+      "sourceFile": "dashboard/app/days/page.tsx",
+      "fingerprint": "70064da64accc0defd0eb5e8d497f7734701e57b7f0591824aeb686936b4de32",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T23-days-list-filters",
+        "T24-days-detail-modal"
+      ]
+    },
+    {
+      "path": "/demo",
+      "sourceFile": "dashboard/app/demo/page.tsx",
+      "fingerprint": "a0bf2071143f96dd66ff469023f94b38ec96182724e76c90ca1fde176c38413e",
+      "requiresAuth": false,
+      "rolesAllowed": [],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T25-demo-signup-happy",
+        "T26-demo-signup-validation"
+      ]
+    },
+    {
+      "path": "/driver",
+      "sourceFile": "dashboard/app/driver/page.tsx",
+      "fingerprint": "99fd33e2e6e8b595f57fe39871a98126da80efce4e6322e82619429887a54b98",
+      "requiresAuth": false,
+      "rolesAllowed": [],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T27-driver-trip-deliver",
+        "T28-driver-invalid-link"
+      ]
+    },
+    {
+      "path": "/franchise-fees",
+      "sourceFile": "dashboard/app/franchise-fees/page.tsx",
+      "fingerprint": "10bb2949488f79e465ee71de897c500788cc9327c58424855335d508063dab84",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T29-franchise-fees-list-issue",
+        "T30-franchise-fees-month-filter"
+      ]
+    },
+    {
+      "path": "/guide",
+      "sourceFile": "dashboard/app/guide/page.tsx",
+      "fingerprint": "ddb1aaa4267e06b2a5df25fbda5c485de3e8e74927d2dda190a267ac81e7d136",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T31-guide-search-toc"
+      ]
+    },
+    {
+      "path": "/import",
+      "sourceFile": "dashboard/app/import/page.tsx",
+      "fingerprint": "7220906b240c492cbf2803b40e5e4b81f3beb976e713ed931532e1475a83518b",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T32-import-templates-tabs",
+        "T33-import-categories-happy",
+        "T34-import-row-errors-warning"
+      ]
+    },
+    {
+      "path": "/insights",
+      "sourceFile": "dashboard/app/insights/page.tsx",
+      "fingerprint": "65a5c878e101618e2037c8c4bc75f2b30a3f09ae888b1a75bb0aff03b372c273",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T40-insights-tabs-navigation",
+        "T41-insights-anomalies-menu-filters"
+      ]
+    },
+    {
+      "path": "/inventory",
+      "sourceFile": "dashboard/app/inventory/page.tsx",
+      "fingerprint": "f7ffdcb31b567747f49aa5e25d872096068584eec4297150f5e4d96248fb9603",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T42-inventory-items-create",
+        "T43-inventory-items-validation-modals"
+      ]
+    },
+    {
+      "path": "/inventory/production",
+      "sourceFile": "dashboard/app/inventory/production/page.tsx",
+      "fingerprint": "6ab3ad70ca0622c5da114ef9e51c39040a9955f82b847415f2519d1fd0f69dae",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T44-inventory-production-order-create-complete",
+        "T45-inventory-production-report-modals"
+      ]
+    },
+    {
+      "path": "/inventory/purchases",
+      "sourceFile": "dashboard/app/inventory/purchases/page.tsx",
+      "fingerprint": "6007c2d139069ffae63103187c0535840d2bd9256b8ff92f27d522bd0fdbc683",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T46-inventory-purchases-invoice-create-post",
+        "T47-inventory-purchases-validation-modals"
+      ]
+    },
+    {
+      "path": "/inventory/recipes",
+      "sourceFile": "dashboard/app/inventory/recipes/page.tsx",
+      "fingerprint": "9e48f2e72f457c77a1d05360172023ee7b826b424eb9eef1a1e58edf4e8ec0a1",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T48-inventory-recipes-product-recipe-edit",
+        "T49-inventory-recipes-modifiers-tab"
+      ]
+    },
+    {
+      "path": "/inventory/reports",
+      "sourceFile": "dashboard/app/inventory/reports/page.tsx",
+      "fingerprint": "a0d3a347fd398fb6e2c60176266e126461fff73b029b6408a0908cc87cb4ca8a",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T50-inventory-reports-tabs-filters"
+      ]
+    },
+    {
+      "path": "/inventory/stock",
+      "sourceFile": "dashboard/app/inventory/stock/page.tsx",
+      "fingerprint": "16ed4382ead9b2aeb4ceb2d619e576e3b32c191d289398a3f7e6bf8a959fb211",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T51-inventory-stock-opening-create-post",
+        "T52-inventory-stock-types-validation-modals"
+      ]
+    },
+    {
+      "path": "/inventory/suppliers",
+      "sourceFile": "dashboard/app/inventory/suppliers/page.tsx",
+      "fingerprint": "3f6b56e43f66a36300fff186d5e1b96fd25931100f337af877cb6f69e3380dbd",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T53-inventory-suppliers-create-edit",
+        "T54-inventory-suppliers-payment-statement",
+        "T55-inventory-suppliers-modals-cancel"
+      ]
+    },
+    {
+      "path": "/m",
+      "sourceFile": "dashboard/app/m/page.tsx",
+      "fingerprint": "2eeffe621c01521312424ef59d2548245a93a20ca3e4f5b08dc934f8c2bb8b13",
+      "requiresAuth": false,
+      "rolesAllowed": [],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T60-m-public-menu-browse",
+        "T61-m-public-menu-unavailable"
+      ]
+    },
+    {
+      "path": "/menu-qr",
+      "sourceFile": "dashboard/app/menu-qr/page.tsx",
+      "fingerprint": "500d2c1f5e2bd76ff3f0e9eb50477628237019c3af1fa754ffc51cc4801f7a95",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T62-menu-qr-branches-tab",
+        "T63-menu-qr-theme-save"
+      ]
+    },
+    {
+      "path": "/modifiers",
+      "sourceFile": "dashboard/app/modifiers/page.tsx",
+      "fingerprint": "9729e50dc713226bba662a7edb4ad55496e97ac28e1d3c92246ee757d415242c",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T64-modifiers-create-group",
+        "T65-modifiers-validation"
+      ]
+    },
+    {
+      "path": "/payment-methods",
+      "sourceFile": "dashboard/app/payment-methods/page.tsx",
+      "fingerprint": "5d330177f07764037553844dfed204fa6c9315a6a39ed963c190c8eaf44ab121",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T66-payment-methods-create-edit",
+        "T67-payment-methods-validation"
+      ]
+    },
+    {
+      "path": "/periods",
+      "sourceFile": "dashboard/app/periods/page.tsx",
+      "fingerprint": "ff3ee88090f3a2dc2df480293c7531bc1a113e269047a4735f8b893111635ad2",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T68-periods-overview-and-check"
+      ]
+    },
+    {
+      "path": "/platform/login",
+      "sourceFile": "dashboard/app/platform/login/page.tsx",
+      "fingerprint": "33ef0e483fab856b4f147b7c6f986a0b48e8562a35799d054658b2162271fe35",
+      "requiresAuth": false,
+      "rolesAllowed": [],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T69-platform-login-form"
+      ]
+    },
+    {
+      "path": "/platform",
+      "sourceFile": "dashboard/app/platform/page.tsx",
+      "fingerprint": "f9912aa4294c346ecf190628fecef55eb861eb933609a5330aa20d6d28ede040",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T70-platform-console-tabs"
+      ]
+    },
+    {
+      "path": "/products",
+      "sourceFile": "dashboard/app/products/page.tsx",
+      "fingerprint": "e0e1c7d3f7747b8b13a33d842cf8014ed4752f2bdbfecba6d485f11427912958",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T71-products-create-edit",
+        "T72-products-validation",
+        "T73-products-filters-grid"
+      ]
+    },
+    {
+      "path": "/promotions",
+      "sourceFile": "dashboard/app/promotions/page.tsx",
+      "fingerprint": "86f606322cc728f5b17abd1ba5127e245be3a7aca2a0f0e0638f6b486cdf47c7",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T80-promotions-create-manage",
+        "T81-promotions-validation"
+      ]
+    },
+    {
+      "path": "/reports",
+      "sourceFile": "dashboard/app/reports/page.tsx",
+      "fingerprint": "3c71ce197bf3b784b05bef5f357f7f9708b4c93ccefee08c9318982f6d2d9ed6",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T82-reports-center-run"
+      ]
+    },
+    {
+      "path": "/service-time",
+      "sourceFile": "dashboard/app/service-time/page.tsx",
+      "fingerprint": "13887b86e2795ae39085138d9e342e25a45cc0f65e165ecb7c12b881159299d8",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T83-service-time-filters"
+      ]
+    },
+    {
+      "path": "/settings",
+      "sourceFile": "dashboard/app/settings/page.tsx",
+      "fingerprint": "c9dbcc12ec79bb586f6318219ea4e6efd1c9ab37427db81990a1f6755963ab32",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T84-settings-company-save"
+      ]
+    },
+    {
+      "path": "/supply",
+      "sourceFile": "dashboard/app/supply/page.tsx",
+      "fingerprint": "fde0e88ec1988348e1b7b9d16bafcc8f538c73f59ea512d4d9a66e22b7f7837e",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T85-supply-requests-create"
+      ]
+    },
+    {
+      "path": "/supply/compliance",
+      "sourceFile": "dashboard/app/supply/compliance/page.tsx",
+      "fingerprint": "b06d52d379e1783414e38f1d23ac7b12b33a65a2a732d59c4481bbb5a4e950a5",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T86-supply-compliance-report"
+      ]
+    },
+    {
+      "path": "/supply/expiry",
+      "sourceFile": "dashboard/app/supply/expiry/page.tsx",
+      "fingerprint": "b934a2ad224a7168d4ba55ef36002c3a94a1f5132e1274168ff748117a4b026f",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T87-supply-expiry-report"
+      ]
+    },
+    {
+      "path": "/supply/purchase-orders",
+      "sourceFile": "dashboard/app/supply/purchase-orders/page.tsx",
+      "fingerprint": "374c89ac5abff2c77a61c968070a37ec59f37858fee6027e1368ae39f1ef18da",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T88-supply-purchase-orders-create"
+      ]
+    },
+    {
+      "path": "/supply/settings",
+      "sourceFile": "dashboard/app/supply/settings/page.tsx",
+      "fingerprint": "f949d53a43239d229e5c61522dfdc65ccc3824f3a5dec2a5b062529bab439c63",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T89-supply-settings-vehicles-par"
+      ]
+    },
+    {
+      "path": "/supply/trips",
+      "sourceFile": "dashboard/app/supply/trips/page.tsx",
+      "fingerprint": "c62f3bbe95817c23eb4f28c5eff21ca1632092c19e96fbbacc79439e2308cc2c",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T90-supply-trips-plan"
+      ]
+    },
+    {
+      "path": "/support",
+      "sourceFile": "dashboard/app/support/page.tsx",
+      "fingerprint": "36ad94e504580e69bb2c345f97d843f0d68df90890560f88cec9237e246de03d",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T100-support-create-ticket",
+        "T101-support-validation-modal"
+      ]
+    },
+    {
+      "path": "/support-session",
+      "sourceFile": "dashboard/app/support-session/page.tsx",
+      "fingerprint": "d3a82b049fbfba14f039c494713fa50a74d76bb716537a9ebcf7fb21727df2c4",
+      "requiresAuth": false,
+      "rolesAllowed": [],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T102-support-session-invalid-link"
+      ]
+    },
+    {
+      "path": "/users",
+      "sourceFile": "dashboard/app/users/page.tsx",
+      "fingerprint": "89360b55fa039b9e14d27a0dbc6835e54d8e30a96e4a36c2e3f373748856d616",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T103-users-create-employee",
+        "T104-users-validation"
+      ]
+    },
+    {
+      "path": "/zatca",
+      "sourceFile": "dashboard/app/zatca/page.tsx",
+      "fingerprint": "3fe5297267abb0b875bd2d2c13c1adc9d18aa78f81f7f6d514ea882d241d9ec3",
+      "requiresAuth": true,
+      "rolesAllowed": [
+        "admin"
+      ],
+      "guards": [],
+      "httpMethods": [
+        "GET"
+      ],
+      "tasks": [
+        "T105-zatca-overview",
+        "T106-zatca-onboard-modal-validation"
+      ]
+    }
+  ]
+}
