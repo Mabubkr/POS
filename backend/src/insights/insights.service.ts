@@ -362,6 +362,25 @@ export class InsightsService {
     }).filter((b) => b.base >= 50000);
     const silent = per.filter((b) => b.y <= 0 && !syncBranches.has(b.name));
     if (silent.length) lines.push({ tone: 'bad', text: `${silent.length === 1 ? 'فرع' : `${silent.length} فروع`} بلا مبيعات أمس رغم أنها تبيع عادةً: ${silent.slice(0, 5).map((b) => b.name).join('، ')}${silent.length > 5 ? '…' : ''}. تحقق من الإغلاق أو اتصال الأجهزة.`, link: '/periods' });
+    // وردية مفتوحة من يوم عمل سابق: طلباتها تُنسب ليوم فتحها فتغيب مبيعات اليوم الحالي عن اللوحة
+    const stale = await this.prisma.shift.findMany({
+      where: {
+        closedAt: null, businessDate: { lte: day }, openedAt: { lt: new Date(Date.now() - 12 * 3600_000) },
+        branch: { companyId: s.companyId, ...(s.branchIds ? { id: { in: s.branchIds } } : {}) },
+      },
+      select: { openedAt: true, branch: { select: { name: true } } },
+      orderBy: { openedAt: 'asc' },
+    });
+    if (stale.length) {
+      const days = Math.max(1, Math.floor((Date.now() - +stale[0].openedAt) / 86400_000));
+      const names = [...new Set(stale.map((x) => x.branch.name))];
+      lines.push({
+        tone: 'bad',
+        text: `${stale.length === 1 ? 'وردية مفتوحة' : `${stale.length} ورديات مفتوحة`} من يوم سابق (منذ ${days === 1 ? 'يوم' : `${days} أيام`}) في ${names.slice(0, 3).join('، ')}. `
+          + 'مبيعات اليوم تُسجَّل على يوم الوردية القديمة فلا تظهر في لوحة اليوم؛ أغلقها من الكاشير.',
+        link: '/days',
+      });
+    }
     const moving = per.filter((b) => b.y > 0 && b.c != null && Math.abs(b.c) >= 0.25);
     const down = moving.filter((b) => b.c! < 0).sort((a, b) => a.c! - b.c!).slice(0, 3);
     const up = moving.filter((b) => b.c! > 0).sort((a, b) => b.c! - a.c!).slice(0, 3);

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, canAny, getSession, getToken, hasFeature, imageSrc, logout, reportClientError, saveSession, Session } from '../lib/api';
 import Icon from './Icon';
+import TableSort from './TableSort';
 import Landing from './Landing';
 import { modeLabel } from './SupportAccess';
 import { arDays } from '../lib/arabic';
@@ -341,6 +342,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
             </div>
           )}
           {demo && <DemoBar seedState={demo.seedState} trialEndsAt={demo.trialEndsAt} />}
+          <TableSort />
           {children}
         </main>
       </div>

@@ -60,6 +60,7 @@ class _SalesScreenState extends State<SalesScreen> {
     _applyOrderTypes();
     _loadQuick();
     _loadZatca();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _warnStaleShift());
     // تحديث عدّاد وقت الانتظار على شرائط التسليم
     // وتحديث مدة الوردية في الشريط العلوي
     _tick = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -123,6 +124,37 @@ class _SalesScreenState extends State<SalesScreen> {
     cart.promotions = widget.sync.menu?.promotions ?? const [];
     // سلة فارغة: إن عُطّل النوع الحالي يُستخدم الافتراضي
     if (cart.isEmpty && !types.contains(cart.type)) cart.setChannel(types.first, null);
+  }
+
+  /// الوردية مفتوحة من يوم عمل سابق (أكثر من 12 ساعة وقبل بداية اليوم الحالي): مبيعاتها تُنسب لليوم القديم فلا تظهر في لوحة اليوم
+  bool get _shiftStale {
+    final opened = DateTime.tryParse(widget.shift['openedAt'] as String? ?? '')?.toLocal();
+    if (opened == null) return false;
+    final cutoff = widget.sync.menu?.store.dayCutoffMinutes ?? 240;
+    final now = DateTime.now();
+    var start = DateTime(now.year, now.month, now.day).add(Duration(minutes: cutoff));
+    if (now.isBefore(start)) start = start.subtract(const Duration(days: 1));
+    return opened.isBefore(start) && now.difference(opened).inHours >= 12;
+  }
+
+  bool _staleWarned = false;
+
+  /// تنبيه مرة واحدة عند دخول شاشة البيع بوردية قديمة
+  void _warnStaleShift() {
+    if (_staleWarned || !_shiftStale || !mounted) return;
+    _staleWarned = true;
+    final opened = DateTime.parse(widget.shift['openedAt'] as String).toLocal();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(Icons.warning_amber_rounded, color: Theme.of(ctx).colorScheme.error, size: 36),
+        title: Text(tr('الوردية مفتوحة من يوم سابق')),
+        content: Text(tr(
+            'هذه الوردية فُتحت في {0}/{1}. ما تبيعه الآن يُسجَّل على ذلك اليوم ولن يظهر في مبيعات اليوم في لوحة القيادة. أغلق الوردية (Z) وافتح وردية جديدة.',
+            [opened.day, opened.month])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('حسنًا')))],
+      ),
+    );
   }
 
   /// «الوردية منذ 9:05 ص · 2 س 15 د»
@@ -636,7 +668,10 @@ class _SalesScreenState extends State<SalesScreen> {
               TextSpan(text: widget.user.name),
             ]), overflow: TextOverflow.ellipsis),
             // بداية الوردية ومدتها بخط صغير
-            Text(_shiftLabel(), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline)),
+            Text(_shiftStale ? '⚠ ${_shiftLabel()}' : _shiftLabel(),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: _shiftStale ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.outline,
+                    fontWeight: _shiftStale ? FontWeight.w700 : null)),
           ]),
         ]),
         actions: [
