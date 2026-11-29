@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { sinceCond } from '../auth/scope';
 import { AggSpec, aggregateSql, branchCountSql, Col, day, F, INVOICE_NO, OWNER_AT, normalize, orderHasLine, orderWhere, totalsOf, TYPE_LABEL } from './engine';
 
 export interface Result {
@@ -201,6 +202,7 @@ async function compare(c: Ctx, by: string[]): Promise<Result> {
 const G = {
   summary: 'ملخص المبيعات', details: 'تفاصيل المبيعات', items: 'الأصناف والتصنيفات', pay: 'المدفوعات والكاشير',
   promo: 'العروض والخصومات', cost: 'التكلفة والربحية', compare: 'مقارنات المبيعات', customers: 'العملاء', close: 'الإقفال والمراجعة',
+  purchases: 'المشتريات والوارد',
 };
 
 export const REPORTS: ReportDef[] = [
@@ -537,12 +539,44 @@ export const REPORTS: ReportDef[] = [
     run: (c) => invoices({ ...c, f: { ...c.f, discountOnly: true } }),
   },
   {
+    id: '47', group: G.promo, title: 'المبيعات حسب العروض', desc: 'لكل عرض: عدد الطلبات التي طُبّق عليها، وقيمة خصمه، ومبيعات تلك الطلبات ونسبة الخصم، مع تفصيل حسب المتجر أو اليوم أو القناة.',
+    filters: [...SCOPE, 'type', 'groupBy'],
+    groupBy: [{ key: '', label: 'العرض' }, { key: 'branch', label: 'حسب المتجر' }, { key: 'date', label: 'حسب اليوم' }, { key: 'type', label: 'حسب طريقة البيع والقناة' }],
+    run: promoSales,
+  },
+  {
     id: '37', group: G.promo, title: 'مبيعات الولاء', desc: 'فواتير العملاء المسجلين (رقم الجوال) ونقاطهم.',
     filters: [...SCOPE, 'cashier', 'customer', 'type'],
     run: async (c) => {
       const r = await invoices({ ...c, f: { ...c.f, hasCustomer: true } });
       return { ...r, note: 'برنامج الولاء (كسب النقاط واستبدالها) لم يُفعّل بعد؛ تظهر هنا فواتير العملاء المسجلين برقم الجوال.' };
     },
+  },
+
+  // ── المشتريات والوارد ──
+  {
+    id: '48', group: G.purchases, title: 'مشتريات الفروع حسب الفترة',
+    desc: 'كل ما دخل مخزون الفروع: فواتير الموردين، واستلام أوامر الشراء، والتوريد من المستودع، ناقص المرتجعات. بالكمية والقيمة ومتوسط سعر الوحدة، حسب الفرع أو الصنف أو المورد أو الشهر.',
+    filters: [...SCOPE, 'product', 'groupBy'],
+    groupBy: [
+      { key: 'branch,item', label: 'الفرع والصنف' },
+      { key: 'branch', label: 'حسب الفرع' },
+      { key: 'item', label: 'حسب الصنف' },
+      { key: 'supplier', label: 'حسب المورد أو المستودع' },
+      { key: 'category', label: 'حسب فئة المخزون' },
+      { key: 'month', label: 'حسب الشهر' },
+      { key: 'branch,month', label: 'الفرع والشهر' },
+      { key: 'item,month', label: 'الصنف والشهر' },
+      { key: 'branch,item,month', label: 'الفرع والصنف والشهر' },
+      { key: 'source', label: 'حسب المصدر (مورد، أمر شراء، مستودع)' },
+    ],
+    run: purchasesSummary,
+  },
+  {
+    id: '49', group: G.purchases, title: 'تفاصيل مشتريات الفروع',
+    desc: 'كل سطر وارد: التاريخ والمصدر ورقم المستند ورقم فاتورة المورد والفرع والمورد والصنف والكمية وسعر الوحدة والقيمة.',
+    filters: [...SCOPE, 'product'],
+    run: purchasesDetail,
   },
 
   // ── التكلفة والربحية ──
@@ -662,9 +696,182 @@ export const REPORTS: ReportDef[] = [
 async function discounts(c: Ctx, dims: string[]): Promise<Result> {
   const r = await agg({ ...c, f: { ...c.f, discountOnly: true, includeRefunds: false } }, { fact: 'order', dims, measures: ['invoices', 'gross', 'discount', 'total'] });
   r.columns = r.columns.map((x) => (x.key === 'invoices' ? { ...x, label: 'عدد مرات الاستخدام' } : x.key === 'total' ? { ...x, label: 'المبيعات بعد الخصم' } : x));
-  r.rows = r.rows.map((x) => ({ promo: 'خصم يدوي (بموافقة)', ...x }));
+  r.rows = r.rows.map((x) => ({ promo: 'كل الخصومات (عروض ويدوي)', ...x }));
   r.columns.splice(dims.length, 0, col('promo', 'نوع الخصم', 'text'));
-  return { ...r, note: 'الخصومات حاليًا يدوية من الكاشير بموافقة مشرف؛ العروض الترويجية المسمّاة تأتي مع وحدة العروض.' };
+  return { ...r, note: 'يشمل خصومات العروض والخصم اليدوي بموافقة مشرف. للتفصيل حسب كل عرض راجع تقرير «المبيعات حسب العروض».' };
+}
+
+/**
+ * المبيعات حسب العروض: من لقطة العروض المحفوظة مع كل طلب (المعرّف والاسم ومبلغ الخصم شامل الضريبة).
+ * الطلب الذي طُبّق عليه عرضان يظهر في سطر كل منهما، فلا يُجمع عمود الطلبات والمبيعات أفقيًا (المؤشرات أعلى التقرير بلا تكرار).
+ */
+async function promoSales(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const g = c.q.groupBy ?? '';
+  const dim = g === 'branch' ? Prisma.sql`b.name`
+    : g === 'date' ? Prisma.sql`o."businessDate"`
+      : g === 'type' ? Prisma.sql`CASE o.type WHEN 'DRIVE_THRU' THEN 'درايف ثرو' WHEN 'TAKEAWAY' THEN 'سفري' WHEN 'DINE_IN' THEN 'محلي' WHEN 'DELIVERY' THEN 'توصيل' ELSE o.type::text END || COALESCE(' · ' || dp.name, '')`
+        : null;
+  const where = Prisma.sql`${orderWhere(f)} AND o.promotions IS NOT NULL AND jsonb_typeof(o.promotions) = 'array'`;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    SELECT ${dim ?? Prisma.sql`NULL`} AS dim, COALESCE(MAX(pr.name), MAX(p->>'name')) AS promo,
+      COUNT(DISTINCT o.id) AS orders,
+      SUM((p->>'amount')::int) AS "discountGross",
+      SUM(ROUND((p->>'amount')::numeric * 10000 / (10000 + COALESCE(b."taxRateBp", 1500)))) AS "discountNet",
+      SUM(o.subtotal + o.discount) AS "grossNet",
+      SUM(o.subtotal) AS net,
+      SUM(o.total) AS total
+    FROM "Order" o
+    JOIN "Branch" b ON b.id = o."branchId"
+    LEFT JOIN "DeliveryProvider" dp ON dp.id = o."deliveryProviderId"
+    CROSS JOIN LATERAL jsonb_array_elements(o.promotions) p
+    LEFT JOIN "Promotion" pr ON pr.id::text = p->>'id'
+    WHERE ${where}
+    GROUP BY 1, p->>'id'
+    ORDER BY 1 NULLS FIRST, "discountGross" DESC
+    LIMIT ${LIMIT}`;
+  const dimCol = g === 'branch' ? col('dim', 'المتجر', 'text') : g === 'date' ? col('dim', 'التاريخ', 'date') : g === 'type' ? col('dim', 'طريقة البيع والقناة', 'text') : null;
+  const columns: Col[] = [
+    ...(dimCol ? [dimCol] : []),
+    col('promo', 'العرض', 'text'),
+    col('orders', 'عدد الطلبات', 'int'),
+    col('discountGross', 'الخصم شامل الضريبة', 'money', true),
+    col('discountNet', 'الخصم قبل الضريبة', 'money', true),
+    col('net', 'صافي مبيعات الطلبات', 'money'),
+    col('total', 'الإجمالي بعد الضريبة', 'money'),
+    col('avg', 'متوسط الطلب', 'money'),
+    col('rate', 'نسبة الخصم', 'pct'),
+  ];
+  const withCalc = rows.map((x) => {
+    const orders = Number(x.orders ?? 0);
+    const grossNet = Number(x.grossNet ?? 0);
+    return { ...x, avg: orders ? Number(x.total ?? 0) / orders : 0, rate: grossNet ? Number(x.discountNet ?? 0) / grossNet : 0 };
+  });
+  const out = normalize(withCalc, columns);
+  // المؤشرات بلا تكرار للطلب الذي عليه أكثر من عرض
+  const [k] = await c.prisma.$queryRaw<{ orders: bigint; net: bigint | null; disc: bigint | null }[]>`
+    SELECT COUNT(*) AS orders, SUM(o.subtotal) AS net,
+      SUM((SELECT SUM((p->>'amount')::int) FROM jsonb_array_elements(o.promotions) p)) AS disc
+    FROM "Order" o WHERE ${where}`;
+  return {
+    columns, rows: out, totals: totalsOf(out, columns), truncated: rows.length >= LIMIT,
+    kpis: [
+      { label: 'طلبات عليها عرض', value: Number(k?.orders ?? 0), type: 'int' },
+      { label: 'إجمالي خصم العروض (شامل الضريبة)', value: Number(k?.disc ?? 0), type: 'money' },
+      { label: 'صافي مبيعات هذه الطلبات', value: Number(k?.net ?? 0), type: 'money' },
+    ],
+    chart: g ? undefined : { x: 'promo', y: 'discountGross', kind: 'bar' },
+    note: 'الطلب الذي طُبّق عليه أكثر من عرض يظهر تحت كل عرض، لذا لا تُجمع أعمدة الطلبات والمبيعات؛ المؤشرات أعلاه بلا تكرار. الخصم اليدوي غير مشمول، والمرتجعات لا تُخصم هنا.',
+  };
+}
+
+// ───────────────────── المشتريات والوارد للفروع ─────────────────────
+
+/**
+ * وارد الفروع من حركات المخزون المرحّلة (المصدر المحاسبي الوحيد، بلا تكرار):
+ * فواتير الموردين، واستلام أوامر الشراء، والتوريد من المستودع (للمملوك تحويل، وللامتياز بيع)، ومرتجعات الموردين بالسالب،
+ * وفروق سعر الفاتورة عن الاستلام (قيمة بلا كمية). التحويل بين الفروع ليس شراءً فلا يدخل.
+ * التاريخ: تاريخ المستند (فاتورة/مرتجع) وإلا وقت الاستلام بتوقيت الرياض.
+ */
+function purchaseQuery(f: F, cols: Prisma.Sql, tail: Prisma.Sql) {
+  const parts: Prisma.Sql[] = [Prisma.sql`m.d BETWEEN ${day(f.from)} AND ${day(f.to)}`];
+  if (f.branchIds) parts.push(Prisma.sql`m."branchId" = ANY(${f.branchIds}::uuid[])`);
+  const since = sinceCond(f.since, 'm."branchId"', 'm.d');
+  if (since) parts.push(since);
+  if (f.product) {
+    const q = `%${f.product}%`;
+    parts.push(Prisma.sql`(i.name ILIKE ${q} OR i.sku ILIKE ${q})`);
+  }
+  return Prisma.sql`
+    WITH m AS (
+      SELECT mv.id, mv."branchId", mv."itemId", mv."refId", mv.quantity AS q, mv.value AS v,
+        ((COALESCE(pi.date, pr.date, mv."createdAt") AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date AS d,
+        CASE mv."refType" WHEN 'PURCHASE_INVOICE' THEN 'فاتورة مورد' WHEN 'PO_RECEIPT' THEN 'أمر شراء'
+          WHEN 'PURCHASE_RETURN' THEN 'مرتجع لمورد' WHEN 'SUPPLY' THEN 'توريد من المستودع' ELSE mv."refType" END AS src,
+        COALESCE(sup.name, 'المستودع: ' || wb.name, '—') AS party,
+        COALESCE(pi.number, po.number, pr.number, sr.number) AS doc,
+        COALESCE(pi."supplierInvoiceNo", '') AS "supplierDoc"
+      FROM "StockMovement" mv
+      LEFT JOIN "PurchaseInvoice" pi ON mv."refType" = 'PURCHASE_INVOICE' AND pi.id = mv."refId"
+      LEFT JOIN "PurchaseOrder" po ON mv."refType" = 'PO_RECEIPT' AND po.id = mv."refId"
+      LEFT JOIN "PurchaseReturn" pr ON mv."refType" = 'PURCHASE_RETURN' AND pr.id = mv."refId"
+      LEFT JOIN "SupplyRequest" sr ON mv."refType" = 'SUPPLY' AND sr.id = mv."refId"
+      LEFT JOIN "Supplier" sup ON sup.id = COALESCE(pi."supplierId", po."supplierId", pr."supplierId")
+      LEFT JOIN "Branch" wb ON wb.id = sr."sourceId"
+      WHERE mv."companyId" = ${f.companyId}::uuid
+        AND (mv.type IN ('PURCHASE', 'PURCHASE_RETURN', 'SUPPLY_RECEIPT')
+          OR (mv.type = 'TRANSFER_IN' AND mv."refType" = 'SUPPLY')
+          OR (mv.type = 'COST_VARIANCE' AND mv."refType" IN ('PURCHASE_INVOICE', 'PO_RECEIPT', 'PURCHASE_RETURN')))
+    )
+    SELECT ${cols} FROM m
+    JOIN "Branch" b ON b.id = m."branchId"
+    JOIN "InventoryItem" i ON i.id = m."itemId"
+    LEFT JOIN "InventoryCategory" ic ON ic.id = i."categoryId"
+    WHERE ${Prisma.join(parts, ' AND ')}
+    ${tail}`;
+}
+
+/** كمية بوحدة الشراء (كرتون…) وإلا الوحدة الأساسية */
+const P_QTY = Prisma.sql`SUM(m.q) / NULLIF(MAX(i."purchaseFactor"), 0)`;
+const P_UNIT = Prisma.sql`MAX(COALESCE(NULLIF(i."purchaseUnit", ''), i."baseUnit"))`;
+
+const PURCHASE_DIMS: Record<string, { sql: Prisma.Sql; col: Col }> = {
+  branch: { sql: Prisma.sql`b.name`, col: col('branch', 'الفرع', 'text') },
+  month: { sql: Prisma.sql`to_char(m.d, 'YYYY-MM')`, col: col('month', 'الشهر', 'text') },
+  source: { sql: Prisma.sql`m.src`, col: col('source', 'المصدر', 'text') },
+  supplier: { sql: Prisma.sql`m.party`, col: col('supplier', 'المورد / المستودع', 'text') },
+  category: { sql: Prisma.sql`COALESCE(ic.name, 'بدون فئة')`, col: col('category', 'فئة المخزون', 'text') },
+  item: { sql: Prisma.sql`i.name`, col: col('item', 'الصنف', 'text') },
+};
+
+async function purchasesSummary(c: Ctx): Promise<Result> {
+  const keys = (c.q.groupBy || 'branch,item').split(',').filter((k) => PURCHASE_DIMS[k]);
+  const dims = keys.length ? keys : ['branch', 'item'];
+  const hasItem = dims.includes('item');
+  const sel = dims.map((k) => Prisma.sql`${PURCHASE_DIMS[k].sql} AS "${Prisma.raw(k)}"`);
+  const cols = Prisma.join([
+    ...sel,
+    ...(hasItem ? [Prisma.sql`${P_QTY} AS qty`, Prisma.sql`${P_UNIT} AS unit`] : []),
+    Prisma.sql`COUNT(DISTINCT m."refId") AS docs`,
+    Prisma.sql`SUM(m.v) AS value`,
+  ], ', ');
+  const groupN = dims.map((_k, i) => i + 1).join(', ');
+  const sql = purchaseQuery(c.f, cols, Prisma.raw(`GROUP BY ${groupN} ORDER BY ${groupN} LIMIT ${LIMIT}`));
+  const raw = await c.prisma.$queryRaw<Record<string, unknown>[]>(sql);
+  const columns: Col[] = [
+    ...dims.map((k) => PURCHASE_DIMS[k].col),
+    ...(hasItem ? [col('qty', 'الكمية', 'qty'), col('unit', 'الوحدة', 'text'), col('avgCost', 'متوسط سعر الوحدة', 'money')] : []),
+    col('docs', 'عدد المستندات', 'int'),
+    col('value', 'القيمة قبل الضريبة', 'money', true),
+  ];
+  const rows = normalize(raw.map((x) => {
+    const q = Number(x.qty ?? 0);
+    return { ...x, qty: hasItem ? Math.round(q * 1000) / 1000 : undefined, avgCost: hasItem && q ? Number(x.value ?? 0) / q : null };
+  }), columns);
+  const total = rows.reduce((s, x) => s + Number(x.value ?? 0), 0);
+  return {
+    columns, rows, totals: totalsOf(rows, columns), truncated: raw.length >= LIMIT,
+    kpis: [{ label: 'إجمالي الوارد قبل الضريبة', value: total, type: 'money' }, { label: 'الأسطر', value: rows.length, type: 'int' }],
+    chart: dims.length === 1 && !hasItem ? { x: dims[0], y: 'value', kind: dims[0] === 'month' ? 'line' : 'bar' } : undefined,
+    note: 'من الحركات المرحّلة فقط (المسودات لا تظهر). القيمة هي تكلفة الوارد للمخزون بعد خصومات الفاتورة وتوزيع المصاريف، والمرتجع بالسالب. التوريد من المستودع للفرع المملوك بتكلفة المستودع، ولفرع الامتياز بسعر التوريد.',
+  };
+}
+
+async function purchasesDetail(c: Ctx): Promise<Result> {
+  const cols = Prisma.sql`m.d AS date, m.src AS source, m.doc, m."supplierDoc", b.name AS branch, m.party AS supplier, i.name AS item,
+    m.q / NULLIF(i."purchaseFactor", 0) AS qty, COALESCE(NULLIF(i."purchaseUnit", ''), i."baseUnit") AS unit, m.v AS value`;
+  const sql = purchaseQuery(c.f, cols, Prisma.raw(`ORDER BY m.d DESC, m.doc, i.name LIMIT ${LIMIT}`));
+  const raw = await c.prisma.$queryRaw<Record<string, unknown>[]>(sql);
+  const columns: Col[] = [
+    col('date', 'التاريخ', 'date'), col('source', 'المصدر', 'text'), col('doc', 'المستند', 'text'), col('supplierDoc', 'رقم فاتورة المورد', 'text'),
+    col('branch', 'الفرع', 'text'), col('supplier', 'المورد / المستودع', 'text'), col('item', 'الصنف', 'text'),
+    col('qty', 'الكمية', 'qty'), col('unit', 'الوحدة', 'text'), col('unitCost', 'سعر الوحدة', 'money'), col('value', 'القيمة قبل الضريبة', 'money', true),
+  ];
+  const rows = normalize(raw.map((x) => {
+    const q = Number(x.qty ?? 0);
+    return { ...x, qty: Math.round(q * 1000) / 1000, unitCost: q ? Number(x.value ?? 0) / q : null };
+  }), columns);
+  return { columns, rows, totals: totalsOf(rows, columns), truncated: raw.length >= LIMIT };
 }
 
 async function customers(c: Ctx, points: boolean): Promise<Result> {

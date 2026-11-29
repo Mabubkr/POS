@@ -114,16 +114,20 @@ export default function UsersPage() {
     const f = userForm!;
     if (!f.name.trim()) return setError('الاسم مطلوب');
     if (!f.roleId) return setError('اختر الدور');
-    if (!f.branchIds.length) return setError('اختر فرعًا واحدًا على الأقل');
     const kind = roleKind(roles.find((r) => r.id === f.roleId)?.permissions ?? []);
+    // دور الكاشير فقط لا نطاق بيانات له في اللوحة
+    const scope: UserForm['dataScope'] = kind.dashboard ? f.dataScope : 'ALL';
+    if (scope === 'REGION' && !f.scopeRegionId) return setError('اختر المنطقة التي يراها المستخدم');
+    if (scope === 'FRANCHISEE' && !f.scopeFranchiseeId) return setError('اختر شركة الامتياز التي يراها المستخدم');
+    const allowed = new Set((branchesInScope({ ...f, dataScope: scope }) ?? []).map((b) => b.id));
+    const branchIds = f.branchIds.filter((id) => allowed.has(id));
+    if (!branchIds.length) return setError('اختر فرعًا واحدًا على الأقل');
     const pin = kind.cashier ? f.pin : '';
     const pwMode: PwMode = kind.dashboard ? f.pwMode : 'NONE';
     if (pwMode === 'SET' && f.password.length < 8) return setError('كلمة المرور 8 أحرف على الأقل');
     if (!f.id && kind.cashier && !kind.dashboard && !pin) return setError('أدخل رمز PIN — هذا الدور يعمل على الكاشير');
     if (!f.id && !pin && pwMode === 'NONE') return setError('أدخل رمز PIN للكاشير أو أنشئ كلمة مرور للوحة التحكم');
     if (pwMode !== 'NONE' && !f.email.trim()) return setError('الدخول للوحة التحكم يحتاج بريدًا إلكترونيًا');
-    if (f.dataScope === 'REGION' && !f.scopeRegionId) return setError('اختر المنطقة التي يراها المستخدم');
-    if (f.dataScope === 'FRANCHISEE' && !f.scopeFranchiseeId) return setError('اختر شركة الامتياز التي يراها المستخدم');
     const body = {
       name: f.name.trim(),
       ...(f.codeLocked ? {} : { code: f.code.trim() || undefined }),
@@ -133,11 +137,11 @@ export default function UsersPage() {
       pin: pin || undefined,
       ...(f.resetTfa ? { resetTwoFactor: true } : {}),
       roleId: f.roleId,
-      branchIds: f.branchIds,
+      branchIds,
       isActive: f.isActive,
-      dataScope: f.dataScope,
-      scopeRegionId: f.dataScope === 'REGION' ? f.scopeRegionId || undefined : undefined,
-      scopeFranchiseeId: f.dataScope === 'FRANCHISEE' ? f.scopeFranchiseeId || undefined : undefined,
+      dataScope: scope,
+      scopeRegionId: scope === 'REGION' ? f.scopeRegionId || undefined : undefined,
+      scopeFranchiseeId: scope === 'FRANCHISEE' ? f.scopeFranchiseeId || undefined : undefined,
     };
     submit(
       () => (f.id ? put<{ tempPassword?: string }>(`/admin/users/${f.id}`, body) : post<{ tempPassword?: string }>('/admin/users', body)),
@@ -171,6 +175,36 @@ export default function UsersPage() {
   const pinLong = !!formRole && (formRole.permissions.includes('*') || formRole.permissions.some((p) => ['orders.void', 'orders.refund', 'orders.discount', 'shift.cash'].includes(p)));
   const u0 = userForm?.id ? users.find((u) => u.id === userForm.id) : undefined;
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+  /** فروع نطاق البيانات: شركة امتياز = فروعها، منطقة = فروعها وما تحتها، غير ذلك = كل الفروع. null = النطاق لم يُحدَّد بعد */
+  const branchesInScope = (f: Pick<UserForm, 'dataScope' | 'scopeRegionId' | 'scopeFranchiseeId'>): Branch[] | null => {
+    if (f.dataScope === 'FRANCHISEE') return f.scopeFranchiseeId ? branches.filter((b) => b.franchiseeId === f.scopeFranchiseeId) : null;
+    if (f.dataScope === 'REGION') {
+      if (!f.scopeRegionId) return null;
+      const ids = new Set([f.scopeRegionId]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const r of regions) if (r.parentId && ids.has(r.parentId) && !ids.has(r.id)) { ids.add(r.id); grew = true; }
+      }
+      return branches.filter((b) => b.regionId && ids.has(b.regionId));
+    }
+    return branches;
+  };
+  /** تغيير النطاق يعيد اختيار الفروع: كل فروع النطاق الجديد محددة، ويمكن إلغاء بعضها */
+  const setScope = (patch: Partial<Pick<UserForm, 'dataScope' | 'scopeRegionId' | 'scopeFranchiseeId'>>) => {
+    if (!userForm) return;
+    const next = { ...userForm, ...patch };
+    const inScope = branchesInScope(next);
+    const narrowed = next.dataScope === 'FRANCHISEE' || next.dataScope === 'REGION';
+    setUserForm({ ...next, branchIds: narrowed ? (inScope ?? []).map((b) => b.id) : next.branchIds });
+  };
+  // دور الكاشير فقط لا يملك نطاق بيانات: يرى كل الفروع للاختيار
+  const formScope = userForm && formKind.dashboard ? branchesInScope(userForm) : branches;
+  const scopePending = formScope === null;
+  const formBranches = formScope ?? [];
+  const scopeNote = !userForm || !formKind.dashboard || scopePending ? '' : userForm.dataScope === 'FRANCHISEE'
+    ? `فروع ${franchisees.find((x) => x.id === userForm.scopeFranchiseeId)?.name ?? 'الشركة'}`
+    : userForm.dataScope === 'REGION' ? `فروع ${regions.find((x) => x.id === userForm.scopeRegionId)?.name ?? 'المنطقة'}` : '';
 
   return (
     <Shell
@@ -303,30 +337,18 @@ export default function UsersPage() {
                 )}
               </fieldset>
             )}
-            <div>
-              <div className="label">الفروع التي يعمل بها</div>
-              <div className="chips">
-                {branches.map((b) => (
-                  <label key={b.id} className={`chip ${userForm.branchIds.includes(b.id) ? 'on' : ''}`}>
-                    <input type="checkbox" hidden checked={userForm.branchIds.includes(b.id)}
-                      onChange={() => setUserForm({ ...userForm, branchIds: toggle(userForm.branchIds, b.id) })} />
-                    {b.name}
-                  </label>
-                ))}
-              </div>
-            </div>
             {formKind.dashboard && <div className="row-2">
               <label>نطاق البيانات في لوحة التحكم
-                <select value={userForm.dataScope} onChange={(e) => setUserForm({ ...userForm, dataScope: e.target.value as UserForm['dataScope'] })}>
+                <select value={userForm.dataScope} onChange={(e) => setScope({ dataScope: e.target.value as UserForm['dataScope'] })}>
                   <option value="ALL">كل الفروع (الإدارة المركزية)</option>
                   <option value="REGION">منطقة وما تحتها (مدير منطقة)</option>
                   <option value="FRANCHISEE">فروع شركة امتياز</option>
-                  <option value="BRANCHES">الفروع المحددة أعلاه فقط</option>
+                  <option value="BRANCHES">فروع محددة فقط</option>
                 </select>
               </label>
               {userForm.dataScope === 'REGION' && (
                 <label>المنطقة
-                  <select value={userForm.scopeRegionId} onChange={(e) => setUserForm({ ...userForm, scopeRegionId: e.target.value })}>
+                  <select value={userForm.scopeRegionId} onChange={(e) => setScope({ scopeRegionId: e.target.value })}>
                     <option value="">— اختر —</option>
                     {regionTree(regions).map((r) => <option key={r.id} value={r.id}>{'  '.repeat(r.depth)}{r.name}</option>)}
                   </select>
@@ -334,7 +356,7 @@ export default function UsersPage() {
               )}
               {userForm.dataScope === 'FRANCHISEE' && (
                 <label>شركة الامتياز
-                  <select value={userForm.scopeFranchiseeId} onChange={(e) => setUserForm({ ...userForm, scopeFranchiseeId: e.target.value })}>
+                  <select value={userForm.scopeFranchiseeId} onChange={(e) => setScope({ scopeFranchiseeId: e.target.value })}>
                     <option value="">— اختر —</option>
                     {franchisees.map((f) => <option key={f.id} value={f.id}>{f.code} · {f.name}</option>)}
                   </select>
@@ -346,6 +368,32 @@ export default function UsersPage() {
                 يرى التقارير ونهاية اليوم والمخزون والمستحقات لفروع نطاقه فقط، ولا يعدّل المنيو والأسعار والمستخدمين والإعدادات (للإدارة المركزية).
               </p>
             )}
+            <div>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="label">الفروع التي يعمل بها{scopeNote ? <span className="muted small"> — {scopeNote}</span> : null}</div>
+                {formBranches.length > 1 && (
+                  <span className="row" style={{ gap: 6 }}>
+                    <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, branchIds: formBranches.map((b) => b.id) })}>تحديد الكل</button>
+                    <button type="button" className="btn small" onClick={() => setUserForm({ ...userForm, branchIds: [] })}>إلغاء التحديد</button>
+                  </span>
+                )}
+              </div>
+              {scopePending ? (
+                <p className="muted small" style={{ margin: 0 }}>{userForm.dataScope === 'FRANCHISEE' ? 'اختر شركة الامتياز أولًا لتظهر فروعها' : 'اختر المنطقة أولًا لتظهر فروعها'}</p>
+              ) : !formBranches.length ? (
+                <p className="warn-text small" style={{ margin: 0 }}>{userForm.dataScope === 'FRANCHISEE' ? 'لا فروع لهذه الشركة بعد — اربط فروعها من صفحة الفروع' : 'لا فروع في هذه المنطقة بعد'}</p>
+              ) : (
+                <div className="chips">
+                  {formBranches.map((b) => (
+                    <label key={b.id} className={`chip ${userForm.branchIds.includes(b.id) ? 'on' : ''}`}>
+                      <input type="checkbox" hidden checked={userForm.branchIds.includes(b.id)}
+                        onChange={() => setUserForm({ ...userForm, branchIds: toggle(userForm.branchIds, b.id) })} />
+                      {b.name}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
             <label className="inline check">
               <input type="checkbox" checked={userForm.isActive} onChange={(e) => setUserForm({ ...userForm, isActive: e.target.checked })} /> نشط
             </label>

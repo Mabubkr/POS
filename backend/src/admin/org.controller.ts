@@ -663,6 +663,26 @@ export class OrgAdminController {
       throw new BadRequestException('اختر شركة الامتياز التي يراها المستخدم');
     }
     if (s === 'BRANCHES' && !dto.branchIds.length) throw new BadRequestException('حدد فرعًا واحدًا على الأقل للمستخدم');
+    // فروع العمل تكون من داخل نطاق البيانات: لا يعمل موظف امتياز في فرع لا يراه
+    if ((s === 'FRANCHISEE' || s === 'REGION') && dto.branchIds.length) {
+      let inScope: Set<string>;
+      if (s === 'FRANCHISEE') {
+        const b = await this.prisma.branch.findMany({ where: { companyId: a.companyId, franchiseeId: dto.scopeFranchiseeId! }, select: { id: true } });
+        inScope = new Set(b.map((x) => x.id));
+      } else {
+        const all = await this.prisma.region.findMany({ where: { companyId: a.companyId }, select: { id: true, parentId: true } });
+        const ids = new Set([dto.scopeRegionId!]);
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const r of all) if (r.parentId && ids.has(r.parentId) && !ids.has(r.id)) { ids.add(r.id); grew = true; }
+        }
+        const b = await this.prisma.branch.findMany({ where: { companyId: a.companyId, regionId: { in: [...ids] } }, select: { id: true } });
+        inScope = new Set(b.map((x) => x.id));
+      }
+      if (dto.branchIds.some((id) => !inScope.has(id))) {
+        throw new BadRequestException(s === 'FRANCHISEE' ? 'فروع العمل يجب أن تكون من فروع شركة الامتياز المختارة' : 'فروع العمل يجب أن تكون من فروع المنطقة المختارة');
+      }
+    }
     // مدير النظام (كل الصلاحيات) يرى كل الفروع دائمًا
     if (s !== 'ALL' && role.permissions.includes('*')) throw new BadRequestException('دور «مدير النظام» يرى كل الفروع؛ اختر دورًا آخر لحصر النطاق');
   }
