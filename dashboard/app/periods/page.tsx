@@ -132,6 +132,8 @@ export default function PeriodsPage() {
         </p>
       </div>
 
+      <SyncChecksCard />
+
       <div className="card mt">
         <h2>إقفال شهر</h2>
         <p className="muted small">
@@ -260,5 +262,114 @@ export default function PeriodsPage() {
         </Modal>
       )}
     </Shell>
+  );
+}
+
+// ───────────────────── طلبات التحقق من وصول المبيعات حتى تاريخ ─────────────────────
+
+interface SyncCheckRow { id: string; untilDate: string; note: string | null; status: 'OPEN' | 'DONE'; createdAt: string; lastRunAt: string | null; total: number; complete: number }
+interface SyncCheckBranchRow {
+  branchId: string; branchName: string; branchCode: string | null; status: string; detail: string;
+  devices: { name: string; status: string; detail: string }[]; orders: number; net: number; checkedAt: string; completedAt: string | null;
+}
+interface SyncCheckDetail { id: string; untilDate: string; note: string | null; status: 'OPEN' | 'DONE'; createdAt: string; lastRunAt: string | null; branches: SyncCheckBranchRow[]; newlyComplete?: string[] }
+const SC_STATUS: Record<string, [string, string]> = {
+  COMPLETE: ['b-ok', '✓ وصلت مبيعاته'], PENDING: ['b-err', '✘ طلبات لم تُرسل'], SILENT: ['b-warn', '⚠ جهاز لم يتصل بعد'],
+  NO_DEVICE: ['b-wait', 'لا جهاز كاشير'], NOT_ENDED: ['b-info', 'اليوم لم ينتهِ'],
+};
+const yesterdayYmd = () => new Date(Date.now() + 3 * 3600_000 - 86400_000 - 4 * 3600_000).toISOString().slice(0, 10);
+
+/**
+ * «هل وصلت مبيعات كل الفروع حتى يوم كذا؟» — نتيجة كل فرع تُحفظ مع الطلب.
+ * إعادة الفحص تتابع غير المكتمل فقط، وتذكر ما اكتمل الآن؛ ولبدء فحص كامل من جديد يُنشأ طلب جديد.
+ */
+function SyncChecksCard() {
+  const [rows, setRows] = useState<SyncCheckRow[]>([]);
+  const [until, setUntil] = useState(yesterdayYmd());
+  const [note, setNote] = useState('');
+  const [open, setOpen] = useState<SyncCheckDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setRows(await api<SyncCheckRow[]>('/admin/sync-checks')); } catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function act(fn: () => Promise<SyncCheckDetail>) {
+    setBusy(true); setError(null);
+    try { setOpen(await fn()); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  const counts = open ? open.branches.reduce<Record<string, number>>((m, b) => ({ ...m, [b.status]: (m[b.status] ?? 0) + 1 }), {}) : {};
+
+  return (
+    <div className="card mt">
+      <h2>التحقق من وصول المبيعات حتى تاريخ</h2>
+      <p className="muted small">
+        يفحص كل فرع: هل اتصلت كل أجهزة الكاشير بعد نهاية يوم العمل المختار بلا طلبات معلّقة من قبله؟ نتيجة كل فرع تُحفظ مع الطلب،
+        و«إعادة الفحص» تتابع الفروع غير المكتملة فقط وتُظهر ما اكتمل منذ آخر فحص.
+      </p>
+      <div className="row-inline">
+        <label className="inline">حتى نهاية يوم <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></label>
+        <input placeholder="ملاحظة (اختياري) مثل: إقفال نوفمبر" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+        <button className="btn primary" disabled={busy || !until} onClick={() => act(() => post<SyncCheckDetail>('/admin/sync-checks', { untilDate: until, note: note || undefined }))}>طلب جديد</button>
+      </div>
+      {!open && <ErrorBox error={error} />}
+      <table className="mt">
+        <thead><tr><th>حتى يوم</th><th>ملاحظة</th><th>الفروع المكتملة</th><th>آخر فحص</th><th>الحالة</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className="clickable" onClick={() => act(() => api<SyncCheckDetail>(`/admin/sync-checks/${r.id}`))}>
+              <td>{r.untilDate}</td>
+              <td className="small">{r.note ?? <span className="muted">—</span>}</td>
+              <td>{r.complete} / {r.total}</td>
+              <td className="small">{fmt(r.lastRunAt)}</td>
+              <td>{r.status === 'DONE' ? <span className="badge b-ok">اكتمل</span> : <span className="badge b-warn">مفتوح</span>}</td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={5} className="muted">لا طلبات بعد</td></tr>}
+        </tbody>
+      </table>
+
+      {open && (
+        <Modal size="wide" title={`وصول المبيعات حتى ${open.untilDate}`} onClose={() => setOpen(null)}
+          footer={<>
+            <ErrorBox error={error} />
+            <button className="btn" onClick={() => setOpen(null)}>إغلاق</button>
+            {open.status !== 'DONE' && (
+              <button className="btn primary" disabled={busy} onClick={() => act(() => post<SyncCheckDetail>(`/admin/sync-checks/${open.id}/recheck`, {}))}>إعادة فحص غير المكتمل</button>
+            )}
+          </>}>
+          {open.note && <p className="small">{open.note}</p>}
+          <div className="row-inline">
+            {Object.entries(counts).map(([k, n]) => <span key={k} className={`badge ${SC_STATUS[k]?.[0] ?? ''}`}>{SC_STATUS[k]?.[1] ?? k}: {n}</span>)}
+          </div>
+          {open.newlyComplete && (
+            <div className={open.newlyComplete.length ? 'ok-box' : 'muted small'}>
+              {open.newlyComplete.length ? `اكتمل الآن: ${open.newlyComplete.join('، ')}` : 'لم يكتمل فرع جديد منذ آخر فحص.'}
+            </div>
+          )}
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>الفرع</th><th>الحالة</th><th>التفاصيل</th><th>طلبات اليوم</th><th>صافي اليوم</th><th>اكتمل</th></tr></thead>
+              <tbody>
+                {open.branches.map((b) => (
+                  <tr key={b.branchId}>
+                    <td><strong>{b.branchName}</strong>{b.branchCode && <div className="muted small" dir="ltr">{b.branchCode}</div>}</td>
+                    <td><span className={`badge ${SC_STATUS[b.status]?.[0] ?? ''}`}>{SC_STATUS[b.status]?.[1] ?? b.status}</span></td>
+                    <td className="small">{b.detail}</td>
+                    <td>{b.orders}</td>
+                    <td>{sar(b.net)}</td>
+                    <td className="small">{fmt(b.completedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">«طلبات اليوم» و«صافي اليوم» لمبيعات يوم {open.untilDate} كما وصلت حتى آخر فحص للفرع.</p>
+        </Modal>
+      )}
+    </div>
   );
 }

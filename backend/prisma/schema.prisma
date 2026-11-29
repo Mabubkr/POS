@@ -2075,3 +2075,42 @@ model TripStop {
   @@index([tripId])
   @@index([requestId])
 }
+
+// ═════════════ طلبات التحقق من وصول المبيعات (المزامنة حتى تاريخ) ═════════════
+
+/// طلب تحقق: هل وصلت مبيعات كل الفروع حتى نهاية يوم عمل معيّن؟ نتيجة كل فرع تُحفظ،
+/// وإعادة الفحص تتابع غير المكتمل فقط (المكتمل يبقى كما سُجّل)، حتى يكتمل الطلب.
+model SyncCheck {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  untilDate   DateTime  @db.Date // آخر يوم عمل مشمول
+  note        String?
+  status      String    @default("OPEN") // OPEN | DONE
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  lastRunAt   DateTime?
+  doneAt      DateTime?
+
+  branches    SyncCheckBranch[]
+
+  @@index([companyId, createdAt])
+}
+
+model SyncCheckBranch {
+  id          String    @id @default(uuid()) @db.Uuid
+  checkId     String    @db.Uuid
+  branchId    String    @db.Uuid
+  /// COMPLETE وصلت كل مبيعاته | PENDING جهاز عليه طلبات لم تُرسل | SILENT جهاز لم يتصل بعد نهاية اليوم
+  /// NO_DEVICE لا جهاز كاشير خلال الفترة | NOT_ENDED يوم العمل لم ينتهِ في الفرع بعد
+  status      String
+  detail      String
+  devices     Json      // [{ name, status, detail }]
+  orders      Int       @default(0) // طلبات يوم «حتى» المدفوعة
+  net         Int       @default(0) // صافيها قبل الضريبة
+  checkedAt   DateTime  @default(now())
+  completedAt DateTime? // أول فحص اكتمل فيه الفرع (يبقى ثابتًا)
+
+  check       SyncCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@unique([checkId, branchId])
+}
