@@ -120,6 +120,40 @@ export async function move(
   return { inventory, variance, counterpart, unitCost: a.unitCost, quantity: a.quantity };
 }
 
+/**
+ * تسوية قيمة بلا كمية (مثل اعتماد سعر استلام لاحقًا): يُضاف المبلغ لقيمة الرصيد المتبقي فيتغير متوسط التكلفة.
+ * إن لم يبقَ رصيد (أو كان التخفيض أكبر من قيمته) يذهب الباقي لفروق التكلفة بدل قيمة مخزون بلا كمية.
+ */
+export async function revalue(tx: Tx, m: MoveInput, amount: number): Promise<{ inventory: number; variance: number }> {
+  await tx.$executeRaw`
+    INSERT INTO "StockLevel" ("itemId", "branchId", "quantity", "value", "lastCost", "updatedAt")
+    VALUES (${m.itemId}::uuid, ${m.branchId}::uuid, 0, 0, 0, now())
+    ON CONFLICT ("itemId", "branchId") DO NOTHING`;
+  const [row] = await tx.$queryRaw<{ quantity: string; value: string }[]>`
+    SELECT "quantity"::text, "value"::text FROM "StockLevel"
+    WHERE "itemId" = ${m.itemId}::uuid AND "branchId" = ${m.branchId}::uuid FOR UPDATE`;
+  const qty = Fx.of(row.quantity);
+  const value = Fx.of(row.value);
+  let inventory = 0;
+  if (qty.isPos()) inventory = Math.max(amount, -Math.floor(Number(value.toFixed(6))));
+  const variance = amount - inventory;
+  if (inventory !== 0) {
+    const valueAfter = value.add(inventory);
+    await tx.stockLevel.update({
+      where: { itemId_branchId: { itemId: m.itemId, branchId: m.branchId } },
+      data: { value: valueAfter.toFixed(6) },
+    });
+    await tx.stockMovement.create({
+      data: {
+        companyId: m.companyId, branchId: m.branchId, itemId: m.itemId, type: m.type,
+        quantity: '0', unitCost: '0', value: String(inventory), qtyAfter: qty.toFixed(4), valueAfter: valueAfter.toFixed(6),
+        refType: m.refType, refId: m.refId, refLineId: m.refLineId, note: m.note, userId: m.userId ?? undefined,
+      },
+    });
+  }
+  return { inventory, variance };
+}
+
 export interface JLine {
   account: string;
   amount: number; // موجب = مدين، سالب = دائن (هللة)

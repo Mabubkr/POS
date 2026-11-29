@@ -247,7 +247,7 @@ class _SupplyScreenState extends State<SupplyScreen> {
     final lines = await showDialog<List<Map<String, dynamic>>>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _ReceiveDialog(request: _asReceipt(d), fromSupplier: true),
+      builder: (_) => _ReceiveDialog(request: _asReceipt(d), fromSupplier: true, receivePrice: (_data?['receivePrice'] as Map?)?.cast<String, dynamic>()),
     );
     if (lines == null || !mounted) return;
     final who = await _approve(Perm.supplyReceive, tr('استلام توريد'));
@@ -390,10 +390,12 @@ class _AdjustDialogState extends State<_AdjustDialog> {
 
 /// كميات ما وصل فعلًا: المصروف جاهز، والنقص يحتاج سببًا
 class _ReceiveDialog extends StatefulWidget {
-  const _ReceiveDialog({required this.request, this.fromSupplier = false});
+  const _ReceiveDialog({required this.request, this.fromSupplier = false, this.receivePrice});
   final Map<String, dynamic> request;
   /// توريد المورّد: الكمية المرجعية هي المطلوبة لا المصروفة
   final bool fromSupplier;
+  /// إعداد سعر الاستلام من الخادم: {mode: OFF|DIRECT|APPROVAL, tolerancePct}
+  final Map<String, dynamic>? receivePrice;
 
   @override
   State<_ReceiveDialog> createState() => _ReceiveDialogState();
@@ -403,9 +405,26 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   late final List<Map> _lines = (widget.request['lines'] as List).cast<Map>().where((l) => _n(l['issuedQty']) > 0).toList();
   late final _qty = {for (final l in _lines) l['id'] as String: TextEditingController(text: _fmt(_n(l['issuedQty'])))};
   late final _reason = {for (final l in _lines) l['id'] as String: TextEditingController()};
+  // سعر الوحدة (ر.س قبل الضريبة) بوحدة الشراء إن وُجدت (كرتون…) وإلا الوحدة الأساسية
+  late final _price = {for (final l in _lines) l['id'] as String: TextEditingController(text: _fmtSar(_orderSar(l)))};
+  late final _priceReason = {for (final l in _lines) l['id'] as String: TextEditingController()};
   String? _error;
 
   static String _fmt(num n) => n == n.roundToDouble() ? n.toInt().toString() : n.toString();
+  static String _fmtSar(num n) => n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
+
+  String get _mode => (widget.receivePrice?['mode'] as String?) ?? 'OFF';
+  /// حقل السعر: لتوريد المورّد فقط، ومع تفعيل التعديل وسطر بسعر
+  bool _priced(Map l) => widget.fromSupplier && _mode != 'OFF' && l['unitPrice'] != null;
+  /// عدد الوحدات الأساسية في وحدة السعر
+  num _factor(Map l) => l['purchaseUnit'] != null && _n(l['purchaseFactor']) > 1 ? _n(l['purchaseFactor']) : 1;
+  String _priceUnit(Map l) => _factor(l) > 1 ? l['purchaseUnit'] as String : l['baseUnit'] as String;
+  /// سعر الأمر: هللة لكل وحدة أساسية ← ريال لكل وحدة سعر
+  num _orderSar(Map l) => l['unitPrice'] == null ? 0 : _n(l['unitPrice']) * _factor(l) / 100;
+  bool _priceChanged(Map l) {
+    final p = num.tryParse(_price[l['id']]!.text.trim());
+    return p != null && (p - _orderSar(l)).abs() >= 0.005;
+  }
 
   void _done() {
     final out = <Map<String, dynamic>>[];
@@ -419,9 +438,29 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       if (got < issued && _reason[id]!.text.trim().isEmpty) {
         return setState(() => _error = tr('اكتب سبب النقص في {0}', [l['name']]));
       }
-      out.add({'lineId': id, 'receivedQty': got.toString(), if (got < issued) 'shortReason': _reason[id]!.text.trim()});
+      final line = <String, dynamic>{'lineId': id, 'receivedQty': got.toString(), if (got < issued) 'shortReason': _reason[id]!.text.trim()};
+      if (_priced(l) && got > 0) {
+        final p = num.tryParse(_price[id]!.text.trim());
+        if (p == null || p < 0) return setState(() => _error = tr('سعر {0} غير صحيح', [l['name']]));
+        if (_priceChanged(l)) {
+          if (_priceReason[id]!.text.trim().isEmpty) {
+            return setState(() => _error = tr('اكتب سبب اختلاف السعر في {0} (مثل: خصم على الفاتورة)', [l['name']]));
+          }
+          // للخادم: هللة لكل وحدة أساسية
+          line['unitPrice'] = (p * 100 / _factor(l)).toStringAsFixed(6);
+          line['priceReason'] = _priceReason[id]!.text.trim();
+        }
+      }
+      out.add(line);
     }
     Navigator.pop(context, out);
+  }
+
+  /// إجمالي السطر بالسعر المكتوب (ر.س قبل الضريبة)
+  String _lineTotal(Map l) {
+    final got = num.tryParse(_qty[l['id']]!.text.trim()) ?? 0;
+    final p = num.tryParse(_price[l['id']]!.text.trim()) ?? 0;
+    return (got / _factor(l) * p).toStringAsFixed(2);
   }
 
   @override
@@ -463,8 +502,47 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
                   ),
                 ),
               ]),
+              if (_priced(l)) ...[
+                const SizedBox(height: 8),
+                Row(children: [
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      controller: _price[l['id']],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      textDirection: TextDirection.ltr,
+                      decoration: InputDecoration(labelText: tr('سعر {0}', [_priceUnit(l)]), suffixText: tr('ر.س'), isDense: true),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _priceReason[l['id']],
+                      enabled: _priceChanged(l),
+                      decoration: InputDecoration(labelText: tr('سبب اختلاف السعر'), isDense: true),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 4),
+                Text(
+                  tr('الإجمالي {0} ر.س قبل الضريبة', [_lineTotal(l)]) +
+                      (_priceChanged(l) ? ' · ${tr('سعر الأمر {0}', [_fmtSar(_orderSar(l))])}' : ''),
+                  style: theme.textTheme.bodySmall?.copyWith(color: _priceChanged(l) ? Colors.orange.shade800 : null),
+                ),
+              ],
               const SizedBox(height: 14),
             ],
+            if (widget.fromSupplier && _mode == 'APPROVAL')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  _n(widget.receivePrice?['tolerancePct']) > 0
+                      ? tr('السعر المختلف بأكثر من {0}٪ عن سعر الأمر يحتاج اعتماد الإدارة، ويدخل المخزون بسعر الأمر حتى يُعتمد.', [_fmt(_n(widget.receivePrice?['tolerancePct']))])
+                      : tr('أي سعر مختلف عن سعر الأمر يحتاج اعتماد الإدارة، ويدخل المخزون بسعر الأمر حتى يُعتمد.'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
             if (_error != null) Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
           ]),
         ),

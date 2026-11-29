@@ -170,6 +170,7 @@ export class PurchasesService {
           // استُلم في الفرع ودخل المخزون بسعر الأمر: الفاتورة تُقفل «بانتظار الفاتورة»، والفرق فرق سعر
           const po = await tx.purchaseOrderLine.findUniqueOrThrow({ where: { id: l.poLineId } });
           if (po.invoiceLineId) throw new BadRequestException('سطر أمر الشراء مُفوتر مسبقًا');
+          if (po.priceStatus === 'PENDING') throw new BadRequestException('في الفاتورة صنف سعر استلامه بانتظار الاعتماد؛ اعتمده أو ارفضه من صفحة أوامر الشراء أولًا');
           jl.push({ account: '2150', amount: po.receivedValue, branchId: inv.branchId, supplierId: inv.supplierId });
           jl.push({ account: '5400', amount: l.landedCost - po.receivedValue, branchId: inv.branchId, itemId: l.itemId });
           await tx.purchaseOrderLine.update({ where: { id: po.id }, data: { invoiceLineId: l.id } });

@@ -69,6 +69,8 @@ export interface SupplyFlow {
   owned: { review: boolean; approve: boolean };
   franchise: { review: boolean; approve: boolean };
   coverDays: { owned: number; franchise: number };
+  /** سعر الاستلام من المورّد في الفرع: OFF ممنوع | DIRECT فوري | APPROVAL يحتاج اعتمادًا إلا ضمن نسبة التسامح */
+  receivePrice: { mode: 'OFF' | 'DIRECT' | 'APPROVAL'; tolerancePct: number };
 }
 
 /** الكمية بوحدة التخزين إن وُجدت (3 كرتون + 200 مل)، وإلا بالوحدة الأساسية */

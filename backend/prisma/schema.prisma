@@ -1944,6 +1944,14 @@ model PurchaseOrderLine {
   shortReason   String?
   expiryDate    DateTime? @db.Date
   invoiceLineId String?   @db.Uuid           // سطر فاتورة المورد المرحّلة
+  /// سعر الاستلام إن اختلف عن سعر الأمر (هللة لكل وحدة أساسية)، مع حالته:
+  /// APPLIED دخل المخزون به مباشرة | PENDING بانتظار الاعتماد (دخل بسعر الأمر) | APPROVED اعتُمد وسُوّي الفرق | REJECTED رُفض وبقي سعر الأمر
+  receivedUnitPrice Decimal? @db.Decimal(24, 6)
+  priceStatus       String?
+  priceReason       String?
+  priceDecidedAt    DateTime?
+  priceDecidedById  String?  @db.Uuid
+  priceDecisionNote String?
 
   order         PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
 

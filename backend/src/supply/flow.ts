@@ -9,14 +9,30 @@ export interface SupplyFlow {
   franchise: { review: boolean; approve: boolean };
   /** كم يومًا يغطي الطلب المقترح حين لا توجد مستويات توريد للفرع */
   coverDays: { owned: number; franchise: number };
+  /**
+   * سعر الاستلام من المورد في الفرع (أوامر الشراء):
+   * OFF لا يُعدَّل (سعر الأمر دائمًا) | DIRECT يُعتمد فورًا | APPROVAL يحتاج اعتمادًا،
+   * إلا إذا كان الفرق ضمن [tolerancePct] ٪ من سعر الأمر فيُعتمد فورًا (الطريقتان معًا).
+   */
+  receivePrice: { mode: ReceivePriceMode; tolerancePct: number };
 }
+export type ReceivePriceMode = 'OFF' | 'DIRECT' | 'APPROVAL';
 
 /** الفرع المملوك تحويل داخلي يذهب للمستودع مباشرة؛ الامتياز بيع يمر بالمبيعات والمالية */
 export const DEFAULT_FLOW: SupplyFlow = {
   owned: { review: false, approve: false },
   franchise: { review: true, approve: true },
   coverDays: { owned: 2, franchise: 30 },
+  receivePrice: { mode: 'APPROVAL', tolerancePct: 0 },
 };
+
+/** هل يُعتمد سعر الاستلام فورًا؟ null = التعديل غير مسموح */
+export function receivePriceDecision(rp: SupplyFlow['receivePrice'], ordered: number, received: number): 'APPLIED' | 'PENDING' | null {
+  if (rp.mode === 'OFF') return null;
+  if (rp.mode === 'DIRECT') return 'APPLIED';
+  if (ordered > 0 && (Math.abs(received - ordered) / ordered) * 100 <= rp.tolerancePct + 1e-9) return 'APPLIED';
+  return 'PENDING';
+}
 
 export function flowOf(raw: unknown): SupplyFlow {
   const r = (raw ?? {}) as Partial<SupplyFlow>;
@@ -29,6 +45,11 @@ export function flowOf(raw: unknown): SupplyFlow {
       approve: bool(r.franchise?.approve, DEFAULT_FLOW.franchise.approve),
     },
     coverDays: { owned: days(r.coverDays?.owned, DEFAULT_FLOW.coverDays.owned), franchise: days(r.coverDays?.franchise, DEFAULT_FLOW.coverDays.franchise) },
+    receivePrice: {
+      mode: (['OFF', 'DIRECT', 'APPROVAL'] as const).find((m) => m === r.receivePrice?.mode) ?? DEFAULT_FLOW.receivePrice.mode,
+      tolerancePct: typeof r.receivePrice?.tolerancePct === 'number' && r.receivePrice.tolerancePct >= 0 && r.receivePrice.tolerancePct <= 100
+        ? Math.round(r.receivePrice.tolerancePct * 10) / 10 : DEFAULT_FLOW.receivePrice.tolerancePct,
+    },
   };
 }
 

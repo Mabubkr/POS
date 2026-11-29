@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, 
 import { SupplyStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsDateString, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Max, Min, MinLength, ValidateNested,
+  IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsNumberString, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { assertBranch } from '../auth/scope';
@@ -98,10 +98,16 @@ class CoverDto {
   @IsInt() @Min(1) @Max(90) franchise: number;
 }
 
+class ReceivePriceDto {
+  @IsIn(['OFF', 'DIRECT', 'APPROVAL']) mode: 'OFF' | 'DIRECT' | 'APPROVAL';
+  @IsNumber() @Min(0) @Max(100) tolerancePct: number;
+}
+
 class FlowDto {
   @ValidateNested() @Type(() => StagesDto) owned: StagesDto;
   @ValidateNested() @Type(() => StagesDto) franchise: StagesDto;
   @ValidateNested() @Type(() => CoverDto) coverDays: CoverDto;
+  @IsOptional() @ValidateNested() @Type(() => ReceivePriceDto) receivePrice?: ReceivePriceDto;
 }
 
 class PoLineDto {
@@ -140,9 +146,20 @@ class AdjustDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => AdjustLineDto) lines: AdjustLineDto[];
 }
 
+/** استلام سطر أمر شراء: الكمية، وسعر الوحدة الفعلي إن اختلف عن الأمر (هللة لكل وحدة أساسية قبل الضريبة) */
+export class PoReceivedLineDto extends ReceivedLineDto {
+  @IsOptional() @IsNumberString() unitPrice?: string;
+  @IsOptional() @IsString() @MaxLength(200) priceReason?: string;
+}
+
 class PoReceiveDto {
   @IsUUID() branchId: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => ReceivedLineDto) lines: ReceivedLineDto[];
+  @IsArray() @ValidateNested({ each: true }) @Type(() => PoReceivedLineDto) lines: PoReceivedLineDto[];
+}
+
+class PriceDecisionDto {
+  @IsBoolean() approve: boolean;
+  @IsOptional() @IsString() @MaxLength(200) note?: string;
 }
 
 const actor = (a: AdminContext): Actor => ({ companyId: a.companyId, userId: a.userId, branchIds: a.branchIds ?? null, via: 'DASHBOARD' });
@@ -215,6 +232,21 @@ export class SupplyController {
   @Post('purchase-orders/:id/receive')
   receiveOrder(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PoReceiveDto) {
     return this.po.receive(actor(a), id, dto.branchId, dto.lines);
+  }
+
+  /** فروق أسعار الاستلام بانتظار الاعتماد */
+  @RequirePermission('inventory.purchases', 'supply.approve')
+  @Get('receive-prices/pending')
+  pendingPrices(@CurrentAdmin() a: AdminContext) {
+    return this.po.pendingPrices(actor(a));
+  }
+
+  @RequirePermission('inventory.purchases', 'supply.approve')
+  @Post('purchase-orders/:id/lines/:lineId/price')
+  decidePrice(
+    @CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Param('lineId', ParseUUIDPipe) lineId: string, @Body() dto: PriceDecisionDto,
+  ) {
+    return this.po.decidePrice(actor(a), id, lineId, dto.approve, dto.note);
   }
 
   // ───── الإعدادات ─────

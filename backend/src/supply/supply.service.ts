@@ -37,8 +37,9 @@ export class SupplyService {
     return flowOf(c.supplyFlow);
   }
 
-  async setFlow(companyId: string, f: SupplyFlow) {
-    const clean = flowOf(f);
+  async setFlow(companyId: string, f: Partial<SupplyFlow>) {
+    // ما لم يُرسَل يبقى كما هو (مثل إعداد سعر الاستلام من شاشة أقدم)
+    const clean = flowOf({ ...(await this.flow(companyId)), ...f });
     await this.prisma.company.update({ where: { id: companyId }, data: { supplyFlow: clean as unknown as Prisma.InputJsonValue } });
     return clean;
   }

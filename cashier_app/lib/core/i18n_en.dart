@@ -364,6 +364,16 @@ const enStrings = <String, String>{
   'تم الاستلام وتحدّث رصيد الفرع': 'Received; branch stock updated',
   'زيادة': 'Increase',
   'سبب النقص': 'Shortage reason',
+  'سعر {0}': 'Price per {0}',
+  'سبب اختلاف السعر': 'Reason for price difference',
+  'الإجمالي {0} ر.س قبل الضريبة': 'Total {0} SAR before VAT',
+  'سعر الأمر {0}': 'Order price {0}',
+  'سعر {0} غير صحيح': 'Invalid price for {0}',
+  'اكتب سبب اختلاف السعر في {0} (مثل: خصم على الفاتورة)': 'Enter the reason for the price difference on {0} (e.g. invoice discount)',
+  'السعر المختلف بأكثر من {0}٪ عن سعر الأمر يحتاج اعتماد الإدارة، ويدخل المخزون بسعر الأمر حتى يُعتمد.':
+      'A price more than {0}% away from the order price needs management approval; stock is valued at the order price until approved.',
+  'أي سعر مختلف عن سعر الأمر يحتاج اعتماد الإدارة، ويدخل المخزون بسعر الأمر حتى يُعتمد.':
+      'Any price different from the order price needs management approval; stock is valued at the order price until approved.',
   'طلب توريد': 'Supply request',
   'عدّ ما وصل فعلًا. أي نقص عن المصروف يحتاج سببًا.': 'Count what actually arrived. Any shortage needs a reason.',
   'كل الأصناف': 'All items',

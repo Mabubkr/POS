@@ -194,6 +194,11 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'POST', path: '/admin/inventory/purchase-invoices/:id/returns', action: 'purchase.return', label: 'مرتجع مشتريات', entity: 'purchase', id: pid },
   { method: 'POST', path: '/admin/inventory/purchase-returns/:id/post', action: 'purchase.return_post', label: 'ترحيل مرتجع مشتريات', entity: 'purchaseReturn', id: pid },
   { method: 'DELETE', path: '/admin/inventory/purchase-returns/:id', action: 'purchase.return_delete', label: 'حذف مرتجع مشتريات', entity: 'purchaseReturn', id: pid },
+  {
+    method: 'POST', path: '/admin/supply/purchase-orders/:id/lines/:lineId/price', action: 'po.receive_price_decision', label: 'اعتماد أو رفض سعر استلام',
+    entity: 'purchaseOrder', id: pid, meta: (c) => ({ lineId: c.params?.lineId, approve: c.body?.approve, note: c.body?.note }),
+  },
+  { method: 'PUT', path: '/admin/supply/flow', action: 'supply.flow_update', label: 'تعديل إعدادات التوريد وسعر الاستلام', entity: 'company', meta: (c) => ({ receivePrice: c.body?.receivePrice }) },
   { method: 'POST', path: '/admin/inventory/documents', action: 'stockdoc.create', label: 'إنشاء مستند مخزون', entity: 'stockDocument', id: rid, meta: (c) => ({ type: c.body?.type }) },
   { method: 'POST', path: '/admin/inventory/documents/:id/post', action: 'stockdoc.post', label: 'ترحيل مستند مخزون (جرد/تحويل/هالك)', entity: 'stockDocument', id: pid },
   { method: 'DELETE', path: '/admin/inventory/documents/:id', action: 'stockdoc.delete', label: 'حذف مستند مخزون', entity: 'stockDocument', id: pid },

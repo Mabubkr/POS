@@ -20,6 +20,26 @@ interface PoRow { id: string; number: string; supplierName: string; deliveryDate
 interface PoLine {
   id: string; branchId: string; branchName: string; itemId: string; name: string; baseUnit: string; storageUnit: string | null; storageFactor: string;
   quantity: string; unitPrice: string; receivedQty: string | null; shortReason: string | null; expiryDate: string | null; invoiceLineId: string | null;
+  purchaseUnit: string | null; purchaseFactor: string;
+  receivedUnitPrice: string | null; priceStatus: PriceStatus | null; priceReason: string | null; priceDecisionNote: string | null;
+}
+type PriceStatus = 'APPLIED' | 'PENDING' | 'APPROVED' | 'REJECTED';
+const PRICE_STATUS: Record<PriceStatus, { label: string; cls: string }> = {
+  APPLIED: { label: 'طُبّق', cls: 'b-ok' },
+  PENDING: { label: 'بانتظار الاعتماد', cls: 'b-warn' },
+  APPROVED: { label: 'اعتُمد', cls: 'b-ok' },
+  REJECTED: { label: 'رُفض — بقي سعر الأمر', cls: 'b-err' },
+};
+interface PendingPrice {
+  lineId: string; orderId: string; orderNumber: string; supplierName: string; branchName: string; itemName: string;
+  baseUnit: string; purchaseUnit: string | null; purchaseFactor: string; receivedQty: string; orderPrice: string; receivedPrice: string | null;
+  impact: number; reason: string | null; receivedAt: string | null; receivedBy: string | null;
+}
+/** سعر الوحدة بالريال بوحدة الشراء إن وُجدت (كرتون…) وإلا الأساسية؛ السعر المخزّن هللة لكل وحدة أساسية */
+function unitPriceLabel(halalaPerBase: string, baseUnit: string, purchaseUnit: string | null, purchaseFactor: string) {
+  const f = purchaseUnit && Number(purchaseFactor) > 1 ? Number(purchaseFactor) : 1;
+  const v = (Number(halalaPerBase) * f) / 100;
+  return `${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ر.س / ${f > 1 ? purchaseUnit : baseUnit}`;
 }
 interface Po { id: string; number: string; supplierName: string; deliveryDate: string; adjustUntil: string | null; status: PoStatus; notes: string | null; canAdjust: boolean; lines: PoLine[] }
 
@@ -31,16 +51,30 @@ const addDays = (d: string, n: number) => new Date(new Date(`${d.slice(0, 10)}T0
 export default function PurchaseOrdersPage() {
   const { session } = useFrame();
   const buyer = canAny(session, ['inventory.purchases']);
+  const approver = canAny(session, ['inventory.purchases', 'supply.approve']);
   const [rows, setRows] = useState<PoRow[]>([]);
+  const [prices, setPrices] = useState<PendingPrice[]>([]);
   const [tab, setTab] = useState<Tab>('OPEN');
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    try { setRows(await api<PoRow[]>('/admin/supply/purchase-orders')); } catch (e) { setError((e as Error).message); }
-  }, []);
+    try {
+      setRows(await api<PoRow[]>('/admin/supply/purchase-orders'));
+      if (approver) setPrices(await api<PendingPrice[]>('/admin/supply/receive-prices/pending'));
+    } catch (e) { setError((e as Error).message); }
+  }, [approver]);
   useEffect(() => { load(); }, [load]);
+
+  async function decide(p: PendingPrice, approve: boolean) {
+    const note = approve ? '' : prompt(`سبب رفض سعر ${p.itemName}؟ (يبقى سعر الأمر)`) ?? null;
+    if (note === null) return;
+    setBusy(true); setError(null);
+    try { await post(`/admin/supply/purchase-orders/${p.orderId}/lines/${p.lineId}/price`, { approve, note: note || undefined }); await load(); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
 
   const shown = rows.filter((r) => tab === 'ALL' || (tab === 'OPEN' ? ['DRAFT', 'SENT'].includes(r.status) : r.status === tab));
 
@@ -53,6 +87,41 @@ export default function PurchaseOrdersPage() {
       </div>
       <p className="muted small">للمواد التي يوصّلها المورّد للفروع مباشرة. كل فرع يرى أسطره في الكاشير، يعدّل كميته قبل الموعد، ويستلم ما وصل.</p>
       <ErrorBox error={openId || creating ? null : error} />
+      {prices.length > 0 && (
+        <div className="card">
+          <div className="card-head"><h2>أسعار استلام بانتظار الاعتماد ({prices.length})</h2></div>
+          <p className="muted small">استلمها الفرع بسعر غير سعر الأمر، ودخلت المخزون بسعر الأمر حتى تُعتمد. الاعتماد يعدّل قيمة المخزون ومتوسط التكلفة، ويُستعمل في فاتورة المورد.</p>
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>الأمر</th><th>الفرع</th><th>الصنف</th><th>المستلم</th><th>سعر الأمر</th><th>سعر الاستلام</th><th>الفرق</th><th>أثر الاعتماد</th><th>السبب</th><th></th></tr></thead>
+              <tbody>
+                {prices.map((p) => {
+                  const pct = Number(p.orderPrice) ? ((Number(p.receivedPrice) - Number(p.orderPrice)) / Number(p.orderPrice)) * 100 : 0;
+                  return (
+                    <tr key={p.lineId}>
+                      <td dir="ltr"><code>{p.orderNumber}</code><div className="muted small">{p.supplierName}</div></td>
+                      <td>{p.branchName}{p.receivedBy && <div className="muted small">{p.receivedBy}</div>}</td>
+                      <td>{p.itemName}</td>
+                      <td className="small">{packLabel(p.receivedQty, p.baseUnit, p.purchaseUnit, p.purchaseFactor)}</td>
+                      <td className="small">{unitPriceLabel(p.orderPrice, p.baseUnit, p.purchaseUnit, p.purchaseFactor)}</td>
+                      <td className="small"><strong>{p.receivedPrice ? unitPriceLabel(p.receivedPrice, p.baseUnit, p.purchaseUnit, p.purchaseFactor) : '—'}</strong></td>
+                      <td className={pct < 0 ? 'pos' : 'neg'} dir="ltr">{pct > 0 ? '+' : ''}{pct.toFixed(1)}%</td>
+                      <td className="small">{sar(p.impact)}</td>
+                      <td className="small">{p.reason}</td>
+                      <td>
+                        <div className="row-inline">
+                          <button className="btn small primary" disabled={busy} onClick={() => decide(p, true)}>اعتماد</button>
+                          <button className="btn small" disabled={busy} onClick={() => decide(p, false)}>رفض</button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       <div className="card">
         <table>
           <thead><tr><th>الرقم</th><th>المورد</th><th>التوصيل</th><th>الفروع المستلمة</th><th>القيمة قبل الضريبة</th><th>الحالة</th></tr></thead>
@@ -237,7 +306,17 @@ function OrderView({ id, buyer, onClose, onChanged }: { id: string; buyer: boole
                   <td>{l.name}</td>
                   <td className="small">{p(l.quantity)}</td>
                   <td className="small">{l.receivedQty == null ? <span className="muted">لم يُستلم</span> : p(l.receivedQty)}{l.shortReason && <div className="neg">{l.shortReason}</div>}</td>
-                  <td className="small">{(Number(l.unitPrice) / 100).toFixed(4)} / {l.baseUnit}</td>
+                  <td className="small">
+                    {unitPriceLabel(l.unitPrice, l.baseUnit, l.purchaseUnit, l.purchaseFactor)}
+                    {l.receivedUnitPrice && l.priceStatus && (
+                      <div>
+                        استلام: <strong>{unitPriceLabel(l.receivedUnitPrice, l.baseUnit, l.purchaseUnit, l.purchaseFactor)}</strong>{' '}
+                        <span className={`badge ${PRICE_STATUS[l.priceStatus].cls}`}>{PRICE_STATUS[l.priceStatus].label}</span>
+                        {l.priceReason && <div className="muted">{l.priceReason}</div>}
+                        {l.priceDecisionNote && <div className="muted">ملاحظة القرار: {l.priceDecisionNote}</div>}
+                      </div>
+                    )}
+                  </td>
                   <td className="small">{l.expiryDate ? fmtDay(l.expiryDate) : '—'}</td>
                 </tr>
               );
@@ -273,7 +352,7 @@ function OrderView({ id, buyer, onClose, onChanged }: { id: string; buyer: boole
               setInvoices(r.invoices); setInv(null);
             })}>إنشاء مسودات الفواتير</button>
           </div>
-          <p className="muted small">مسودة لكل فرع بالكميات المستلمة وسعر الأمر. طابقها بفاتورة المورد ثم رحّلها من «الفواتير والمرتجعات»؛ لا يدخل المخزون مرة ثانية.</p>
+          <p className="muted small">مسودة لكل فرع بالكميات المستلمة وسعر الاستلام المعتمد (وإلا سعر الأمر). طابقها بفاتورة المورد ثم رحّلها من «الفواتير والمرتجعات»؛ لا يدخل المخزون مرة ثانية.</p>
         </div>
       )}
       {invoices.length > 0 && (

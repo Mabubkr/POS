@@ -57,6 +57,36 @@ function FlowTab() {
         </tbody>
       </table>
       <p className="muted small">أيام التغطية تُستعمل للفرع الذي لا مستويات توريد له: الاستهلاك اليومي × الأيام، ناقص الرصيد.</p>
+
+      <h3 className="mt">سعر الاستلام من المورّد في الفرع</h3>
+      <p className="muted small">
+        عند استلام أمر شراء على الكاشير يرى الموظف سعر الأمر، ويستطيع كتابة السعر الفعلي (مثل خصم على الفاتورة) مع السبب.
+        السعر المعتمد يدخل في تكلفة المخزون ومتوسطها، ويُستعمل في فاتورة المورّد.
+      </p>
+      <div className="fields">
+        {([
+          ['OFF', 'لا يُعدَّل', 'يُستلم دائمًا بسعر الأمر'],
+          ['DIRECT', 'يُعتمد فورًا', 'السعر الذي يكتبه الفرع يدخل المخزون مباشرة'],
+          ['APPROVAL', 'يحتاج اعتمادًا', 'يدخل المخزون بسعر الأمر حتى يعتمد المسؤول السعر الجديد من صفحة أوامر الشراء'],
+        ] as const).map(([k, label, hint]) => (
+          <label key={k} className="inline check">
+            <input type="radio" name="receivePrice" checked={f.receivePrice.mode === k}
+              onChange={() => setF({ ...f, receivePrice: { ...f.receivePrice, mode: k } })} />
+            <span><strong>{label}</strong> <span className="muted small">— {hint}</span></span>
+          </label>
+        ))}
+        {f.receivePrice.mode === 'APPROVAL' && (
+          <label className="inline">
+            يُعتمد فورًا إن كان الفرق حتى
+            <input dir="ltr" className="narrow" inputMode="numeric" aria-label="نسبة التسامح" value={f.receivePrice.tolerancePct}
+              onChange={(e) => {
+                const v = Number(e.target.value.replace(/\D/g, '') || '0');
+                setF({ ...f, receivePrice: { ...f.receivePrice, tolerancePct: Math.min(100, v) } });
+              }} />
+            ٪ من سعر الأمر، وما زاد يحتاج اعتمادًا (صفر يعني أن كل فرق يحتاج اعتمادًا)
+          </label>
+        )}
+      </div>
       <ErrorBox error={error} />
       <div className="row-inline">
         <button className="btn primary" onClick={async () => {

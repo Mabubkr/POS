@@ -4,7 +4,7 @@ import { IsArray, IsBoolean, IsNumberString, IsOptional, IsString, IsUUID, Valid
 import { CurrentDevice, DeviceAuthGuard, DeviceContext } from '../auth/device-auth.guard';
 import { can } from '../auth/permissions';
 import { PrismaService } from '../prisma/prisma.service';
-import { AdjustLineDto, ReceivedLineDto } from './supply.controller';
+import { AdjustLineDto, PoReceivedLineDto, ReceivedLineDto } from './supply.controller';
 import { PurchaseOrdersService } from './purchase-orders.service';
 import { Actor, SupplyService } from './supply.service';
 
@@ -31,6 +31,12 @@ class DeviceReceiveDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => ReceivedLineDto) lines: ReceivedLineDto[];
 }
 
+/** استلام توصيل المورد (أمر شراء): يقبل سعر الاستلام إن اختلف */
+class DevicePoReceiveDto {
+  @IsUUID() userId: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => PoReceivedLineDto) lines: PoReceivedLineDto[];
+}
+
 /** التوريد من جهاز الكاشير: الطلب المقترح، وإرسال الطلب، واستلام ما وصل — بموظف مسجّل في الفرع وصلاحيته */
 @Controller('sync/supply')
 @UseGuards(DeviceAuthGuard)
@@ -50,14 +56,16 @@ export class SupplyDeviceController {
   @Get()
   async overview(@CurrentDevice() d: DeviceContext) {
     const a: Actor = { companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER' };
-    const [suggestion, open, deliveries] = await Promise.all([
+    const [suggestion, open, deliveries, flow] = await Promise.all([
       this.supply.suggest(d.companyId, d.branchId),
       this.supply.list(a, { branchId: d.branchId, limit: 30 }),
       this.po.forBranch(d.companyId, d.branchId),
+      this.supply.flow(d.companyId),
     ]);
     const mine = open.filter((r) => r.branchId === d.branchId && !['RECEIVED', 'CANCELLED', 'REJECTED'].includes(r.status));
     const recent = open.filter((r) => r.branchId === d.branchId && ['RECEIVED', 'REJECTED'].includes(r.status)).slice(0, 5);
-    return { suggestion, open: mine, recent, deliveries };
+    // إعداد سعر الاستلام: هل يظهر حقل السعر في استلام توريد المورّد، وهل يحتاج اعتمادًا
+    return { suggestion, open: mine, recent, deliveries, receivePrice: flow.receivePrice };
   }
 
   @Get('requests/:id')
@@ -89,7 +97,7 @@ export class SupplyDeviceController {
   /** استلام توريد المورّد في الفرع */
   @Post('deliveries/:id/receive')
   @HttpCode(200)
-  async receiveDelivery(@CurrentDevice() d: DeviceContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DeviceReceiveDto) {
+  async receiveDelivery(@CurrentDevice() d: DeviceContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DevicePoReceiveDto) {
     const a = await this.actor(d, dto.userId, 'supply.receive');
     return this.po.receive(a, id, d.branchId, dto.lines);
   }

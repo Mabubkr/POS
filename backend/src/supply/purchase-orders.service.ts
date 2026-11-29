@@ -2,9 +2,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from '../inventory/fx';
-import { JLine, journal, move, nextNumber } from '../inventory/ledger';
+import { JLine, journal, move, nextNumber, revalue } from '../inventory/ledger';
 import { PurchasesService } from '../inventory/purchases.service';
+import { flowOf, receivePriceDecision } from './flow';
 import { Actor } from './supply.service';
+
+/** السعر الذي دخل به السطر المخزون (أو سيدخل بعد الاعتماد): سعر الاستلام المعتمد وإلا سعر الأمر */
+const effectivePrice = (l: { unitPrice: Prisma.Decimal; receivedUnitPrice: Prisma.Decimal | null; priceStatus: string | null }) =>
+  l.receivedUnitPrice && (l.priceStatus === 'APPLIED' || l.priceStatus === 'APPROVED') ? Fx.of(l.receivedUnitPrice) : Fx.of(l.unitPrice);
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
 const inScope = (a: Actor, id: string) => !a.branchIds || a.branchIds.includes(id);
@@ -72,6 +77,7 @@ export class PurchaseOrdersService {
         return {
           ...l,
           quantity: l.quantity.toString(), unitPrice: l.unitPrice.toString(), receivedQty: l.receivedQty?.toString() ?? null,
+          receivedUnitPrice: l.receivedUnitPrice?.toString() ?? null,
           branchName: branches.find((b) => b.id === l.branchId)?.name ?? '',
           name: i?.name ?? '', baseUnit: i?.baseUnit ?? '',
           purchaseUnit: i?.purchaseUnit ?? null, purchaseFactor: i?.purchaseFactor.toString() ?? '1',
@@ -184,11 +190,19 @@ export class PurchaseOrdersService {
   }
 
   /**
-   * الفرع يستلم أسطره: يدخل المخزون ما وصل فعلًا بسعر الأمر، دائن «بضاعة بانتظار فاتورة المورد».
-   * أي فرق عن المطلوب يحتاج سببًا. الأسطر التي لم تُذكر تُستلم بكميتها.
+   * الفرع يستلم أسطره: يدخل المخزون ما وصل فعلًا، دائن «بضاعة بانتظار فاتورة المورد».
+   * أي فرق في الكمية يحتاج سببًا. الأسطر التي لم تُذكر تُستلم بكميتها وسعرها.
+   * سعر الاستلام (إن اختلف عن الأمر) يحتاج سببًا، ويُطبَّق بحسب إعداد التوريد:
+   * فورًا (DIRECT أو ضمن نسبة التسامح) فيدخل المخزون به ويُحسب متوسط التكلفة عليه،
+   * أو بانتظار الاعتماد فيدخل بسعر الأمر، وعند الاعتماد يُسوّى الفرق على قيمة المخزون.
    */
-  async receive(a: Actor, id: string, branchId: string, given: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string }[]) {
+  async receive(
+    a: Actor, id: string, branchId: string,
+    given: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string; unitPrice?: string; priceReason?: string }[],
+  ) {
     if (!inScope(a, branchId)) throw new ForbiddenException('هذا الفرع خارج نطاق صلاحيتك');
+    const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { supplyFlow: true } });
+    const rp = flowOf(co.supplyFlow).receivePrice;
     await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "PurchaseOrder" WHERE id = ${id}::uuid AND "companyId" = ${a.companyId}::uuid FOR UPDATE`;
       if (!locked) throw new NotFoundException('أمر الشراء غير موجود');
@@ -207,11 +221,28 @@ export class PurchaseOrdersService {
         if (got.isNeg()) throw new BadRequestException('الكمية المستلمة لا تكون سالبة');
         const diff = got.cmp(ordered) !== 0;
         if (diff && !g?.shortReason?.trim()) throw new BadRequestException('اكتب سبب الفرق لكل صنف وصل بغير الكمية المطلوبة');
+        // سعر الاستلام: ما كتبه المستلم إن اختلف عن سعر الأمر
+        const ordPrice = Fx.of(l.unitPrice);
+        let newPrice: Fx | null = null;
+        let priceStatus: 'APPLIED' | 'PENDING' | null = null;
+        if (g?.unitPrice != null && g.unitPrice !== '') {
+          const p = Fx.of(g.unitPrice);
+          if (p.isNeg()) throw new BadRequestException('سعر الاستلام لا يكون سالبًا');
+          if (p.toFixed(6) !== ordPrice.toFixed(6)) {
+            priceStatus = receivePriceDecision(rp, Number(ordPrice.toFixed(6)), Number(p.toFixed(6)));
+            if (!priceStatus) throw new BadRequestException('تعديل السعر عند الاستلام غير مفعّل في إعدادات التوريد؛ استلم بسعر الأمر');
+            if (!g.priceReason?.trim()) throw new BadRequestException('اكتب سبب اختلاف السعر لكل صنف استُلم بسعر مختلف (مثل: خصم على الفاتورة)');
+            newPrice = p;
+          }
+        }
+        // لم يصل شيء: لا معنى لسعر استلام
+        if (!got.isPos()) { newPrice = null; priceStatus = null; }
+        const price = priceStatus === 'APPLIED' ? newPrice! : ordPrice;
         let value = 0;
         const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
         const expiry = g?.expiryDate ? day(g.expiryDate) : shelf ? new Date(now.getTime() + shelf * 86400_000) : null;
         if (got.isPos()) {
-          value = Fx.of(l.unitPrice).mul(got).round();
+          value = price.mul(got).round();
           const p = (await move(
             tx,
             { companyId: a.companyId, branchId, itemId: l.itemId, type: 'PURCHASE', refType: 'PO_RECEIPT', refId: o.id, refLineId: l.id, userId: a.userId ?? null, expiryDate: expiry },
@@ -227,6 +258,9 @@ export class PurchaseOrdersService {
             receivedQty: got.toFixed(4), receivedValue: value, receivedAt: now, receivedById: a.userId ?? null,
             shortReason: diff ? g!.shortReason!.trim() : null,
             expiryDate: expiry,
+            receivedUnitPrice: newPrice ? newPrice.toFixed(6) : null,
+            priceStatus,
+            priceReason: newPrice ? g!.priceReason!.trim() : null,
           },
         });
       }
@@ -247,18 +281,92 @@ export class PurchaseOrdersService {
     const drafted = await this.prisma.purchaseInvoiceLine.findMany({ where: { poLineId: { in: open.map((l) => l.id) }, invoice: { status: 'DRAFT' } }, select: { poLineId: true } });
     const lines = open.filter((l) => !drafted.some((d) => d.poLineId === l.id));
     if (!lines.length) throw new BadRequestException('لا أسطر مستلمة بانتظار الفاتورة');
+    if (lines.some((l) => l.priceStatus === 'PENDING')) {
+      throw new BadRequestException('في الأسطر سعر استلام بانتظار الاعتماد؛ اعتمده أو ارفضه قبل إصدار فاتورة المورد');
+    }
     const out = [];
     for (const branchId of [...new Set(lines.map((l) => l.branchId))]) {
       const inv = await this.purchases.createInvoice(a.companyId, a.userId ?? '', {
         branchId, supplierId: o.supplierId, supplierInvoiceNo: v.supplierInvoiceNo, date: v.date, notes: `من أمر الشراء ${o.number}`,
         lines: lines.filter((l) => l.branchId === branchId).map((l) => ({
           itemId: l.itemId, quantity: l.receivedQty!.toString(), unit: 'BASE' as const,
-          unitPrice: Fx.of(l.unitPrice).toFixed(6), taxRateBp: l.taxRateBp, poLineId: l.id,
+          unitPrice: effectivePrice(l).toFixed(6), taxRateBp: l.taxRateBp, poLineId: l.id,
         })),
       });
       out.push({ id: inv.id, number: inv.number, branchId, total: inv.total });
     }
     return { invoices: out };
+  }
+
+  /** فروق أسعار الاستلام بانتظار الاعتماد (لفروع النطاق) */
+  async pendingPrices(a: Actor) {
+    const lines = await this.prisma.purchaseOrderLine.findMany({
+      where: { priceStatus: 'PENDING', order: { companyId: a.companyId }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
+      include: { order: { select: { id: true, number: true, supplierId: true } } },
+      orderBy: { receivedAt: 'asc' },
+    });
+    const [items, branches, suppliers, users] = await Promise.all([
+      this.prisma.inventoryItem.findMany({ where: { id: { in: lines.map((l) => l.itemId) } }, select: { id: true, name: true, baseUnit: true, purchaseUnit: true, purchaseFactor: true } }),
+      this.prisma.branch.findMany({ where: { id: { in: lines.map((l) => l.branchId) } }, select: { id: true, name: true } }),
+      this.prisma.supplier.findMany({ where: { id: { in: lines.map((l) => l.order.supplierId) } }, select: { id: true, name: true } }),
+      this.prisma.user.findMany({ where: { id: { in: lines.map((l) => l.receivedById).filter((x): x is string => !!x) } }, select: { id: true, name: true } }),
+    ]);
+    return lines.map((l) => {
+      const i = items.find((x) => x.id === l.itemId);
+      const qty = Fx.of(l.receivedQty ?? 0);
+      return {
+        lineId: l.id, orderId: l.order.id, orderNumber: l.order.number,
+        supplierName: suppliers.find((s) => s.id === l.order.supplierId)?.name ?? '',
+        branchName: branches.find((b) => b.id === l.branchId)?.name ?? '',
+        itemName: i?.name ?? '', baseUnit: i?.baseUnit ?? '', purchaseUnit: i?.purchaseUnit ?? null, purchaseFactor: i?.purchaseFactor.toString() ?? '1',
+        receivedQty: qty.toString(), orderPrice: l.unitPrice.toString(), receivedPrice: l.receivedUnitPrice?.toString() ?? null,
+        // أثر الاعتماد على قيمة المخزون (هللة)
+        impact: l.receivedUnitPrice ? Fx.of(l.receivedUnitPrice).mul(qty).round() - l.receivedValue : 0,
+        reason: l.priceReason, receivedAt: l.receivedAt, receivedBy: users.find((u) => u.id === l.receivedById)?.name ?? null,
+      };
+    });
+  }
+
+  /**
+   * اعتماد سعر الاستلام أو رفضه.
+   * الاعتماد: يُسوّى الفرق على قيمة مخزون الفرع (ما بقي منه)، ومقابله «بضاعة بانتظار فاتورة المورد»؛
+   * وإن نفد الصنف كله يذهب الفرق لحساب فروق الأسعار. الرفض: يبقى سعر الأمر ولا قيد.
+   */
+  async decidePrice(a: Actor, orderId: string, lineId: string, approve: boolean, note?: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT l.id::text FROM "PurchaseOrderLine" l JOIN "PurchaseOrder" o ON o.id = l."orderId"
+        WHERE l.id = ${lineId}::uuid AND l."orderId" = ${orderId}::uuid AND o."companyId" = ${a.companyId}::uuid FOR UPDATE OF l`;
+      if (!locked) throw new NotFoundException('السطر غير موجود');
+      const l = await tx.purchaseOrderLine.findUniqueOrThrow({ where: { id: lineId }, include: { order: { select: { number: true, supplierId: true } } } });
+      if (!inScope(a, l.branchId)) throw new ForbiddenException('هذا الفرع خارج نطاق صلاحيتك');
+      if (l.priceStatus !== 'PENDING') throw new ConflictException('هذا السعر ليس بانتظار الاعتماد');
+      if (l.invoiceLineId) throw new ConflictException('السطر مُفوتر مسبقًا');
+      const now = new Date();
+      if (approve) {
+        const target = Fx.of(l.receivedUnitPrice!).mul(l.receivedQty ?? 0).round();
+        const diff = target - l.receivedValue;
+        if (diff !== 0) {
+          const p = await revalue(tx, {
+            companyId: a.companyId, branchId: l.branchId, itemId: l.itemId, type: 'COST_VARIANCE', refType: 'PO_RECEIPT', refId: l.orderId, refLineId: l.id,
+            userId: a.userId ?? null, note: `اعتماد سعر استلام — أمر ${l.order.number}`,
+          }, diff);
+          await journal(tx, {
+            companyId: a.companyId, branchId: l.branchId, date: now, refType: 'PO_RECEIPT', refId: l.orderId,
+            memo: `اعتماد فرق سعر استلام — أمر شراء ${l.order.number}`,
+            lines: [
+              { account: '1300', amount: p.inventory, branchId: l.branchId, itemId: l.itemId },
+              { account: '5400', amount: p.variance, branchId: l.branchId, itemId: l.itemId },
+              { account: '2150', amount: -diff, branchId: l.branchId, supplierId: l.order.supplierId },
+            ],
+          });
+        }
+        await tx.purchaseOrderLine.update({ where: { id: lineId }, data: { receivedValue: target, priceStatus: 'APPROVED', priceDecidedAt: now, priceDecidedById: a.userId ?? null, priceDecisionNote: note?.trim() || null } });
+      } else {
+        await tx.purchaseOrderLine.update({ where: { id: lineId }, data: { priceStatus: 'REJECTED', priceDecidedAt: now, priceDecidedById: a.userId ?? null, priceDecisionNote: note?.trim() || null } });
+      }
+    }, TX);
+    return { ok: true };
   }
 
   /** أوامر فرع الجهاز حول اليوم: المرسلة للاستلام، والمستلمة حديثًا */
