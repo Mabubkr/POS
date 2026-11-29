@@ -8,6 +8,9 @@ const TX = { timeout: 60_000, maxWait: 10_000 };
 
 /** مكوّن وصفة له بدائل: الخيارات بالترتيب (الأساسي أولًا)، وكمية كل خيار لكل وحدة × عدد الوحدات المباعة */
 interface ChoiceGroup { key: string; options: { itemId: string; qty: Fx }[]; mult: number }
+/** كمية سطر الوصفة بعد الهدر: الكمية × (1 + نسبة الهدر/100). هي ما يُخصم من المخزون ويدخل في التكلفة */
+const withLoss = (r: { quantity: Prisma.Decimal | string; lossPct?: Prisma.Decimal | string | null }) =>
+  Fx.of(r.quantity).mul(Fx.of(r.lossPct ?? 0).div(100).add(1));
 const PREFIX: Record<StockDocType, string> = { PRODUCTION: 'MO', TRANSFER: 'TR', COUNT: 'SC', WASTE: 'WS', OPENING: 'OB' };
 
 export interface StockDocInput {
@@ -29,13 +32,14 @@ export class StockService {
 
   // ═════════════ الوصفات ═════════════
 
-  async setRecipe(companyId: string, productId: string, lines: { itemId: string; quantity: string; substitutes?: { itemId: string; quantity: string }[] }[]) {
+  async setRecipe(companyId: string, productId: string, lines: { itemId: string; quantity: string; lossPct?: string; substitutes?: { itemId: string; quantity: string }[] }[]) {
     const p = await this.prisma.product.findFirst({ where: { id: productId, companyId } });
     if (!p) throw new NotFoundException('المنتج غير موجود');
     await this.checkItems(companyId, [...lines.map((l) => l.itemId), ...lines.flatMap((l) => (l.substitutes ?? []).map((s) => s.itemId))]);
     const clean = lines.filter((l) => Fx.of(l.quantity).isPos());
     if (new Set(clean.map((l) => l.itemId)).size !== clean.length) throw new BadRequestException('مكوّن مكرر في الوصفة');
     for (const l of clean) {
+      if (l.lossPct != null && l.lossPct !== '' && (Fx.of(l.lossPct).isNeg() || Fx.of(l.lossPct).cmp(1000) > 0)) throw new BadRequestException('نسبة الهدر بين 0 و1000%');
       const subs = (l.substitutes ?? []).filter((s) => Fx.of(s.quantity).isPos());
       if (subs.some((s) => s.itemId === l.itemId)) throw new BadRequestException('البديل لا يكون المكوّن نفسه');
       if (new Set(subs.map((s) => s.itemId)).size !== subs.length) throw new BadRequestException('بديل مكرر لنفس المكوّن');
@@ -46,7 +50,7 @@ export class StockService {
         const subs = (l.substitutes ?? []).filter((s) => Fx.of(s.quantity).isPos());
         await tx.recipeLine.create({
           data: {
-            productId, itemId: l.itemId, quantity: Fx.of(l.quantity).toFixed(4),
+            productId, itemId: l.itemId, quantity: Fx.of(l.quantity).toFixed(4), lossPct: Fx.of(l.lossPct || '0').toFixed(3),
             // الترتيب في القائمة هو الأولوية
             substitutes: subs.length ? { create: subs.map((s, k) => ({ itemId: s.itemId, quantity: Fx.of(s.quantity).toFixed(4), priority: k + 1 })) } : undefined,
           },
@@ -134,7 +138,8 @@ export class StockService {
       const last = ls.reduce((m, l) => m.max(Fx.of(l.lastCost)), Fx.ZERO);
       const unit = qty.isPos() ? val.div(qty) : last;
       return {
-        itemId: r.itemId, name: r.item.name, baseUnit: r.item.baseUnit, quantity: r.quantity.toString(), unitCost: unit.toFixed(6), cost: unit.mul(r.quantity).round(),
+        itemId: r.itemId, name: r.item.name, baseUnit: r.item.baseUnit, quantity: r.quantity.toString(), lossPct: r.lossPct.toString(), unitCost: unit.toFixed(6),
+        cost: unit.mul(withLoss(r)).round(),
         substitutes: r.substitutes.map((s) => ({ itemId: s.itemId, name: s.item.name, baseUnit: s.item.baseUnit, quantity: s.quantity.toString(), priority: s.priority })),
       };
     });
@@ -380,7 +385,7 @@ export class StockService {
     // تجميع الاستهلاك لكل صنف مخزون: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة
     for (const i of items) {
       const mine = recipes.filter((x) => x.productId === i.productId);
-      const unit = new Map<string, Fx>(mine.map((r) => [r.itemId, Fx.of(r.quantity)]));
+      const unit = new Map<string, Fx>(mine.map((r) => [r.itemId, withLoss(r)]));
       const lines = modIds(i).flatMap((id) => modRecipes.filter((l) => l.modifierId === id));
       // الاستبدال أولًا (حليب شوفان بدل العادي بنفس كمية وصفة المنتج)، ثم الإضافات بكمياتها
       for (const l of lines.filter((x) => x.replacesItemId)) {
@@ -393,7 +398,7 @@ export class StockService {
       // مكوّن له بدائل ولم تستبدله إضافة: كمية الوصفة تذهب لمجموعة اختيار، وما زادته الإضافات يبقى على الأساسي
       for (const r of mine.filter((x) => x.substitutes.length)) {
         const q = unit.get(r.itemId);
-        const base = Fx.of(r.quantity);
+        const base = withLoss(r);
         if (!q || q.cmp(base) < 0) continue;
         const rest = q.sub(base);
         if (rest.isZero()) unit.delete(r.itemId); else unit.set(r.itemId, rest);

@@ -202,7 +202,7 @@ const PRODUCT_COST = (companyId: string) => Prisma.sql`
     FROM "StockLevel" GROUP BY "itemId"
   ),
   pc AS (
-    SELECT r."productId", SUM(r.quantity * COALESCE(ic.avg, 0)) AS unit_cost
+    SELECT r."productId", SUM(r.quantity * (1 + r."lossPct" / 100) * COALESCE(ic.avg, 0)) AS unit_cost
     FROM "RecipeLine" r LEFT JOIN ic ON ic."itemId" = r."itemId" GROUP BY r."productId"
   ),
   cc AS (

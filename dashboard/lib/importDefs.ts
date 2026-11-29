@@ -93,20 +93,58 @@ export const IMPORTS: ImportDef[] = [
       { key: 'name', header: 'اسم الصنف', required: true, example: 'صدر دجاج', example2: 'خبز برجر', hint: '' },
       { key: 'nameEn', header: 'بالإنجليزية', example: 'Chicken breast', example2: 'Burger bun', hint: '' },
       { key: 'sku', header: 'SKU', example: 'RM-001', example2: 'RM-002', hint: 'اختياري — اجعل الخلية نصًا' },
-      { key: 'type', header: 'النوع', example: 'خام', example2: 'خام', hint: 'خام أو مُحضّر' },
+      { key: 'type', header: 'النوع', example: 'خام', example2: 'تغليف', hint: 'خام، تغليف، مُحضّر أو جاهز للبيع (الافتراضي: خام)' },
       { key: 'group', header: 'التصنيف', example: 'لحوم', example2: 'مخبوزات', hint: 'يُنشأ التصنيف تلقائيًا إن لم يكن موجودًا' },
       { key: 'baseUnit', header: 'الوحدة الأساسية', required: true, example: 'جم', example2: 'حبة', hint: 'وحدة التخزين والوصفات: جم، مل، حبة' },
       { key: 'purchaseUnit', header: 'وحدة الشراء', example: 'كرتون', example2: 'كيس', hint: 'اختياري' },
       { key: 'purchaseFactor', header: 'معامل التحويل', example: 10000, example2: 24, hint: 'كم وحدة أساسية في وحدة الشراء' },
+      { key: 'storageUnit', header: 'وحدة التخزين', example: 'كجم', example2: '', hint: 'اختياري: وحدة الجرد وعرض الأرصدة (ويُستعمل لتحويل الكمية عند طلب التوريد)' },
+      { key: 'storageFactor', header: 'معامل التخزين', example: 1000, example2: '', hint: 'كم وحدة أساسية في وحدة التخزين (مطلوب مع وحدة التخزين)' },
       { key: 'reorderLevel', header: 'حد إعادة الطلب', example: 5000, example2: 48, hint: 'بالوحدة الأساسية' },
+      { key: 'shelfLifeDays', header: 'الصلاحية (أيام)', example: 3, example2: '', hint: 'اختياري: مدة الصلاحية من الاستلام، وتُقترح تاريخ الانتهاء عند الاستلام' },
+      { key: 'supplyMode', header: 'مصدر التوريد', example: 'المستودع', example2: 'المورّد', hint: 'المستودع (يطلبه الفرع من المستودع) أو المورّد (يورّده المورّد مباشرة). الفارغ = لا تغيير' },
       ACTIVE,
+    ],
+  },
+  {
+    entity: 'recipes',
+    title: 'الوصفات',
+    description:
+      'كل سطر = مكوّن واحد في وصفة منتج. المنتج والمكوّن بالاسم أو الـ SKU. المكوّن الموجود في وصفة المنتج يُحدَّث، والجديد يُضاف، ولا يُحذف ما لم يرد في الملف. ' +
+      'نسبة الهدر تزيد المخصوم والمكلَّف (1000 جم بهدر 10% يخصم 1100 جم). البدائل بالترتيب: الأول يُستعمل إن لم يكفِ رصيد الأساسي في الفرع. استورد المنتجات وأصناف المخزون قبلها.',
+    order: 6,
+    columns: [
+      { key: 'product', header: 'المنتج', required: true, example: 'برجر لحم', example2: 'برجر لحم', hint: 'اسم المنتج أو SKU (عند تكرار الاسم استخدم SKU)' },
+      { key: 'item', header: 'المكوّن', required: true, example: 'خبز برجر', example2: 'لحم مفروم', hint: 'اسم صنف المخزون أو SKU' },
+      { key: 'quantity', header: 'الكمية', required: true, example: 1, example2: 150, hint: 'بالوحدة الأساسية للمكوّن لكل طبق' },
+      { key: 'lossPct', header: 'نسبة الهدر %', example: '', example2: 10, hint: 'اختياري. الفارغ = لا تغيير (0 لصنف جديد)' },
+      { key: 'sub1', header: 'بديل 1', example: 'خبز برجر كبير', example2: '', hint: 'اختياري: يُستعمل أولًا إن نفد الأساسي' },
+      { key: 'sub1Qty', header: 'كمية بديل 1', example: 1, example2: '', hint: 'الفارغ = نفس كمية الأساسي' },
+      { key: 'sub2', header: 'بديل 2', example: '', example2: '', hint: 'اختياري' },
+      { key: 'sub2Qty', header: 'كمية بديل 2', example: '', example2: '', hint: '' },
+      { key: 'sub3', header: 'بديل 3', example: '', example2: '', hint: 'اختياري' },
+      { key: 'sub3Qty', header: 'كمية بديل 3', example: '', example2: '', hint: '' },
+    ],
+  },
+  {
+    entity: 'parLevels',
+    title: 'مستويات الفروع',
+    description:
+      'سطر لكل فرع وصنف: إذا نزل الرصيد (مع ما في الطريق) عن الحد الأدنى يُقترح طلب يكمّله للحد الأعلى. الكميات بالوحدة الأساسية. ' +
+      'اترك الحدّين فارغين لحذف المستوى. للأصناف التي تُورَّد من المستودع فقط. استورد الفروع وأصناف المخزون قبلها.',
+    order: 7,
+    columns: [
+      { key: 'branch', header: 'الفرع', required: true, example: 'فرع العليا', example2: 'فرع النخيل', hint: 'اسم الفرع كما هو' },
+      { key: 'item', header: 'الصنف', required: true, example: 'لحم مفروم', example2: 'لحم مفروم', hint: 'اسم صنف المخزون أو SKU' },
+      { key: 'minQty', header: 'الحد الأدنى', example: 2000, example2: 3000, hint: 'بالوحدة الأساسية' },
+      { key: 'maxQty', header: 'الحد الأعلى', example: 8000, example2: 12000, hint: 'لا يقل عن الأدنى' },
     ],
   },
   {
     entity: 'suppliers',
     title: 'الموردون',
     description: 'المورد الموجود بنفس الاسم يُحدَّث.',
-    order: 6,
+    order: 8,
     columns: [
       { key: 'name', header: 'اسم المورد', required: true, example: 'شركة الدواجن الوطنية', example2: 'مخابز الريف', hint: '' },
       { key: 'vatNumber', header: 'الرقم الضريبي', example: '300000000000003', example2: '', hint: 'اجعل الخلية نصًا' },
@@ -122,7 +160,7 @@ export const IMPORTS: ImportDef[] = [
     entity: 'roles',
     title: 'الأدوار',
     description: 'الصلاحيات مفصولة بـ | وتُكتب بالاسم العربي (من ورقة الصلاحيات في النموذج) أو "الكل".',
-    order: 7,
+    order: 9,
     columns: [
       { key: 'name', header: 'اسم الدور', required: true, example: 'كاشير', example2: 'مدير فرع', hint: '' },
       {
@@ -136,7 +174,7 @@ export const IMPORTS: ImportDef[] = [
     entity: 'users',
     title: 'الموظفون',
     description: 'يُطابق الموظف بالبريد إن وُجد، وإلا بالاسم. استورد الفروع والأدوار قبلهم.',
-    order: 8,
+    order: 10,
     columns: [
       { key: 'name', header: 'اسم الموظف', required: true, example: 'أحمد محمد', example2: 'سارة علي', hint: '' },
       { key: 'role', header: 'الدور', required: true, example: 'كاشير', example2: 'مدير فرع', hint: 'اسم الدور كما هو' },

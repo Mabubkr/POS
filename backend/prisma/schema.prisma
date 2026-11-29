@@ -1143,6 +1143,7 @@ model RecipeLine {
   productId String  @db.Uuid
   itemId    String  @db.Uuid
   quantity  Decimal @db.Decimal(18, 4) // بالوحدة الأساسية لكل صنف مباع
+  lossPct   Decimal @default(0) @db.Decimal(7, 3) // نسبة الهدر %: الذي يُخصم ويُكلَّف = الكمية × (1 + النسبة/100)
 
   product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   item      InventoryItem @relation(fields: [itemId], references: [id])

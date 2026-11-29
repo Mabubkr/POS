@@ -153,6 +153,8 @@ class SubstituteDto {
 
 /** سطر وصفة المنتج: مع بدائل مرتبة بالأولوية (الأول يُستعمل أولًا إن نقص الأساسي) */
 class RecipeLineDto extends QtyLineDto {
+  /** نسبة الهدر % فوق الكمية (الافتراضي 0) */
+  @IsOptional() @IsNumberString() lossPct?: string;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => SubstituteDto) substitutes?: SubstituteDto[];
 }
 

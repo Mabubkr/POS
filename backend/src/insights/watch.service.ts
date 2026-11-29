@@ -310,7 +310,7 @@ export class InsightsWatchService {
     const ids = items.map((i) => i.itemId);
     const recipes = await this.prisma.recipeLine.findMany({
       where: { product: { companyId: s.companyId, recipe: { some: { itemId: { in: ids } } } } },
-      select: { productId: true, itemId: true, quantity: true, product: { select: { name: true } } },
+      select: { productId: true, itemId: true, quantity: true, lossPct: true, product: { select: { name: true } } },
     });
     // التكلفة الحالية لكل مادة: متوسط المخزون (نفس مصدر تقارير الربح)
     const avg = await this.prisma.$queryRaw<{ itemId: string; avg: number }[]>`
@@ -325,7 +325,7 @@ export class InsightsWatchService {
 
     const byProduct = new Map<string, { name: string; before: number; now: number; drivers: string[] }>();
     for (const r of recipes) {
-      const qty = Number(r.quantity);
+      const qty = Number(r.quantity) * (1 + Number(r.lossPct) / 100);
       const c = chg.get(r.itemId);
       const nowCost = c ? c.cur : avgOf.get(r.itemId) ?? 0;
       const beforeCost = c ? c.prev : nowCost;

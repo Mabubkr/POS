@@ -243,7 +243,16 @@ export class ImportController {
       if (storageUnit && !(Number(sFactor) > 0)) throw new RowError('معامل التحويل مطلوب مع وحدة التخزين');
       // أكواد النظام القديم (فودكس/ساب) تُقبل كما هي عند الترحيل؛ الفارغ يأخذ كودًا تلقائيًا
       const sku = opt(r.sku)?.toUpperCase();
+      // الصلاحية بالأيام ومصدر التوريد: الفارغ يُبقي القيمة الحالية (أو الافتراضي لصنف جديد)
+      const shelf = str(r.shelfLifeDays);
+      if (shelf && !(Number.isInteger(Number(shelf)) && Number(shelf) > 0)) throw new RowError('الصلاحية بالأيام رقم صحيح أكبر من صفر');
+      const sm = str(r.supplyMode).toLowerCase();
+      const supplyMode = !sm ? undefined
+        : ['المستودع', 'مستودع', 'warehouse'].includes(sm) ? 'WAREHOUSE'
+          : ['المورد', 'المورّد', 'مورد', 'مورّد', 'supplier'].includes(sm) ? 'SUPPLIER' : null;
+      if (supplyMode === null) throw new RowError('مصدر التوريد: المستودع أو المورّد');
       const data = {
+        ...(shelf ? { shelfLifeDays: Number(shelf) } : {}), ...(supplyMode ? { supplyMode } : {}),
         name, nameEn: opt(r.nameEn), type, group: opt(r.group), baseUnit,
         purchaseUnit: purchaseUnit ?? null, purchaseFactor: purchaseUnit ? factor : '1',
         storageUnit: storageUnit ?? null, storageFactor: storageUnit ? sFactor : '1', sapCode: opt(r.sapCode) ?? null,
@@ -264,6 +273,93 @@ export class ImportController {
         async (c) => (await this.prisma.inventoryItem.count({ where: { companyId: a.companyId, sku: c } })) > 0);
       await this.prisma.inventoryItem.create({ data: { ...data, sku: code, companyId: a.companyId } });
       return 'created';
+    });
+  }
+
+  // ───────────── الوصفات ─────────────
+  /**
+   * كل سطر = مكوّن واحد في وصفة منتج. المكوّن الموجود في وصفة المنتج يُحدَّث، والجديد يُضاف (لا يُحذف ما لم يرد في الملف).
+   * البدائل (بديل 1..3) إن وُجدت في السطر تحلّ محل بدائل ذلك المكوّن بالترتيب، وإن تُركت فارغة تبقى بدائله كما هي.
+   */
+  @Post('recipes')
+  @RequirePermission('recipes.manage')
+  recipes(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    const findItem = async (key: string, label: string) => {
+      const it = await this.prisma.inventoryItem.findFirst({ where: { companyId: a.companyId, OR: [{ sku: key.toUpperCase() }, { name: key }] }, select: { id: true } });
+      if (!it) throw new RowError(`${label} "${key}" غير موجود في أصناف المخزون`);
+      return it.id;
+    };
+    const positive = (v: unknown, label: string) => {
+      const n = Number(str(v).replace(/,/g, ''));
+      if (!(n > 0) || !isFinite(n)) throw new RowError(`${label} يجب أن تكون رقمًا أكبر من صفر`);
+      return n;
+    };
+    return this.each(dto.rows, async (r) => {
+      const productKey = req(r.product, 'المنتج');
+      const itemKey = req(r.item, 'المكوّن');
+      const qty = positive(r.quantity, 'الكمية');
+      const lossRaw = str(r.lossPct).replace(/,/g, '');
+      const loss = lossRaw ? Number(lossRaw) : null;
+      if (loss != null && !(loss >= 0 && loss <= 1000)) throw new RowError('نسبة الهدر بين 0 و1000');
+      const products = await this.prisma.product.findMany({ where: { companyId: a.companyId, OR: [{ sku: productKey }, { name: productKey }] }, select: { id: true, sku: true }, take: 3 });
+      if (!products.length) throw new RowError(`المنتج "${productKey}" غير موجود`);
+      const bySku = products.filter((p) => p.sku === productKey);
+      const product = bySku.length === 1 ? bySku[0] : products.length === 1 ? products[0] : null;
+      if (!product) throw new RowError(`"${productKey}" يطابق أكثر من منتج — استخدم SKU`);
+      const itemId = await findItem(itemKey, 'المكوّن');
+
+      const subs: { itemId: string; quantity: number }[] = [];
+      for (const n of [1, 2, 3]) {
+        const key = str(r[`sub${n}`]);
+        if (!key) continue;
+        const id = await findItem(key, `البديل ${n}`);
+        if (id === itemId) throw new RowError(`البديل ${n} هو المكوّن نفسه`);
+        if (subs.some((s) => s.itemId === id)) throw new RowError(`البديل ${n} مكرر`);
+        subs.push({ itemId: id, quantity: str(r[`sub${n}Qty`]) ? positive(r[`sub${n}Qty`], `كمية البديل ${n}`) : qty });
+      }
+
+      const existing = await this.prisma.recipeLine.findUnique({ where: { productId_itemId: { productId: product.id, itemId } } });
+      const line = existing
+        ? await this.prisma.recipeLine.update({ where: { id: existing.id }, data: { quantity: qty.toFixed(4), ...(loss != null ? { lossPct: loss.toFixed(3) } : {}) } })
+        : await this.prisma.recipeLine.create({ data: { productId: product.id, itemId, quantity: qty.toFixed(4), lossPct: (loss ?? 0).toFixed(3) } });
+      if (subs.length) {
+        await this.prisma.$transaction([
+          this.prisma.recipeSubstitute.deleteMany({ where: { recipeLineId: line.id } }),
+          this.prisma.recipeSubstitute.createMany({ data: subs.map((s, k) => ({ recipeLineId: line.id, itemId: s.itemId, quantity: s.quantity.toFixed(4), priority: k + 1 })) }),
+        ]);
+      }
+      return existing ? 'updated' : 'created';
+    });
+  }
+
+  // ───────────── مستويات الفروع (أدنى/أعلى) ─────────────
+  /** سطر لكل فرع وصنف. الحدّان فارغان = حذف المستوى. تُورَّد من المستودع فقط (الصنف الذي يورّده المورّد مباشرة بلا مستوى) */
+  @Post('parLevels')
+  @RequirePermission('supply.settings')
+  parLevels(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return this.each(dto.rows, async (r) => {
+      const branchName = req(r.branch, 'الفرع');
+      const itemKey = req(r.item, 'الصنف');
+      const branch = await this.prisma.branch.findFirst({ where: { companyId: a.companyId, name: branchName }, select: { id: true } });
+      if (!branch) throw new RowError(`الفرع "${branchName}" غير موجود`);
+      const item = await this.prisma.inventoryItem.findFirst({
+        where: { companyId: a.companyId, OR: [{ sku: itemKey.toUpperCase() }, { name: itemKey }] }, select: { id: true, supplyMode: true },
+      });
+      if (!item) throw new RowError(`الصنف "${itemKey}" غير موجود في أصناف المخزون`);
+      if (item.supplyMode !== 'WAREHOUSE') throw new RowError(`"${itemKey}" يورّده المورّد مباشرة للفروع فلا مستوى له`);
+      const where = { branchId_itemId: { branchId: branch.id, itemId: item.id } };
+      const existing = await this.prisma.parLevel.findUnique({ where });
+      const minRaw = str(r.minQty).replace(/,/g, ''), maxRaw = str(r.maxQty).replace(/,/g, '');
+      if (!minRaw && !maxRaw) {
+        if (existing) await this.prisma.parLevel.delete({ where });
+        return 'updated';
+      }
+      const min = Number(minRaw), max = Number(maxRaw);
+      if (!minRaw || !maxRaw || !(min >= 0) || !(max > 0) || !isFinite(min) || !isFinite(max)) throw new RowError('الحد الأدنى والأعلى مطلوبان (أرقام)');
+      if (max < min) throw new RowError('الحد الأعلى يجب أن يكون أكبر من الأدنى أو مساويًا له');
+      const data = { minQty: min.toFixed(4), maxQty: max.toFixed(4) };
+      await this.prisma.parLevel.upsert({ where, create: { companyId: a.companyId, branchId: branch.id, itemId: item.id, ...data }, update: data });
+      return existing ? 'updated' : 'created';
     });
   }
 
