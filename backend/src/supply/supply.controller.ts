@@ -5,7 +5,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { SupplyStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsNumberString, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsNumberString, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { assertBranch } from '../auth/scope';
@@ -64,6 +64,9 @@ export class ReceivedLineDto {
   @IsNumberString() receivedQty: string;
   @IsOptional() @IsString() shortReason?: string;
   @IsOptional() @IsDateString() expiryDate?: string;
+  /** فرع امتياز: سعر الوحدة الأساسية (هللة) كما في الفاتورة بعد الخصم، إن اختلف عن سعر الفاتورة */
+  @IsOptional() @IsNumberString() unitPrice?: string;
+  @IsOptional() @IsString() @MaxLength(200) priceReason?: string;
 }
 
 export class ReceiveDto {
@@ -74,6 +77,25 @@ class ParRowDto {
   @IsUUID() itemId: string;
   @IsOptional() @IsNumberString() minQty?: string | null;
   @IsOptional() @IsNumberString() maxQty?: string | null;
+}
+
+class BulkParRowDto {
+  @IsUUID() itemId: string;
+  @IsNumberString() minQty: string;
+  @IsNumberString() maxQty: string;
+}
+
+class BulkParDto {
+  @IsArray() @ArrayMaxSize(200) @IsUUID('all', { each: true }) branchIds: string[];
+  @IsArray() @ArrayMaxSize(2000) @ValidateNested({ each: true }) @Type(() => BulkParRowDto) rows: BulkParRowDto[];
+  @IsOptional() @IsBoolean() overwrite?: boolean;
+}
+
+class AutoParDto {
+  @IsArray() @ArrayMaxSize(200) @IsUUID('all', { each: true }) branchIds: string[];
+  @IsNumber() @Min(0) @Max(365) minDays: number;
+  @IsNumber() @Min(0.5) @Max(365) maxDays: number;
+  @IsOptional() @IsBoolean() overwrite?: boolean;
 }
 
 class ParDto {
@@ -351,6 +373,20 @@ export class SupplyController {
   setPars(@CurrentAdmin() a: AdminContext, @Param('branchId', ParseUUIDPipe) branchId: string, @Body() dto: ParDto) {
     assertBranch(a, branchId);
     return this.supply.setParLevels(a.companyId, branchId, dto.rows);
+  }
+
+  @RequirePermission('supply.settings')
+  @Post('par-levels/bulk')
+  bulkPars(@CurrentAdmin() a: AdminContext, @Body() dto: BulkParDto) {
+    for (const id of dto.branchIds) assertBranch(a, id);
+    return this.supply.bulkParLevels(a.companyId, dto.branchIds, dto.rows, dto.overwrite ?? false);
+  }
+
+  @RequirePermission('supply.settings')
+  @Post('par-levels/auto')
+  autoPars(@CurrentAdmin() a: AdminContext, @Body() dto: AutoParDto) {
+    for (const id of dto.branchIds) assertBranch(a, id);
+    return this.supply.autoParLevels(a.companyId, dto.branchIds, dto.minDays, dto.maxDays, dto.overwrite ?? false);
   }
 
   @RequirePermission('supply.settings', 'supply.review', 'supply.approve')

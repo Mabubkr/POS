@@ -162,7 +162,11 @@ class _SupplyScreenState extends State<SupplyScreen> {
     final lines = await showDialog<List<Map<String, dynamic>>>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _ReceiveDialog(request: req),
+      builder: (_) => _ReceiveDialog(
+        request: req,
+        franchise: req['franchiseeId'] != null,
+        receivePrice: (req['receivePrice'] as Map?)?.cast<String, dynamic>(),
+      ),
     );
     if (lines == null || !mounted) return;
     final who = await _approve(Perm.supplyReceive, tr('استلام توريد'));
@@ -446,10 +450,12 @@ class _AdjustDialogState extends State<_AdjustDialog> {
 
 /// كميات ما وصل فعلًا: المصروف جاهز، والنقص يحتاج سببًا
 class _ReceiveDialog extends StatefulWidget {
-  const _ReceiveDialog({required this.request, this.fromSupplier = false, this.receivePrice});
+  const _ReceiveDialog({required this.request, this.fromSupplier = false, this.franchise = false, this.receivePrice});
   final Map<String, dynamic> request;
   /// توريد المورّد: الكمية المرجعية هي المطلوبة لا المصروفة
   final bool fromSupplier;
+  /// طلب فرع امتياز: فاتورة بسعر، والفرع يسجّل السعر بعد الخصم إن اختلف (لا يتجاوز سعر الفاتورة)
+  final bool franchise;
   /// إعداد سعر الاستلام من الخادم: {mode: OFF|DIRECT|APPROVAL, tolerancePct}
   final Map<String, dynamic>? receivePrice;
 
@@ -511,10 +517,14 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
 
   String get _mode => (widget.receivePrice?['mode'] as String?) ?? 'OFF';
   /// حقل السعر: لتوريد المورّد فقط، ومع تفعيل التعديل وسطر بسعر
-  bool _priced(Map l) => widget.fromSupplier && _mode != 'OFF' && l['unitPrice'] != null;
-  /// عدد الوحدات الأساسية في وحدة السعر
-  num _factor(Map l) => l['purchaseUnit'] != null && _n(l['purchaseFactor']) > 1 ? _n(l['purchaseFactor']) : 1;
-  String _priceUnit(Map l) => _factor(l) > 1 ? l['purchaseUnit'] as String : l['baseUnit'] as String;
+  bool _priced(Map l) => (widget.fromSupplier || widget.franchise) && _mode != 'OFF' && l['unitPrice'] != null;
+  /// عدد الوحدات الأساسية في وحدة السعر: وحدة الشراء للمورّد، ووحدة التخزين لطلب المستودع
+  num _factor(Map l) {
+    if (l['purchaseUnit'] != null && _n(l['purchaseFactor']) > 1) return _n(l['purchaseFactor']);
+    if (widget.franchise && l['storageUnit'] != null && _n(l['storageFactor']) > 1) return _n(l['storageFactor']);
+    return 1;
+  }
+  String _priceUnit(Map l) => _factor(l) > 1 ? (l['purchaseUnit'] ?? l['storageUnit']) as String : l['baseUnit'] as String;
   /// سعر الأمر: هللة لكل وحدة أساسية ← ريال لكل وحدة سعر
   num _orderSar(Map l) => l['unitPrice'] == null ? 0 : _n(l['unitPrice']) * _factor(l) / 100;
   bool _priceChanged(Map l) {
@@ -538,6 +548,9 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       if (_priced(l) && got > 0) {
         final p = num.tryParse(_price[id]!.text.trim());
         if (p == null || p < 0) return setState(() => _error = tr('سعر {0} غير صحيح', [l['name']]));
+        if (widget.franchise && p > _orderSar(l) + 0.005) {
+          return setState(() => _error = tr('سعر {0} لا يتجاوز سعر الفاتورة', [l['name']]));
+        }
         if (_priceChanged(l)) {
           if (_priceReason[id]!.text.trim().isEmpty) {
             return setState(() => _error = tr('اكتب سبب اختلاف السعر في {0} (مثل: خصم على الفاتورة)', [l['name']]));
@@ -592,6 +605,18 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
                 const SizedBox(width: 12),
                 Expanded(child: _reasonField(l)),
               ]),
+              // فرع مملوك: يستلم بتكلفة المستودع (لا فاتورة تُعدَّل)، تُعرض للعلم فقط
+              if (!widget.fromSupplier && !widget.franchise && _n(l['issuedValue']) > 0 && _n(l['issuedQty']) > 0) ...[
+                const SizedBox(height: 4),
+                Text(
+                  tr('تكلفة الوحدة {0} {1} · إجمالي المصروف {2} ر.س', [
+                    _fmtSar(_n(l['issuedValue']) / _n(l['issuedQty']) / 100),
+                    l['baseUnit'],
+                    _fmtSar(_n(l['issuedValue']) / 100),
+                  ]),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
               if (_priced(l)) ...[
                 const SizedBox(height: 8),
                 Row(children: [
@@ -617,13 +642,13 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
                 const SizedBox(height: 4),
                 Text(
                   tr('الإجمالي {0} ر.س قبل الضريبة', [_lineTotal(l)]) +
-                      (_priceChanged(l) ? ' · ${tr('سعر الأمر {0}', [_fmtSar(_orderSar(l))])}' : ''),
+                      (_priceChanged(l) ? ' · ${tr(widget.franchise ? 'سعر الفاتورة {0}' : 'سعر الأمر {0}', [_fmtSar(_orderSar(l))])}' : ''),
                   style: theme.textTheme.bodySmall?.copyWith(color: _priceChanged(l) ? Colors.orange.shade800 : null),
                 ),
               ],
               const SizedBox(height: 14),
             ],
-            if (widget.fromSupplier && _mode == 'APPROVAL')
+            if ((widget.fromSupplier || widget.franchise) && _mode == 'APPROVAL')
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(

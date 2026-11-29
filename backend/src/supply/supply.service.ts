@@ -7,7 +7,7 @@ import { lotsOnHand, pickFefo } from '../inventory/lots';
 import { countryOf } from '../org/countries';
 import { stopDeliveredByReceipt } from './trip-stops';
 import { createCreditNote } from './credit-notes';
-import { afterReview, afterSubmit, flowOf, OPEN, SupplyFlow, waitingFor } from './flow';
+import { afterReview, afterSubmit, flowOf, OPEN, receivePriceDecision, SupplyFlow, waitingFor } from './flow';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
 type Tx = Prisma.TransactionClient;
@@ -79,6 +79,63 @@ export class SupplyService {
       })),
     ]);
     return this.parLevels(companyId, branchId);
+  }
+
+  /** كتابة مستويات لعدة فروع دفعة واحدة. overwrite=false يُبقي ما ضُبط يدويًا لكل فرع ويملأ الفراغ فقط */
+  private async writePars(companyId: string, branchIds: string[], rows: { itemId: string; min: Fx; max: Fx }[], overwrite: boolean) {
+    if (!branchIds.length || !rows.length) return 0;
+    const b = branchIds, i = rows.map((r) => r.itemId), mn = rows.map((r) => r.min.toFixed(4)), mx = rows.map((r) => r.max.toFixed(4));
+    const conflict = overwrite
+      ? Prisma.sql`DO UPDATE SET "minQty" = EXCLUDED."minQty", "maxQty" = EXCLUDED."maxQty", "updatedAt" = now()`
+      : Prisma.sql`DO NOTHING`;
+    return this.prisma.$executeRaw`
+      INSERT INTO "ParLevel" ("companyId", "branchId", "itemId", "minQty", "maxQty", "updatedAt")
+      SELECT ${companyId}::uuid, br, t.i, t.mn, t.mx, now()
+      FROM unnest(${b}::uuid[]) AS br
+      CROSS JOIN unnest(${i}::uuid[], ${mn}::numeric[], ${mx}::numeric[]) AS t(i, mn, mx)
+      ON CONFLICT ("branchId", "itemId") ${conflict}`;
+  }
+
+  /** نفس المستويات لعدة فروع (نسخ من فرع، أو قالب لكل الفروع، أو جدول مستورد) */
+  async bulkParLevels(
+    companyId: string, branchIds: string[], rows: { itemId: string; minQty: string; maxQty: string }[], overwrite: boolean,
+  ) {
+    const ids = [...new Set(branchIds)];
+    for (const id of ids) await this.branchOf(companyId, id);
+    await this.checkItems(companyId, rows.map((r) => r.itemId));
+    const clean = rows.map((r) => {
+      const min = Fx.of(r.minQty), max = Fx.of(r.maxQty);
+      if (min.isNeg() || !max.isPos() || max.cmp(min) < 0) throw new BadRequestException('الحد الأعلى يجب أن يكون أكبر من الأدنى أو مساويًا له');
+      return { itemId: r.itemId, min, max };
+    });
+    const written = await this.writePars(companyId, ids, clean, overwrite);
+    return { branches: ids.length, items: clean.length, written: Number(written) };
+  }
+
+  /** مستويات مقترحة من استهلاك آخر 28 يومًا: الأدنى = استهلاك minDays، والأعلى = استهلاك maxDays */
+  async autoParLevels(companyId: string, branchIds: string[], minDays: number, maxDays: number, overwrite: boolean) {
+    if (!(maxDays > 0) || minDays < 0 || maxDays < minDays) throw new BadRequestException('أيام الحد الأعلى يجب ألا تقل عن أيام الحد الأدنى');
+    const ids = [...new Set(branchIds)];
+    for (const id of ids) await this.branchOf(companyId, id);
+    const since = new Date(Date.now() - 28 * 86400_000);
+    let written = 0, noUse = 0;
+    for (const branchId of ids) {
+      const [items, used] = await Promise.all([
+        this.prisma.inventoryItem.findMany({ where: { companyId, isActive: true, supplyMode: 'WAREHOUSE' }, select: { id: true } }),
+        this.prisma.$queryRaw<{ itemId: string; qty: string }[]>`
+          SELECT "itemId"::text, (-SUM("quantity"))::text AS qty FROM "StockMovement"
+          WHERE "branchId" = ${branchId}::uuid AND "type" IN ('SALE', 'SALE_REVERSAL') AND "createdAt" >= ${since}
+          GROUP BY "itemId"`,
+      ]);
+      const rows: { itemId: string; min: Fx; max: Fx }[] = [];
+      for (const it of items) {
+        const daily = Fx.of(used.find((u) => u.itemId === it.id)?.qty ?? 0).div(28);
+        if (!daily.isPos()) { noUse++; continue; }
+        rows.push({ itemId: it.id, min: daily.mul(minDays), max: daily.mul(maxDays) });
+      }
+      written += Number(await this.writePars(companyId, [branchId], rows, overwrite));
+    }
+    return { branches: ids.length, written, noUse };
   }
 
   // ───── قوائم أسعار الامتياز ─────
@@ -257,6 +314,7 @@ export class SupplyService {
       creditNotes,
       waitingFor: waitingFor(r.status),
       stages: r.franchiseeId ? flow.franchise : flow.owned,
+      receivePrice: flow.receivePrice,
       branchName: names.get(r.branchId) ?? '', sourceName: names.get(r.sourceId) ?? '',
       createdBy: who(r.createdById), reviewedBy: who(r.reviewedById), approvedBy: who(r.approvedById),
       issuedBy: who(r.issuedById), receivedBy: who(r.receivedById),
@@ -437,11 +495,16 @@ export class SupplyService {
   /**
    * الفرع: استلام ما وصل فعلًا. النقص يحتاج سببًا.
    * مملوك: يدخل رصيد الفرع بتكلفة الصرف، والنقص عجز نقل على المنشأة.
-   * امتياز: يدخل رصيد الفرع بسعر التوريد (تكلفة شركة الامتياز)، والنقص يبقى نزاعًا مسجّلًا على الطلب.
+   * امتياز: يدخل رصيد الفرع بسعر الفاتورة (تكلفة شركة الامتياز). وإن سجّل الفرع سعرًا أقل (خصم على الفاتورة)
+   * يُنشأ إشعار دائن بالفرق يُرحَّل فورًا أو يعتمده المالية حسب إعداد «سعر الاستلام»، ويُعاد تقييم المخزون بالسعر الجديد.
    */
-  async receive(a: Actor, id: string, v: { lines: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string }[] }) {
+  async receive(
+    a: Actor, id: string,
+    v: { lines: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string; unitPrice?: string; priceReason?: string }[] },
+  ) {
     const pre = await this.load(a, id, 'branch');
     if (pre.status !== 'ISSUED') throw new ConflictException('الطلب ليس بانتظار الاستلام');
+    const rp = (await this.flow(a.companyId)).receivePrice;
     await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "SupplyRequest" WHERE id = ${id}::uuid FOR UPDATE`;
       if (locked?.status !== 'ISSUED') throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
@@ -451,6 +514,8 @@ export class SupplyService {
       const base = { companyId: r.companyId, refType: 'SUPPLY', refId: r.id, userId: a.userId ?? null };
       const jl: JLine[] = [];
       const shortages: { lineId: string; itemId: string; quantity: Fx; net: number }[] = [];
+      // خصم السعر عند الاستلام (امتياز): فرق سعر الفاتورة عن السعر المسجّل × الكمية المستلمة
+      const priceNotes: { lineId: string; itemId: string; quantity: Fx; net: number; status: 'APPROVED' | 'PENDING'; reason: string }[] = [];
       const now = new Date();
       for (const l of r.lines) {
         const issued = Fx.of(l.issuedQty ?? 0);
@@ -467,6 +532,24 @@ export class SupplyService {
         const expiry = given?.expiryDate ? new Date(`${given.expiryDate.slice(0, 10)}T00:00:00Z`)
           : sentLot ? new Date(`${sentLot}T00:00:00Z`)
             : shelf ? new Date(now.getTime() + shelf * 86400_000) : null;
+        // سعر الاستلام: ما كتبه الفرع إن اختلف عن سعر الفاتورة (للامتياز فقط؛ الفرع المملوك يستلم بتكلفة المستودع)
+        let newPrice: Fx | null = null;
+        if (franchise && got.isPos() && given?.unitPrice != null && given.unitPrice !== '') {
+          const p = Fx.of(given.unitPrice);
+          const list = Fx.of(l.unitPrice ?? 0);
+          if (p.isNeg()) throw new BadRequestException('سعر الاستلام لا يكون سالبًا');
+          if (p.toFixed(6) !== list.toFixed(6)) {
+            if (p.cmp(list) > 0) throw new BadRequestException('سعر الاستلام لا يتجاوز سعر فاتورة التوريد؛ يُصحَّح سعر الفاتورة من المبيعات');
+            const decision = receivePriceDecision(rp, Number(list.toFixed(6)), Number(p.toFixed(6)));
+            if (!decision) throw new BadRequestException('تعديل السعر عند الاستلام غير مفعّل في إعدادات التوريد؛ استلم بسعر الفاتورة');
+            if (!given.priceReason?.trim()) throw new BadRequestException('اكتب سبب اختلاف السعر لكل صنف استُلم بسعر مختلف (مثل: خصم على الفاتورة)');
+            newPrice = p;
+            priceNotes.push({
+              lineId: l.id, itemId: l.itemId, quantity: got, net: list.sub(p).mul(got).round(),
+              status: decision === 'APPLIED' ? 'APPROVED' : 'PENDING', reason: given.priceReason.trim(),
+            });
+          }
+        }
         if (got.isPos()) {
           const amount = franchise ? share(l.lineAmount) : share(l.issuedValue);
           const p = (await move(
@@ -487,7 +570,10 @@ export class SupplyService {
         }
         await tx.supplyRequestLine.update({
           where: { id: l.id },
-          data: { receivedQty: got.toFixed(4), shortReason: short ? given!.shortReason!.trim() : null, expiryDate: expiry },
+          data: {
+            receivedQty: got.toFixed(4), shortReason: short ? given!.shortReason!.trim() : null, expiryDate: expiry,
+            receivedUnitPrice: newPrice ? newPrice.toFixed(6) : null, priceReason: newPrice ? given!.priceReason!.trim() : null,
+          },
         });
       }
       if (!franchise) {
@@ -497,6 +583,13 @@ export class SupplyService {
       if (franchise && shortages.length) {
         const why = [...new Set(v.lines.filter((x) => shortages.some((s) => s.lineId === x.lineId)).map((x) => x.shortReason?.trim()).filter(Boolean))].join('، ');
         await createCreditNote(tx, r, { source: 'SHORTAGE', reason: `نقص في الاستلام${why ? `: ${why}` : ''}`, lines: shortages, userId: a.userId ?? null });
+      }
+      // خصم السعر: فوري (APPROVED) يُرحَّل ويخفّض قيمة المخزون، والمعلّق ينتظر المالية ويدخل المخزون بسعر الفاتورة حتى يُعتمد
+      for (const status of ['APPROVED', 'PENDING'] as const) {
+        const rows = priceNotes.filter((n) => n.status === status);
+        if (!rows.length) continue;
+        const why = [...new Set(rows.map((n) => n.reason))].join('، ');
+        await createCreditNote(tx, r, { source: 'PRICE', status, reason: `خصم على الفاتورة عند الاستلام: ${why}`, lines: rows, userId: a.userId ?? null });
       }
       await tx.supplyRequest.update({ where: { id }, data: { status: 'RECEIVED', receivedAt: now, receivedById: a.userId ?? null } });
     }, TX);

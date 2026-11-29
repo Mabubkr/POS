@@ -211,4 +211,54 @@ describe('المشتريات النقدية والإشعار الدائن', () =
     const list = await call('GET', `/admin/supply/credit-notes?requestId=${id}`, undefined, O);
     assert.equal(list.j.length, 1);
   });
+
+  const receivePriced = (id: string, line: string, extra: Record<string, unknown>) =>
+    call('POST', `/sync/supply/requests/${id}/receive`, { userId: f.ownerId, lines: [{ lineId: line, receivedQty: '100', ...extra }] }, franchiseDevice);
+
+  it('سعر الاستلام (امتياز) فوري: خصم الفاتورة يصير إشعارًا دائنًا ويخفّض تكلفة المخزون، ولا يتجاوز سعر الفاتورة ولا بلا سبب', async () => {
+    await flow({ receivePrice: { mode: 'DIRECT', tolerancePct: 0 } });
+    const r = await issued();
+    const v0 = await level(cups, franchiseBranch);
+    assert.equal((await receivePriced(r.id, r.line, { unitPrice: '35', priceReason: 'خطأ' })).s, 400, 'أعلى من الفاتورة');
+    assert.equal((await receivePriced(r.id, r.line, { unitPrice: '27' })).s, 400, 'بلا سبب');
+    const ok = await receivePriced(r.id, r.line, { unitPrice: '27', priceReason: 'خصم على الفاتورة' });
+    assert.equal(ok.s, 200, JSON.stringify(ok.j));
+    const [n] = ok.j.creditNotes;
+    assert.deepEqual([n.source, n.status, n.netAmount, n.totalAmount], ['PRICE', 'APPROVED', 300, 345]);
+    assert.match(n.reason, /خصم على الفاتورة/);
+    assert.equal(await account(n.id, '1200'), -345);
+    const v1 = await level(cups, franchiseBranch);
+    assert.deepEqual([v1.qty - v0.qty, v1.value - v0.value], [100, 3000 - 300], 'يدخل بالفاتورة ثم يُخفَّض بالخصم');
+    assert.equal(Number(ok.j.lines[0].receivedUnitPrice), 27);
+    assert.equal(ok.j.lines[0].priceReason, 'خصم على الفاتورة');
+  });
+
+  it('سعر الاستلام بالاعتماد وبالتسامح وبالإيقاف', async () => {
+    await flow({ receivePrice: { mode: 'APPROVAL', tolerancePct: 0 } });
+    let r = await issued();
+    const v0 = await level(cups, franchiseBranch);
+    const pend = await receivePriced(r.id, r.line, { unitPrice: '27', priceReason: 'خصم الكمية' });
+    assert.equal(pend.s, 200, JSON.stringify(pend.j));
+    const [pn] = pend.j.creditNotes;
+    assert.deepEqual([pn.source, pn.status], ['PRICE', 'PENDING']);
+    assert.equal((await level(cups, franchiseBranch)).value - v0.value, 3000, 'يدخل بسعر الفاتورة حتى يُعتمد');
+    assert.equal(await account(pn.id, '1200'), 0);
+    const ok = await call('POST', `/admin/supply/credit-notes/${pn.id}/decide`, { approve: true }, O);
+    assert.equal(ok.s, 201, JSON.stringify(ok.j));
+    assert.equal((await level(cups, franchiseBranch)).value - v0.value, 2700, 'يُخفَّض عند الاعتماد');
+
+    await flow({ receivePrice: { mode: 'APPROVAL', tolerancePct: 10 } });
+    r = await issued();
+    assert.equal((await receivePriced(r.id, r.line, { unitPrice: '27', priceReason: 'خصم' })).j.creditNotes[0].status, 'APPROVED', '10% ضمن التسامح');
+    r = await issued();
+    assert.equal((await receivePriced(r.id, r.line, { unitPrice: '20', priceReason: 'خصم كبير' })).j.creditNotes[0].status, 'PENDING', '33% فوق التسامح');
+
+    await flow({ receivePrice: { mode: 'OFF', tolerancePct: 0 } });
+    r = await issued();
+    assert.equal((await receivePriced(r.id, r.line, { unitPrice: '27', priceReason: 'خصم' })).s, 400, 'التعديل مقفول');
+    const plain = await receivePriced(r.id, r.line, {});
+    assert.equal(plain.s, 200);
+    assert.equal(plain.j.creditNotes.length, 0);
+    await flow({ receivePrice: { mode: 'APPROVAL', tolerancePct: 0 } });
+  });
 });

@@ -171,6 +171,44 @@ function ParTab() {
   const set = (id: string, p: Partial<ParRow>) => { setSaved(false); setRows(rows.map((r) => (r.id === id ? { ...r, ...p } : r))); };
   const num = (v: string) => v.replace(/[^\d.]/g, '');
 
+  // ضبط جماعي: يُطبَّق على فروع مختارة بدل الدخول إلى كل فرع
+  const [targets, setTargets] = useState<string[]>([]);
+  const [overwrite, setOverwrite] = useState(false);
+  const [fillMin, setFillMin] = useState('');
+  const [fillMax, setFillMax] = useState('');
+  const [minDays, setMinDays] = useState('2');
+  const [maxDays, setMaxDays] = useState('5');
+  const [note, setNote] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const others = branches.filter((b) => b.id !== branchId);
+  const toggle = (id: string) => setTargets((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
+  const filled = rows.filter((r) => r.minQty && r.maxQty);
+  const reload = () => api<ParRow[]>(`/admin/supply/par-levels/${branchId}`).then(setRows);
+
+  /** يملأ الأصناف التي لا مستوى لها في الشاشة بقيمة واحدة (يبقى الحفظ بيد المستخدم) */
+  const fillEmpty = () => {
+    if (!fillMin || !fillMax || Number(fillMax) < Number(fillMin)) { setError('اكتب حدًا أدنى وحدًا أعلى لا يقل عن الأدنى'); return; }
+    setError(null); setSaved(false);
+    setRows(rows.map((r) => (r.minQty && r.maxQty ? r : { ...r, minQty: fillMin, maxQty: fillMax })));
+  };
+  const run = async (fn: () => Promise<string>) => {
+    setError(null); setNote(null); setWorking(true);
+    try { setNote(await fn()); await reload(); } catch (e) { setError((e as Error).message); } finally { setWorking(false); }
+  };
+  const copyTo = () => run(async () => {
+    const r = await post<{ branches: number; written: number }>('/admin/supply/par-levels/bulk', {
+      branchIds: targets, overwrite,
+      rows: filled.map((x) => ({ itemId: x.id, minQty: x.minQty, maxQty: x.maxQty })),
+    });
+    return `نُسخ ${filled.length} صنف إلى ${r.branches} فرع (${r.written} مستوى جديدًا أو محدَّثًا)`;
+  });
+  const fromUsage = () => run(async () => {
+    const r = await post<{ branches: number; written: number; noUse: number }>('/admin/supply/par-levels/auto', {
+      branchIds: targets, overwrite, minDays: Number(minDays), maxDays: Number(maxDays),
+    });
+    return `حُسبت المستويات لـ ${r.branches} فرع (${r.written} مستوى). ${r.noUse} صنف بلا استهلاك في آخر 28 يومًا تُرك كما هو`;
+  });
+
   return (
     <div className="card">
       <div className="row-2">
@@ -208,6 +246,47 @@ function ParTab() {
         }}>حفظ المستويات</button>
         {saved && <span className="muted small">حُفظ ✓</span>}
       </div>
+
+      <hr />
+      <h3>ضبط جماعي (بدل فرع فرع)</h3>
+      <p className="muted small">
+        الخطوة 1: املأ هذا الفرع (يدويًا، أو قيمة واحدة للفارغ، ثم «حفظ»). الخطوة 2: اختر فروعًا أخرى وطبّق عليها دفعة واحدة، أو دع النظام يحسب لكل فرع حسب استهلاكه الفعلي.
+      </p>
+      <div className="row-inline">
+        <span className="small">قيمة واحدة للأصناف الفارغة:</span>
+        <input dir="ltr" className="narrow" inputMode="decimal" placeholder="أدنى" aria-label="أدنى للفارغ" value={fillMin} onChange={(e) => setFillMin(num(e.target.value))} />
+        <input dir="ltr" className="narrow" inputMode="decimal" placeholder="أعلى" aria-label="أعلى للفارغ" value={fillMax} onChange={(e) => setFillMax(num(e.target.value))} />
+        <button className="btn" onClick={fillEmpty}>املأ الفارغ</button>
+      </div>
+      <fieldset className="row-inline" style={{ border: 0, padding: 0, flexWrap: 'wrap' }}>
+        <legend className="small">طبّق على الفروع:</legend>
+        {others.map((b) => (
+          <label key={b.id} className="small nowrap">
+            <input type="checkbox" checked={targets.includes(b.id)} onChange={() => toggle(b.id)} /> {b.name}
+          </label>
+        ))}
+        {others.length > 1 && (
+          <button className="btn" type="button" onClick={() => setTargets(targets.length === others.length ? [] : others.map((b) => b.id))}>
+            {targets.length === others.length ? 'إلغاء الكل' : 'اختيار الكل'}
+          </button>
+        )}
+        {!others.length && <span className="muted small">لا فروع أخرى</span>}
+      </fieldset>
+      <label className="small"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} /> استبدال ما ضُبط يدويًا في تلك الفروع (وإلا يُملأ الفراغ فقط)</label>
+      <div className="row-inline">
+        <button className="btn" disabled={working || !targets.length || !filled.length} onClick={copyTo}>
+          نسخ مستويات هذا الفرع ({filled.length} صنف) إلى {targets.length} فرع
+        </button>
+      </div>
+      <div className="row-inline">
+        <span className="small">أو احسبها من الاستهلاك: الأدنى =</span>
+        <input dir="ltr" className="narrow" inputMode="decimal" aria-label="أيام الحد الأدنى" value={minDays} onChange={(e) => setMinDays(num(e.target.value))} />
+        <span className="small">يوم، الأعلى =</span>
+        <input dir="ltr" className="narrow" inputMode="decimal" aria-label="أيام الحد الأعلى" value={maxDays} onChange={(e) => setMaxDays(num(e.target.value))} />
+        <span className="small">يوم من استهلاك كل فرع</span>
+        <button className="btn" disabled={working || !targets.length} onClick={fromUsage}>احسب وطبّق على {targets.length} فرع</button>
+      </div>
+      {note && <p className="small" role="status">{note}</p>}
     </div>
   );
 }

@@ -180,7 +180,7 @@ function NewRequest({ stores, onClose, onDone }: { stores: Branch[]; onClose: ()
 /** تفاصيل الطلب والإجراء المتاح في مرحلته */
 function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: string) => boolean; onClose: () => void; onChanged: () => void }) {
   const [r, setR] = useState<SupplyRequest | null>(null);
-  const [vals, setVals] = useState<Record<string, { qty: string; reason: string; expiry: string }>>({});
+  const [vals, setVals] = useState<Record<string, { qty: string; reason: string; expiry: string; price: string; priceReason: string }>>({});
   const [handedTo, setHandedTo] = useState('');
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +190,8 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
     setR(x);
     const base = (l: SupplyLine) =>
       x.status === 'ISSUED' ? l.issuedQty : x.status === 'APPROVED' ? (l.approvedQty ?? l.requestedQty) : (l.approvedQty ?? l.requestedQty);
-    setVals(Object.fromEntries(x.lines.map((l) => [l.id, { qty: String(Number(base(l) ?? 0)), reason: '', expiry: '' }])));
+    // السعر بالريال للوحدة الأساسية (فرع امتياز): يبدأ بسعر الفاتورة، وتغييره يستلزم سببًا
+    setVals(Object.fromEntries(x.lines.map((l) => [l.id, { qty: String(Number(base(l) ?? 0)), reason: '', expiry: '', price: l.unitPrice ? String(Number(l.unitPrice) / 100) : '', priceReason: '' }])));
   };
   useEffect(() => { api<SupplyRequest>(`/admin/supply/requests/${id}`).then(fill).catch((e) => setError((e as Error).message)); }, [id]);
 
@@ -216,8 +217,14 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
   const editable = editQty || issuing || receiving;
   const qtyHead = editQty ? 'المعتمد' : issuing ? 'المصروف' : receiving ? 'المستلم' : '';
   const lines = (key: 'approvedQty' | 'issuedQty' | 'receivedQty') => r.lines.map((l) => ({ lineId: l.id, [key]: vals[l.id]?.qty || '0' }));
-  const set = (lineId: string, p: Partial<{ qty: string; reason: string; expiry: string }>) => setVals({ ...vals, [lineId]: { ...vals[lineId], ...p } });
+  const set = (lineId: string, p: Partial<{ qty: string; reason: string; expiry: string; price: string; priceReason: string }>) => setVals({ ...vals, [lineId]: { ...vals[lineId], ...p } });
   const franchise = !!r.franchiseeId;
+  // تسجيل سعر الاستلام بعد الخصم: لفرع الامتياز فقط، ومع تفعيله في إعدادات التوريد
+  const pricing = receiving && franchise && !!r.receivePrice && r.receivePrice.mode !== 'OFF';
+  const priceChanged = (l: SupplyLine) => {
+    const p = Number(vals[l.id]?.price);
+    return l.unitPrice != null && vals[l.id]?.price !== '' && Math.abs(p * 100 - Number(l.unitPrice)) > 1e-6;
+  };
 
   const steps: { label: string; on: boolean; at: string | null; by: string | null }[] = [
     { label: 'أُرسل', on: true, at: r.submittedAt, by: r.createdBy },
@@ -241,7 +248,11 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
         {issuing && <button className="btn primary" disabled={busy} onClick={() => confirm(franchise ? 'صرف الطلب وإصدار فاتورة التوريد؟' : 'صرف الطلب من المستودع؟') && act('issue', { lines: lines('issuedQty'), handedTo })}>صرف{franchise ? ' وإصدار الفاتورة' : ''}</button>}
         {receiving && (
           <button className="btn primary" disabled={busy} onClick={() => act('receive', {
-            lines: r.lines.map((l) => ({ lineId: l.id, receivedQty: vals[l.id]?.qty || '0', shortReason: vals[l.id]?.reason || undefined, expiryDate: vals[l.id]?.expiry || undefined })),
+            lines: r.lines.map((l) => ({
+              lineId: l.id, receivedQty: vals[l.id]?.qty || '0', shortReason: vals[l.id]?.reason || undefined, expiryDate: vals[l.id]?.expiry || undefined,
+              // للخادم: هللة لكل وحدة أساسية
+              ...(pricing && priceChanged(l) ? { unitPrice: String(Math.round(Number(vals[l.id].price) * 1e8) / 1e6), priceReason: vals[l.id]?.priceReason || undefined } : {}),
+            })),
           })}>تأكيد الاستلام</button>
         )}
       </>}>
@@ -271,6 +282,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
               {franchise && <th>السعر</th>}
               {editable && <th>{qtyHead}</th>}
               {receiving && <><th>سبب النقص</th><th>الصلاحية</th></>}
+              {pricing && <th>سعر الاستلام (ر.س / وحدة)</th>}
             </tr>
           </thead>
           <tbody>
@@ -291,7 +303,8 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
                       </div>
                     ) : null}
                   </td>
-                  {!receiving && <td className="small">{p(l.receivedQty)}{l.shortReason && <div className="neg">{l.shortReason}</div>}</td>}
+                  {!receiving && <td className="small">{p(l.receivedQty)}{l.shortReason && <div className="neg">{l.shortReason}</div>}
+                    {l.receivedUnitPrice && <div className="muted">سعر الاستلام {(Number(l.receivedUnitPrice) / 100).toFixed(4)} / {l.baseUnit}{l.priceReason ? ` · ${l.priceReason}` : ''}</div>}</td>}
                   {franchise && <td className="small">{l.unitPrice ? `${(Number(l.unitPrice) / 100).toFixed(4)} / ${l.baseUnit}` : '—'}{l.lineAmount ? <div>{sar(l.lineAmount)}</div> : null}</td>}
                   {editable && (
                     <td className="nowrap">
@@ -304,6 +317,16 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
                       <td><input aria-label={`سبب النقص ${l.name}`} disabled={!short} placeholder={short ? 'مطلوب' : ''} value={v?.reason ?? ''} onChange={(e) => set(l.id, { reason: e.target.value })} /></td>
                       <td><input type="date" aria-label={`صلاحية ${l.name}`} value={v?.expiry ?? ''} onChange={(e) => set(l.id, { expiry: e.target.value })} /></td>
                     </>
+                  )}
+                  {pricing && (
+                    <td className="nowrap">
+                      <input dir="ltr" className="narrow" inputMode="decimal" aria-label={`سعر الاستلام ${l.name}`} value={v?.price ?? ''}
+                        onChange={(e) => set(l.id, { price: e.target.value.replace(/[^\d.]/g, '') })} />
+                      {priceChanged(l) && (
+                        <input aria-label={`سبب اختلاف السعر ${l.name}`} placeholder="سبب الخصم (مطلوب)" value={v?.priceReason ?? ''}
+                          onChange={(e) => set(l.id, { priceReason: e.target.value })} />
+                      )}
+                    </td>
                   )}
                 </tr>
               );
@@ -341,7 +364,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
 }
 
 
-const SOURCE: Record<string, string> = { SHORTAGE: 'نقص في الاستلام', MANUAL: 'تخفيض سعر / تسوية' };
+const SOURCE: Record<string, string> = { SHORTAGE: 'نقص في الاستلام', MANUAL: 'تخفيض سعر / تسوية', PRICE: 'خصم سعر عند الاستلام' };
 
 /** الإشعارات الدائنة على فاتورة التوريد: ما خُصم أو ينتظر، وإشعار يدوي جديد */
 function CreditNotes({ r, can, onChanged }: { r: SupplyRequest; can: (p: string) => boolean; onChanged: () => Promise<void> }) {

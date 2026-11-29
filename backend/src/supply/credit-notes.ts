@@ -23,13 +23,14 @@ function statusFor(f: SupplyFlow['franchiseShort'], source: 'SHORTAGE' | 'MANUAL
  * يُرحَّل فورًا إن سمح الإعداد، وإلا ينتظر اعتماد المالية. null = لا إشعار (الإعداد OFF لنقص الاستلام).
  */
 export async function createCreditNote(
-  tx: Tx, r: Req, v: { source: 'SHORTAGE' | 'MANUAL'; reason: string; lines: NoteLine[]; userId: string | null },
+  tx: Tx, r: Req, v: { source: 'SHORTAGE' | 'MANUAL' | 'PRICE'; reason: string; lines: NoteLine[]; userId: string | null; status?: 'APPROVED' | 'PENDING' },
 ) {
   const lines = v.lines.filter((l) => l.net > 0);
   const net = lines.reduce((s, l) => s + l.net, 0);
   if (!net) return null;
   const company = await tx.company.findUniqueOrThrow({ where: { id: r.companyId }, select: { supplyFlow: true } });
-  const status = statusFor(flowOf(company.supplyFlow).franchiseShort, v.source, r.netAmount, net);
+  // خصم السعر عند الاستلام يقرر حالته إعداد «سعر الاستلام»، لا إعداد نقص الاستلام
+  const status = v.status ?? statusFor(flowOf(company.supplyFlow).franchiseShort, v.source === 'PRICE' ? 'MANUAL' : v.source, r.netAmount, net);
   if (!status) return null;
   const vat = Math.round((net * r.taxRateBp) / 10000);
   const note = await tx.supplyCreditNote.create({
@@ -50,7 +51,8 @@ export async function createCreditNote(
  */
 async function postCreditNote(tx: Tx, noteId: string, r: Req) {
   const n = await tx.supplyCreditNote.findUniqueOrThrow({ where: { id: noteId }, include: { lines: true } });
-  if (n.source === 'MANUAL') {
+  // تخفيض السعر (يدوي أو عند الاستلام) يخفّض قيمة المخزون؛ النقص لا يمسّه لأنه لم يدخل الرصيد أصلًا
+  if (n.source !== 'SHORTAGE') {
     for (const l of n.lines) {
       await revalue(tx, { companyId: r.companyId, branchId: r.branchId, itemId: l.itemId, type: 'COST_VARIANCE', refType: 'SUPPLY_CREDIT', refId: n.id, refLineId: l.lineId, note: n.number }, -l.netAmount);
     }

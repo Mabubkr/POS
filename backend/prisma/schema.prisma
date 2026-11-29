@@ -1934,6 +1934,9 @@ model SupplyRequestLine {
   // الدفعات المصروفة من المستودع بالأقرب انتهاءً: [{expiryDate, qty}]
   issueLots    Json?
   expiryDate   DateTime? @db.Date
+  /// سعر الوحدة الأساسية الذي سجّله فرع الامتياز عند الاستلام (بعد خصم الفاتورة)، إن اختلف عن سعر الفاتورة
+  receivedUnitPrice Decimal? @db.Decimal(24, 6)
+  priceReason  String?
 
   request      SupplyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
@@ -2166,7 +2169,7 @@ model SupplyCreditNote {
   companyId    String    @db.Uuid
   requestId    String    @db.Uuid
   number       String    // CN-000001
-  source       String    // SHORTAGE | MANUAL
+  source       String    // SHORTAGE | MANUAL | PRICE (خصم سعر سجّله الفرع عند الاستلام)
   status       String    // PENDING | APPROVED (مُرحَّل) | REJECTED
   reason       String
   taxRateBp    Int

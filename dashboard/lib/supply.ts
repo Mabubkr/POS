@@ -42,6 +42,7 @@ export interface SupplyLine {
   id: string; itemId: string; name: string; baseUnit: string; storageUnit: string | null; storageFactor: string; shelfLifeDays: number | null;
   suggestedQty: string | null; requestedQty: string; approvedQty: string | null; issuedQty: string | null; receivedQty: string | null;
   unitPrice: string | null; issuedValue: number; lineAmount: number; shortReason: string | null; expiryDate: string | null;
+  receivedUnitPrice?: string | null; priceReason?: string | null;
   /** قائمة التجهيز بالأقرب انتهاءً (قبل الصرف) والدفعات المصروفة فعلًا */
   pickLots?: Lot[] | null; issueLots?: Lot[] | null;
 }
@@ -52,6 +53,8 @@ export interface SupplyRequest extends Omit<SupplyRow, 'lines'> {
   note: string | null; rejectReason: string | null; handedTo: string | null; invoiceNumber: string | null;
   taxRateBp: number; netAmount: number; vatAmount: number;
   stages: { review: boolean; approve: boolean };
+  /** إعداد سعر الاستلام: هل يسجّل فرع الامتياز سعرًا بعد الخصم، ومتى يحتاج اعتمادًا */
+  receivePrice?: { mode: 'OFF' | 'DIRECT' | 'APPROVAL'; tolerancePct: number };
   createdBy: string | null; reviewedBy: string | null; approvedBy: string | null; issuedBy: string | null; receivedBy: string | null;
   reviewedAt: string | null; approvedAt: string | null; issuedAt: string | null; receivedAt: string | null;
   lines: SupplyLine[];
