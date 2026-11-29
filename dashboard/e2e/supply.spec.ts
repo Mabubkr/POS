@@ -39,7 +39,9 @@ test.describe('التوريد للفروع', () => {
     await dialog.getByRole('textbox', { name: /^سبب النقص / }).first().fill('عبوة تالفة');
     await dialog.getByRole('button', { name: 'تأكيد الاستلام' }).click();
     await expect(dialog.locator('.badge').filter({ hasText: 'مستلم' })).toBeVisible();
-    await expect(dialog.getByText('عبوة تالفة')).toBeVisible();
+    // سبب النقص على السطر نفسه (تطابق كامل)، ويُنشأ إشعار دائن لفاتورة الامتياز بنفس السبب
+    await expect(dialog.getByText('عبوة تالفة', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('نقص في الاستلام: عبوة تالفة')).toBeVisible();
   });
 
   test('طلب جديد بالكميات المقترحة، والإعدادات تعرض مستويات الفرع', async ({ page }) => {
