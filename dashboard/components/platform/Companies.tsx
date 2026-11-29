@@ -480,6 +480,19 @@ function DataBox({ company, onDeleted }: { company: { id: string; name: string; 
     try {
       await ppost(`/companies/${company.id}/purge-demo`, { confirmName });
       setConfirmName(null);
+      // يجري الحذف في الخلفية: نتابع حالته بدل انتظار طلب طويل ينقطع
+      setNote('جارٍ حذف بيانات المنشأة في الخلفية… قد يستغرق دقيقة أو أكثر، يمكنك البقاء في الصفحة.');
+      const started = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 3000));
+        let s: { state: 'running' | 'done' | 'failed' | 'none'; error?: string };
+        try { s = await papi(`/companies/${company.id}/purge-status`); } catch { if (Date.now() - started > 600_000) throw new Error('تعذّرت متابعة الحذف، حدّث الصفحة وتحقق من القائمة'); continue; }
+        if (s.state === 'done') break;
+        if (s.state === 'failed') throw new Error(s.error ?? 'فشل الحذف');
+        if (s.state === 'none') throw new Error('لم يكتمل الحذف، أعد المحاولة');
+        if (Date.now() - started > 600_000) throw new Error('الحذف ما زال جاريًا، حدّث الصفحة بعد قليل وتحقق من القائمة');
+      }
+      setNote(null);
       await onDeleted();
     } catch (e) {
       setError((e as Error).message);

@@ -87,11 +87,38 @@ export class CompanyDataController {
     if (!c) throw new NotFoundException();
     if (!c.isDemo) throw new BadRequestException('الحذف متاح للشركات التجريبية فقط — هذه منشأة مشتركة');
     if (dto.confirmName.trim() !== c.name.trim()) throw new BadRequestException('اسم المنشأة غير مطابق — اكتبه كما هو للتأكيد');
-    const r = await purgeDemo(this.prisma, id, p.name);
-    new Logger('Demo').log(`demo company ${c.name} (${id}) purged by ${p.name}: ${r.rows} rows`);
-    return { ...r, name: c.name };
+    // الحذف يطول على قاعدة بعيدة (فحص المفاتيح الأجنبية)، فيجري في الخلفية بدل طلب معلّق ينقطع على الوسيط
+    if (PURGES.get(id)?.state === 'running') return { started: false, state: 'running' as const, name: c.name };
+    const log = new Logger('Demo');
+    PURGES.set(id, { state: 'running', at: Date.now() });
+    purgeDemo(this.prisma, id, p.name)
+      .then((r) => {
+        PURGES.set(id, { state: 'done', at: Date.now() });
+        log.log(`demo company ${c.name} (${id}) purged by ${p.name}: ${r.rows} rows`);
+      })
+      .catch((e: Error) => {
+        PURGES.set(id, { state: 'failed', at: Date.now(), error: e.message });
+        log.error(`purge ${id} failed: ${e.message}`);
+      });
+    return { started: true, state: 'running' as const, name: c.name };
+  }
+
+  /** حالة الحذف الجاري: تنتهي بـ done حين تختفي المنشأة، أو failed مع السبب */
+  @UseGuards(PlatformGuard)
+  @PlatformRoles('OWNER', 'MANAGER')
+  @Get('companies/:id/purge-status')
+  async purgeStatus(@Param('id', ParseUUIDPipe) id: string) {
+    const s = PURGES.get(id);
+    if (s?.state === 'running') return { state: 'running' as const, seconds: Math.round((Date.now() - s.at) / 1000) };
+    const exists = await this.prisma.company.count({ where: { id } });
+    if (!exists) return { state: 'done' as const };
+    if (s?.state === 'failed') return { state: 'failed' as const, error: s.error };
+    return { state: 'none' as const };
   }
 }
+
+/** حالة عمليات الحذف في ذاكرة الخادم (يكفي: عند إعادة التشغيل تُلغى المعاملة كاملة ويعيد المستخدم المحاولة) */
+const PURGES = new Map<string, { state: 'running' | 'done' | 'failed'; at: number; error?: string }>();
 
 /**
  * تنظيف تلقائي: الشركات التجريبية التي انتهت فترتها منذ أكثر من DEMO_PURGE_DAYS يومًا (افتراضيًا 30)
