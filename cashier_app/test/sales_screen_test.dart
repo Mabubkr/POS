@@ -218,25 +218,12 @@ void main() {
     expect(db.held, isEmpty);
   });
 
-  testWidgets('مسح الطلب: يطلب تأكيدًا، والإلغاء يُبقي السلة، والتأكيد يفرغها دون حفظ طلب', (tester) async {
-    final db = await openSales(tester);
+  testWidgets('لا يوجد زر لمسح الطلب كاملًا: الكاشير يعلّق أو يحذف أصنافًا، فلا طلب يختفي بلا أثر', (tester) async {
+    await openSales(tester);
     await tapProduct(tester, 'إسبريسو');
-    final before = totalShown(tester);
-    expect(before, isNot('0.00 ر.س'));
-
-    await tester.tap(find.byTooltip('مسح الطلب'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('إلغاء')));
-    await tester.pumpAndSettle();
-    expect(totalShown(tester), before, reason: 'الإلغاء لا يمسح');
-
-    await tester.tap(find.byTooltip('مسح الطلب'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('مسح الطلب')));
-    await tester.pumpAndSettle();
-    expect(totalShown(tester), '0.00 ر.س');
-    expect(db.orders, isEmpty);
-    expect(db.held, isEmpty, reason: 'المسح ليس تعليقًا');
+    expect(find.byTooltip('مسح الطلب'), findsNothing);
+    expect(find.byIcon(Icons.delete_sweep_outlined), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'تعليق'), findsOneWidget);
   });
 
   testWidgets('خصم 10% بصلاحية الكاشير: الإجمالي ينقص والطلب يحمل الخصم ومن وافق', (tester) async {

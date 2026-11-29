@@ -212,6 +212,18 @@ describe('المشتريات النقدية والإشعار الدائن', () =
     assert.equal(list.j.length, 1);
   });
 
+  it('إشعاران دائنان متزامنان على السطر نفسه: ينجح واحد فقط ولا يتجاوز المجموع قيمة السطر', async () => {
+    const { id, line } = await issued();
+    assert.equal((await call('POST', `/sync/supply/requests/${id}/receive`, { userId: f.ownerId, lines: [] }, franchiseDevice)).s, 200);
+    const mk = () => call('POST', `/admin/supply/requests/${id}/credit-notes`, { reason: 'تزامن', lines: [{ lineId: line, amount: 2000 }] }, O);
+    const rs = await Promise.all([mk(), mk(), mk()]);
+    const ok = rs.filter((r) => r.s === 201).length;
+    assert.equal(ok, 1, rs.map((r) => r.s).join(','));
+    assert.ok(rs.every((r) => r.s === 201 || r.s === 400));
+    const list = await call('GET', `/admin/supply/credit-notes?requestId=${id}`, undefined, O);
+    assert.equal(list.j.length, 1);
+  });
+
   const receivePriced = (id: string, line: string, extra: Record<string, unknown>) =>
     call('POST', `/sync/supply/requests/${id}/receive`, { userId: f.ownerId, lines: [{ lineId: line, receivedQty: '100', ...extra }] }, franchiseDevice);
 

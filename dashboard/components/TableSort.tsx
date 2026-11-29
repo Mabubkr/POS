@@ -7,6 +7,7 @@ import { useEffect } from 'react';
  * والجداول الزمنية تبدأ بالأحدث في الأعلى ما لم يفرزها المستخدم.
  * يعمل على الصفوف الظاهرة فقط (الصفحة الحالية)، ويُبقي صفوف الإجمالي أسفل الجدول.
  * يُستثنى جدول فيه حقول إدخال أو صفوف مدمجة، أو عليه class="no-sort".
+ * data-keep-order على الجدول (أو حاويته) يُبقي ترتيب الخادم افتراضيًا (مثل الصلاحية: الأقرب انتهاءً أولًا، وكشف الحساب التراكمي بالتسلسل) مع بقاء الفرز بالنقر.
  */
 
 type Dir = 'asc' | 'desc';
@@ -152,6 +153,7 @@ export default function TableSort() {
     const autoDefault = (t: HTMLTableElement) => {
       const st = states.get(t);
       if (!st || st.touched || st.applying) return;
+      if (t.closest('[data-keep-order]')) return;
       const c = dateColumn(t);
       if (c < 0) return;
       st.col = c; st.dir = 'desc';

@@ -67,7 +67,7 @@ export default function ExpiryPage() {
         </section>
       )}
       <div className="card">
-        <table>
+        <table data-keep-order>
           <thead><tr><th>الصنف</th><th>تاريخ الانتهاء</th><th>المتبقي</th><th>الكمية</th><th>القيمة</th></tr></thead>
           <tbody>
             {(rep?.rows ?? []).map((r) => (

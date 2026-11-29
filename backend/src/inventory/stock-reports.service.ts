@@ -1,23 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { dateOnly, dayBounds } from '../org/business-day';
 
 /** تقارير المخزون التحليلية: حركة الخامات، فروقات الجرد، تحت حد إعادة الطلب، الهدر، الأصناف الراكدة */
 
 const DAY = 86400_000;
+/** لحظة مطلقة تُقارَن بأعمدة timestamp (مخزَّنة UTC) بلا تأثر بمنطقة جلسة قاعدة البيانات */
+const ts = (d: Date) => Prisma.sql`(${d.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 const n = (v: unknown) => Number(v ?? 0);
 const money = (v: unknown) => Math.round(n(v));
-
-/** نطاق التاريخ: من أول اليوم إلى نهاية آخر يوم (شاملًا) */
-function range(from: string, to: string) {
-  const a = new Date(from);
-  const b = new Date(new Date(to).getTime() + DAY);
-  return { a, b };
-}
 
 @Injectable()
 export class StockReportsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** نطاق الفترة بالوقت الفعلي: من بداية يوم العمل الأول (حسب إعداد المنشأة، 4:00 ص افتراضيًا) إلى بداية ما بعد آخر يوم، لا بأيام UTC */
+  private async bounds(companyId: string, from: string, to: string) {
+    const co = await this.prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { dayCutoffMinutes: true } });
+    return { a: dayBounds(dateOnly(from), co.dayCutoffMinutes).start, b: dayBounds(dateOnly(to), co.dayCutoffMinutes).end };
+  }
 
   private branchSql(branchIds?: string[]) {
     return branchIds ? Prisma.sql`AND m."branchId" = ANY(${branchIds}::uuid[])` : Prisma.empty;
@@ -28,13 +30,13 @@ export class StockReportsService {
    * الرصيدان من آخر حركة قبل/داخل المدة (qtyAfter)، فيُجمعان عبر الفروع المطلوبة.
    */
   async movementSummary(companyId: string, from: string, to: string, branchIds?: string[]) {
-    const { a, b } = range(from, to);
+    const { a, b } = await this.bounds(companyId, from, to);
     const br = this.branchSql(branchIds);
     const balance = (until: Date) => this.prisma.$queryRaw<{ itemId: string; q: Prisma.Decimal; v: Prisma.Decimal }[]>`
       SELECT "itemId"::text AS "itemId", SUM("qtyAfter") AS q, SUM("valueAfter") AS v FROM (
         SELECT DISTINCT ON (m."itemId", m."branchId") m."itemId", m."branchId", m."qtyAfter", m."valueAfter"
         FROM "StockMovement" m
-        WHERE m."companyId" = ${companyId}::uuid AND m."createdAt" < ${until} ${br}
+        WHERE m."companyId" = ${companyId}::uuid AND m."createdAt" < ${ts(until)} ${br}
         ORDER BY m."itemId", m."branchId", m."createdAt" DESC, m.id DESC
       ) x GROUP BY 1`;
     const [opening, closing, moves] = await Promise.all([
@@ -43,7 +45,7 @@ export class StockReportsService {
       this.prisma.$queryRaw<{ itemId: string; type: string; q: Prisma.Decimal; v: Prisma.Decimal }[]>`
         SELECT m."itemId"::text AS "itemId", m.type::text AS type, SUM(m.quantity) AS q, SUM(m.value) AS v
         FROM "StockMovement" m
-        WHERE m."companyId" = ${companyId}::uuid AND m."createdAt" >= ${a} AND m."createdAt" < ${b} ${br}
+        WHERE m."companyId" = ${companyId}::uuid AND m."createdAt" >= ${ts(a)} AND m."createdAt" < ${ts(b)} ${br}
         GROUP BY 1, 2`,
     ]);
 
@@ -74,11 +76,11 @@ export class StockReportsService {
 
   /** فروقات الجرد: تسويات الجرد (COUNT_ADJUST) لكل صنف — السالب نقص والموجب زيادة */
   async countVariance(companyId: string, from: string, to: string, branchIds?: string[]) {
-    const { a, b } = range(from, to);
+    const { a, b } = await this.bounds(companyId, from, to);
     const rows = await this.prisma.$queryRaw<{ itemId: string; branch: string; q: Prisma.Decimal; v: Prisma.Decimal; c: number; last: Date }[]>`
       SELECT m."itemId"::text AS "itemId", br.name AS branch, SUM(m.quantity) AS q, SUM(m.value) AS v, COUNT(*)::int AS c, MAX(m."createdAt") AS last
       FROM "StockMovement" m JOIN "Branch" br ON br.id = m."branchId"
-      WHERE m."companyId" = ${companyId}::uuid AND m.type = 'COUNT_ADJUST' AND m."createdAt" >= ${a} AND m."createdAt" < ${b} ${this.branchSql(branchIds)}
+      WHERE m."companyId" = ${companyId}::uuid AND m.type = 'COUNT_ADJUST' AND m."createdAt" >= ${ts(a)} AND m."createdAt" < ${ts(b)} ${this.branchSql(branchIds)}
       GROUP BY 1, 2`;
     const items = await this.prisma.inventoryItem.findMany({ where: { companyId, id: { in: rows.map((r) => r.itemId) } }, select: { id: true, name: true, baseUnit: true } });
     const meta = new Map(items.map((i) => [i.id, i]));
@@ -121,19 +123,19 @@ export class StockReportsService {
 
   /** هدر الخامات: حركات WASTE لكل صنف، ونسبته من إجمالي قيمة الاستهلاك (البيع + الهدر) في المدة */
   async waste(companyId: string, from: string, to: string, branchIds?: string[]) {
-    const { a, b } = range(from, to);
+    const { a, b } = await this.bounds(companyId, from, to);
     const br = this.branchSql(branchIds);
     const [byItem, byReason, sold] = await Promise.all([
       this.prisma.$queryRaw<{ itemId: string; q: Prisma.Decimal; v: Prisma.Decimal; c: number }[]>`
         SELECT m."itemId"::text AS "itemId", SUM(m.quantity) AS q, SUM(m.value) AS v, COUNT(*)::int AS c
-        FROM "StockMovement" m WHERE m."companyId" = ${companyId}::uuid AND m.type = 'WASTE' AND m."createdAt" >= ${a} AND m."createdAt" < ${b} ${br} GROUP BY 1`,
+        FROM "StockMovement" m WHERE m."companyId" = ${companyId}::uuid AND m.type = 'WASTE' AND m."createdAt" >= ${ts(a)} AND m."createdAt" < ${ts(b)} ${br} GROUP BY 1`,
       this.prisma.$queryRaw<{ reason: string; v: Prisma.Decimal; c: number }[]>`
         SELECT COALESCE(NULLIF(TRIM(m.note), ''), 'بلا سبب') AS reason, SUM(m.value) AS v, COUNT(*)::int AS c
-        FROM "StockMovement" m WHERE m."companyId" = ${companyId}::uuid AND m.type = 'WASTE' AND m."createdAt" >= ${a} AND m."createdAt" < ${b} ${br}
+        FROM "StockMovement" m WHERE m."companyId" = ${companyId}::uuid AND m.type = 'WASTE' AND m."createdAt" >= ${ts(a)} AND m."createdAt" < ${ts(b)} ${br}
         GROUP BY 1 ORDER BY SUM(m.value) ASC LIMIT 10`,
       this.prisma.$queryRaw<{ v: Prisma.Decimal }[]>`
         SELECT COALESCE(SUM(m.value), 0) AS v FROM "StockMovement" m
-        WHERE m."companyId" = ${companyId}::uuid AND m.type IN ('SALE', 'SALE_REVERSAL') AND m."createdAt" >= ${a} AND m."createdAt" < ${b} ${br}`,
+        WHERE m."companyId" = ${companyId}::uuid AND m.type IN ('SALE', 'SALE_REVERSAL') AND m."createdAt" >= ${ts(a)} AND m."createdAt" < ${ts(b)} ${br}`,
     ]);
     const items = await this.prisma.inventoryItem.findMany({ where: { companyId, id: { in: byItem.map((r) => r.itemId) } }, select: { id: true, name: true, baseUnit: true } });
     const meta = new Map(items.map((i) => [i.id, i]));

@@ -106,8 +106,25 @@ describe('تقارير المخزون التحليلية', () => {
     assert.equal(r.j.totalValue, 100);
   });
 
+  it('الفترة بيوم العمل (الرياض، قطع 4 ص) لا بيوم UTC: حركة 1:30 فجرًا تتبع اليوم السابق', async () => {
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { dayCutoffMinutes: 240 } });
+    const sugar = (await c.prisma.inventoryItem.create({ data: { companyId: f.companyId, name: `سكر ${f.tag}`, baseUnit: 'جم' } })).id;
+    // 2026-10-10T22:30Z = 2026-10-11 01:30 بتوقيت الرياض → يوم العمل 10 أكتوبر (قبل 4 ص)
+    await mv(sugar, 'WASTE', -5, 95, new Date('2026-10-10T22:30:00Z'), 'اختبار يوم العمل');
+    const wasteOf = async (d: string) => (await call('GET', `/admin/inventory/reports/waste?from=${d}&to=${d}&branchId=${f.branchId}`, undefined, O)).j.wasteValue;
+    assert.equal(await wasteOf('2026-10-10'), 50, 'تقع في يوم العمل 10 أكتوبر');
+    assert.equal(await wasteOf('2026-10-11'), 0, 'ولا تظهر في 11 أكتوبر');
+    // حدّ يوم العمل: 4:00 ص بالضبط تبدأ اليوم التالي (01:00Z)
+    await mv(sugar, 'WASTE', -2, 93, new Date('2026-10-11T01:00:00Z'), 'اختبار يوم العمل');
+    assert.equal(await wasteOf('2026-10-11'), 20);
+    assert.equal(await wasteOf('2026-10-10'), 50);
+  });
+
   it('يرفض فترة مقلوبة أو فرعًا خارج النطاق', async () => {
     const bad = await call('GET', `/admin/inventory/reports/waste?from=2026-12-01&to=2026-11-01`, undefined, O);
     assert.equal(bad.s, 400);
   });
 });
+
+
+

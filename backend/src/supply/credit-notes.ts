@@ -103,6 +103,8 @@ export class CreditNotesService {
   async createManual(a: Actor, requestId: string, v: { reason: string; lines: { lineId: string; amount: number }[] }) {
     if (!v.reason?.trim()) throw new BadRequestException('اكتب سبب الإشعار الدائن');
     return this.prisma.$transaction(async (tx) => {
+      // قفل الطلب: إشعاران متزامنان على السطر نفسه يتسلسلان، فيرى الثاني مجموع الأول قبل فحص تجاوز قيمة السطر
+      await tx.$queryRaw`SELECT id FROM "SupplyRequest" WHERE id = ${requestId}::uuid AND "companyId" = ${a.companyId}::uuid FOR UPDATE`;
       const r = await tx.supplyRequest.findFirst({ where: { id: requestId, companyId: a.companyId }, select: { ...reqSelect, lines: true } });
       if (!r) throw new NotFoundException('الطلب غير موجود');
       if (!this.inScope(a, r)) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');

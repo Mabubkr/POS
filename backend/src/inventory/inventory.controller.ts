@@ -9,6 +9,7 @@ import {
   ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
+import { businessDateOf, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { Fx } from './fx';
@@ -681,8 +682,10 @@ export class InventoryController {
   // ───────────── التقارير ─────────────
 
   // ───── تقارير تحليلية: حركة الخامات، فروقات الجرد، تحت الحد، الهدر، الراكد ─────
-  private period(from?: string, to?: string) {
-    const today = new Date().toISOString().slice(0, 10);
+  private async period(companyId: string, from?: string, to?: string) {
+    // «اليوم» = يوم العمل الحالي بتوقيت المنشأة لا تاريخ UTC
+    const co = await this.prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { dayCutoffMinutes: true } });
+    const today = ymd(businessDateOf(new Date(), co.dayCutoffMinutes));
     const f = from || `${today.slice(0, 8)}01`;
     const t = to || today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
@@ -701,15 +704,15 @@ export class InventoryController {
 
   @Get('reports/movement-summary')
   @RequirePermission('inventory.reports')
-  movementSummary(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
-    const { f, t } = this.period(from, to);
+  async movementSummary(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    const { f, t } = await this.period(a.companyId, from, to);
     return this.stockReports.movementSummary(a.companyId, f, t, this.scoped(a, branchId));
   }
 
   @Get('reports/count-variance')
   @RequirePermission('inventory.reports')
-  countVariance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
-    const { f, t } = this.period(from, to);
+  async countVariance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    const { f, t } = await this.period(a.companyId, from, to);
     return this.stockReports.countVariance(a.companyId, f, t, this.scoped(a, branchId));
   }
 
@@ -721,8 +724,8 @@ export class InventoryController {
 
   @Get('reports/waste')
   @RequirePermission('inventory.reports')
-  wasteReport(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
-    const { f, t } = this.period(from, to);
+  async wasteReport(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    const { f, t } = await this.period(a.companyId, from, to);
     return this.stockReports.waste(a.companyId, f, t, this.scoped(a, branchId));
   }
 

@@ -168,7 +168,7 @@ export default function SuppliersPage() {
 
       {stmt && (
         <Modal size="wide" exportName={`كشف حساب ${stmt.supplier.name}`} title={`كشف حساب: ${stmt.supplier.name}`} onClose={() => setStmt(null)} footer={<button className="btn" onClick={() => setStmt(null)}>إغلاق</button>}>
-          <table>
+          <table data-keep-order>
             <thead><tr><th>التاريخ</th><th>البيان</th><th>الرقم</th><th>مدين</th><th>دائن</th><th>الرصيد</th></tr></thead>
             <tbody>
               {stmt.lines.map((l, i) => (

@@ -290,20 +290,6 @@ extension _SalesView on _SalesScreenState {
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
         child: Row(children: [
-          // مسح الطلب والبدء من جديد (مع تأكيد)
-          Tooltip(
-            message: tr('مسح الطلب'),
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.error,
-                side: BorderSide(color: Theme.of(context).colorScheme.error.withValues(alpha: 0.5)),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-              onPressed: cart.isEmpty ? null : _clearOrder,
-              child: const Icon(Icons.delete_sweep_outlined),
-            ),
-          ),
-          const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
               icon: const Icon(Icons.pause_circle_outline),
