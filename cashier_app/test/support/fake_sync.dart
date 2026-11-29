@@ -26,6 +26,10 @@ class FakeDb extends Fake implements LocalDb {
   @override
   Future<void> set(String key, String value) async => kv[key] = value;
   @override
+  Future<void> delete(String key) async => kv.remove(key);
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) async => [for (final k in kv.keys) if (k.startsWith(prefix)) k];
+  @override
   Future<int> nextOrderNumber() async => ++_orderNo;
   @override
   Future<int> nextInvoiceSeq() async => ++_invoiceSeq;

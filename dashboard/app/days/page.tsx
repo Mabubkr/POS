@@ -22,7 +22,10 @@ interface ShiftRow {
   id: string; user: string | null; openedAt: string; closedAt: string | null; openingCash: number;
   expectedCash: number | null; closingCash: number | null; difference: number | null;
   correction: { original: number | null; at: string; by: string | null; reason: string | null } | null;
+  /** أصناف حذفها الكاشير من طلبات لم تُدفع: عدد الوحدات وقيمتها */
+  removals: { units: number; value: number };
 }
+interface RemovalRow { id: string; name: string; unitPrice: number; quantity: number; cartTotal: number; removedAt: string }
 interface CashMove {
   id: string; type: 'IN' | 'OUT'; reason: string; reasonLabel: string; amount: number; note: string | null; reference: string | null;
   createdAt: string; user: string | null; approvedBy: string | null;
@@ -56,6 +59,11 @@ export default function DaysPage() {
   const [shifts, setShifts] = useState<ShiftRow[] | null>(null);
   const [recount, setRecount] = useState<{ shift: ShiftRow; amount: string; reason: string } | null>(null);
   const [recountError, setRecountError] = useState<string | null>(null);
+  const [removals, setRemovals] = useState<{ shift: ShiftRow; rows: RemovalRow[] | null } | null>(null);
+  const showRemovals = (shift: ShiftRow) => {
+    setRemovals({ shift, rows: null });
+    api<RemovalRow[]>(`/admin/business-days/shifts/${shift.id}/removals`).then((rows) => setRemovals({ shift, rows })).catch(() => setRemovals({ shift, rows: [] }));
+  };
   const canRecount = canAny(getSession(), ['shifts.recount']);
   useEffect(() => {
     setShifts(null);
@@ -210,7 +218,7 @@ export default function DaysPage() {
           {shifts && !shifts.length && <p className="muted small">لا ورديات في هذا اليوم</p>}
           {shifts && shifts.length > 0 && (
             <table>
-              <thead><tr><th>الكاشير</th><th>من → إلى</th><th>المتوقع</th><th>المعدود</th><th>الفرق</th>{canRecount && <th></th>}</tr></thead>
+              <thead><tr><th>الكاشير</th><th>من → إلى</th><th>المتوقع</th><th>المعدود</th><th>الفرق</th><th title="أصناف حُذفت من طلبات لم تُدفع">حذف قبل الدفع</th>{canRecount && <th></th>}</tr></thead>
               <tbody>
                 {shifts.map((s) => (
                   <tr key={s.id}>
@@ -226,6 +234,11 @@ export default function DaysPage() {
                       )}
                     </td>
                     <td className={s.difference != null ? diffCls(s.difference) : ''}>{s.difference != null ? sar(s.difference) : '—'}</td>
+                    <td>
+                      {s.removals.units > 0
+                        ? <button className="btn small" onClick={() => showRemovals(s)}>{s.removals.units} وحدة · {sar(s.removals.value)}</button>
+                        : <span className="muted">—</span>}
+                    </td>
                     {canRecount && (
                       <td>
                         {s.closedAt && (
@@ -239,6 +252,28 @@ export default function DaysPage() {
                 ))}
               </tbody>
             </table>
+          )}
+          {removals && (
+            <Modal size="wide" title={`أصناف حُذفت قبل الدفع — وردية ${removals.shift.user ?? ''}`} onClose={() => setRemovals(null)} footer={<button className="btn" onClick={() => setRemovals(null)}>إغلاق</button>}>
+              <p className="muted small">الحذف الطبيعي كثير (العميل غيّر رأيه أو خطأ في الصنف)؛ المهم النمط: كاشير يحذف أكثر من زملائه، أو أصناف بعد قبض الثمن. تُقارن الكاشيرات تلقائيًا في «التحليلات الذكية».</p>
+              {!removals.rows && <p className="muted small">جارٍ التحميل…</p>}
+              {removals.rows && !removals.rows.length && <p className="muted small">لا حذف مسجّل</p>}
+              {removals.rows && removals.rows.length > 0 && (
+                <table>
+                  <thead><tr><th>الوقت</th><th>الصنف</th><th>سعر الوحدة</th><th>إجمالي السلة قبل الحذف</th></tr></thead>
+                  <tbody>
+                    {removals.rows.map((r) => (
+                      <tr key={r.id}>
+                        <td className="small" dir="ltr">{time(r.removedAt)}</td>
+                        <td>{r.name}{r.quantity > 1 && <span className="muted small"> × {r.quantity}</span>}</td>
+                        <td>{sar(r.unitPrice)}</td>
+                        <td>{sar(r.cartTotal)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Modal>
           )}
           {recount && (
             <div className="card mt">

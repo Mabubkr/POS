@@ -191,6 +191,51 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  /// سجل رقابي: حذف وحدة من طلب لم يُدفع. يُحفظ محليًا فورًا (يعمل بلا اتصال) ويُرسل بعد المزامنة.
+  /// لا يُفشل البيع أبدًا: أي خطأ هنا يُبتلع.
+  Future<void> logCartRemoval(Map<String, dynamic> entry) async {
+    try {
+      await db.set('cartlog:${entry['id']}', jsonEncode(entry));
+    } catch (e) {
+      debugPrint('cart removal log failed: $e');
+    }
+  }
+
+  Future<void> uploadCartRemovals() async {
+    final keys = await db.keysWithPrefix('cartlog:');
+    for (var i = 0; i < keys.length; i += 100) {
+      final sent = <String>[];
+      final items = <Map<String, dynamic>>[];
+      for (final k in keys.skip(i).take(100)) {
+        final raw = await db.get(k);
+        if (raw == null) continue;
+        try {
+          items.add(jsonDecode(raw) as Map<String, dynamic>);
+          sent.add(k);
+        } catch (_) {
+          await db.delete(k); // سجل تالف لا يُرجى منه شيء
+        }
+      }
+      if (items.isEmpty) continue;
+      try {
+        await api.cartRemovals(items);
+        for (final k in sent) {
+          await db.delete(k); // الخادم يردّ بالمقبول والمرفوض؛ المرفوض لا يُصلحه التكرار
+        }
+      } on ApiException catch (e) {
+        // خطأ طلب نهائي (غير المصادقة/الازدحام): لا نعيد الدفعة للأبد
+        if (e.status >= 400 && e.status < 500 && e.status != 401 && e.status != 408 && e.status != 429) {
+          for (final k in sent) {
+            await db.delete(k);
+          }
+        }
+        return;
+      } catch (_) {
+        return; // لا اتصال: تبقى للمحاولة التالية
+      }
+    }
+  }
+
   Future<void> pushNow() async {
     if (_busy) return;
     _busy = true;
@@ -247,6 +292,7 @@ class SyncService extends ChangeNotifier {
       state = SyncState.online;
       await ErrorReporter.flush(api);
       await uploadPettyReceipts();
+      await uploadCartRemovals();
     } catch (e) {
       debugPrint('push failed (will retry): $e');
       state = SyncState.offline;

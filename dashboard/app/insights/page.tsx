@@ -10,7 +10,7 @@ import { arCount, arDays } from '../../lib/arabic';
 
 interface Finding {
   level: 'cashier' | 'branch'; id: string; name: string; branch: string | null;
-  metric: 'void' | 'refund' | 'discount' | 'cash'; metricLabel: string; severity: 'high' | 'medium';
+  metric: 'void' | 'refund' | 'discount' | 'cash' | 'removal'; metricLabel: string; severity: 'high' | 'medium';
   value: number; peer: number | null; usual: number | null; events: number; amount: number; selfApproved: number; text: string;
 }
 interface Anomalies { from: string; to: string; days: number; checked: { cashiers: number; branches: number }; findings: Finding[] }
@@ -117,8 +117,8 @@ function AnomaliesView() {
       <details className="mt">
         <summary className="small">كيف تُرصد الحالات؟</summary>
         <ul className="small muted">
-          <li>تُقارن نسبة الإلغاء والمرتجعات والخصومات لكل كاشير (ولكل فرع) بالوسيط لدى الزملاء في نفس الفترة، وبمعدله هو في الأسابيع الأربعة السابقة.</li>
-          <li>تُرصد الحالة إذا كانت النسبة أعلى بوضوح (ثلاثة أضعاف التشتت المعتاد وضعف الوسيط على الأقل)، أو ثلاثة أضعاف معدله السابق، أو تجاوزت حدًا واضحًا (إلغاء 5%، مرتجعات 3%، خصم 10%).</li>
+          <li>تُقارن نسبة الإلغاء والمرتجعات والخصومات وقيمة الأصناف المحذوفة من الطلبات قبل الدفع لكل كاشير (ولكل فرع) بالوسيط لدى الزملاء في نفس الفترة، وبمعدله هو في الأسابيع الأربعة السابقة.</li>
+          <li>تُرصد الحالة إذا كانت النسبة أعلى بوضوح (ثلاثة أضعاف التشتت المعتاد وضعف الوسيط على الأقل)، أو ثلاثة أضعاف معدله السابق، أو تجاوزت حدًا واضحًا (إلغاء 5%، مرتجعات 3%، خصم 10%، حذف أصناف قبل الدفع 20% من قيمة المبيعات).</li>
           <li>لا تُفحص إلا من لديه 30 طلبًا على الأقل في الفترة، ولا تُرصد حالة بأقل من 3 عمليات، لتجنب التنبيهات العشوائية.</li>
           <li>عجز الصندوق: عجز أكثر من 10 ر.س في ورديتين على الأقل وإجمالي 50 ر.س فأكثر.</li>
           <li>تنبيهات الطلبات (أعلى الصفحة) تُفحص لحظة وصول كل طلب: سعر أقل من سعر المنيو للفرع ونوع الطلب ومزود التوصيل مع الإضافات، أو صنف أو إضافة غير موجودة، أو خصم أو إلغاء أو مرتجع بموافقة من لا يملك الصلاحية (بصلاحياته الحالية). الأسعار الأعلى من المنيو لا تُنبَّه، والمرتجع يُقارن بطلبه الأصلي.</li>

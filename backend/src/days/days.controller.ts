@@ -68,14 +68,32 @@ export class DaysController {
     const ids = [...new Set(list.flatMap((s) => [s.userId, s.countCorrectedById]).filter((x): x is string => !!x))];
     const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
     const name = (uid: string | null) => users.find((u) => u.id === uid)?.name ?? null;
+    // أصناف حُذفت من الطلبات قبل الدفع في كل وردية (عدد الوحدات وقيمتها)
+    const rem = list.length
+      ? await this.prisma.$queryRaw<{ sid: string; units: number; value: number }[]>`
+          SELECT "shiftId"::text AS sid, SUM(quantity)::int AS units, COALESCE(SUM("unitPrice" * quantity), 0)::int AS value
+          FROM "CartRemoval" WHERE "shiftId" = ANY(${list.map((s) => s.id)}::uuid[]) GROUP BY 1`
+      : [];
     return list.map((s) => ({
-      id: s.id, user: name(s.userId), openedAt: s.openedAt, closedAt: s.closedAt, openingCash: s.openingCash,
+      id: s.id, user: name(s.userId), removals: rem.find((r) => r.sid === s.id) ? { units: rem.find((r) => r.sid === s.id)!.units, value: rem.find((r) => r.sid === s.id)!.value } : { units: 0, value: 0 }, openedAt: s.openedAt, closedAt: s.closedAt, openingCash: s.openingCash,
       expectedCash: s.expectedCash, closingCash: s.closingCash,
       difference: s.closingCash != null && s.expectedCash != null ? s.closingCash - s.expectedCash : null,
       correction: s.countCorrectedAt
         ? { original: s.countedOriginal, at: s.countCorrectedAt, by: name(s.countCorrectedById), reason: s.countCorrectionReason }
         : null,
     }));
+  }
+
+  /** الأصناف التي حذفها الكاشير من طلبات لم تُدفع في هذه الوردية (للمراجعة) */
+  @Get('shifts/:shiftId/removals')
+  async shiftRemovals(@CurrentAdmin() a: AdminContext, @Param('shiftId', ParseUUIDPipe) shiftId: string) {
+    const s = await this.prisma.shift.findFirst({
+      where: { id: shiftId, branch: { companyId: a.companyId }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
+      select: { id: true },
+    });
+    if (!s) throw new NotFoundException('الوردية غير موجودة');
+    const rows = await this.prisma.cartRemoval.findMany({ where: { shiftId }, orderBy: { removedAt: 'asc' }, take: 1000 });
+    return rows.map((r) => ({ id: r.id, name: r.name, unitPrice: r.unitPrice, quantity: r.quantity, cartTotal: r.cartTotal, removedAt: r.removedAt }));
   }
 
   /**

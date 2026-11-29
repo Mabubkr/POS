@@ -23,7 +23,7 @@ export interface Finding {
   id: string;
   name: string;
   branch: string | null;
-  metric: 'void' | 'refund' | 'discount' | 'cash';
+  metric: 'void' | 'refund' | 'discount' | 'cash' | 'removal';
   metricLabel: string;
   severity: Severity;
   value: number;        // النسبة (0..1) أو مبلغ العجز بالهللة
@@ -50,8 +50,9 @@ const mad = (a: number[], m: number) => 1.4826 * median(a.map((x) => Math.abs(x 
 const MIN_ORDERS = 30;
 const MIN_EVENTS = 3;
 // نسب واضحة تُرصد ولو لم توجد مقارنة كافية بين الزملاء
-const ABS: Record<'void' | 'refund' | 'discount', number> = { void: 0.05, refund: 0.03, discount: 0.1 };
-const LABEL = { void: 'الإلغاء', refund: 'المرتجعات', discount: 'الخصومات', cash: 'عجز الصندوق' } as const;
+const ABS: Record<'void' | 'refund' | 'discount' | 'removal', number> = { void: 0.05, refund: 0.03, discount: 0.1, removal: 0.2 };
+const LABEL = { void: 'الإلغاء', refund: 'المرتجعات', discount: 'الخصومات', cash: 'عجز الصندوق', removal: 'حذف الأصناف قبل الدفع' } as const;
+const NOUN = { void: 'طلبًا', refund: 'طلبًا', discount: 'طلبًا مخصومًا', removal: 'حذفًا' } as const;
 
 const cache = new Map<string, { at: number; v: unknown }>();
 async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
@@ -66,6 +67,7 @@ async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Prom
 interface Row {
   key: string; cur: boolean; paid: number; voided: number; voidedTotal: number; selfVoided: number;
   refunds: number; refundTotal: number; discount: number; gross: number; discOrders: number; selfDisc: number;
+  removals: number; removalValue: number; // أصناف حُذفت من طلبات لم تُدفع (عدد الحذفات وقيمتها)
 }
 
 @Injectable()
@@ -105,7 +107,16 @@ export class InsightsService {
       WHERE o."companyId" = ${s.companyId}::uuid AND o."businessDate" BETWEEN ${ymd(baseFrom)}::date AND ${ymd(to)}::date
         ${this.branchCond(s)}
       GROUP BY 1, 2`;
+    const col = Prisma.raw(`r."${by}"`);
+    const rem = await this.prisma.$queryRaw<{ key: string; cur: boolean; n: number; v: bigint }[]>`
+      SELECT ${col}::text AS key, (r."businessDate" >= ${ymd(from)}::date) AS cur, COUNT(*)::int AS n, COALESCE(SUM(r."unitPrice" * r.quantity), 0)::bigint AS v
+      FROM "CartRemoval" r
+      WHERE r."companyId" = ${s.companyId}::uuid AND r."businessDate" BETWEEN ${ymd(baseFrom)}::date AND ${ymd(to)}::date AND ${col} IS NOT NULL
+        ${this.branchCond(s, Prisma.sql`r."branchId"`, ['r."branchId"', 'r."businessDate"'])}
+      GROUP BY 1, 2`;
+    const remOf = new Map(rem.map((x) => [`${x.key}|${!!x.cur}`, x]));
     return rows.map((r) => ({
+      removals: Number(remOf.get(`${String(r.key)}|${!!r.cur}`)?.n ?? 0), removalValue: Number(remOf.get(`${String(r.key)}|${!!r.cur}`)?.v ?? 0),
       key: String(r.key), cur: !!r.cur, paid: Number(r.paid), voided: Number(r.voided), voidedTotal: Number(r.voidedTotal),
       selfVoided: Number(r.selfVoided), refunds: Number(r.refunds), refundTotal: Number(r.refundTotal), discount: Number(r.discount),
       gross: Number(r.gross), discOrders: Number(r.discOrders), selfDisc: Number(r.selfDisc),
@@ -149,10 +160,12 @@ export class InsightsService {
     const scan = (rows: Row[], level: 'cashier' | 'branch') => {
       const cur = rows.filter((r) => r.cur && r.paid >= MIN_ORDERS);
       const base = new Map(rows.filter((r) => !r.cur).map((r) => [r.key, r]));
-      const metrics: { k: 'void' | 'refund' | 'discount'; rate: (r: Row) => number; events: (r: Row) => number; amount: (r: Row) => number; self: (r: Row) => number }[] = [
+      const metrics: { k: 'void' | 'refund' | 'discount' | 'removal'; rate: (r: Row) => number; events: (r: Row) => number; amount: (r: Row) => number; self: (r: Row) => number }[] = [
         { k: 'void', rate: (r) => r.voided / Math.max(1, r.paid + r.voided), events: (r) => r.voided, amount: (r) => r.voidedTotal, self: (r) => r.selfVoided },
         { k: 'refund', rate: (r) => r.refunds / Math.max(1, r.paid), events: (r) => r.refunds, amount: (r) => r.refundTotal, self: () => 0 },
         { k: 'discount', rate: (r) => (r.gross ? r.discount / r.gross : 0), events: (r) => r.discOrders, amount: (r) => r.discount, self: (r) => r.selfDisc },
+        // قيمة ما حُذف من السلال قبل الدفع نسبةً إلى المبيعات: ارتفاعها عن الزملاء قد يعني قبض ثمن بلا تسجيل
+        { k: 'removal', rate: (r) => r.removalValue / Math.max(1, r.gross), events: (r) => r.removals, amount: (r) => r.removalValue, self: () => 0 },
       ];
       for (const m of metrics) {
         const rates = cur.map(m.rate);
@@ -175,7 +188,7 @@ export class InsightsService {
           const high = (peersOk && z >= 6) || (usual != null && usual > 0 && rate >= usual * 5) || (self >= MIN_EVENTS && self / ev >= 0.5) || rate >= ABS[m.k] * 2;
           const name = level === 'cashier' ? uName.get(r.key) ?? '—' : bName.get(r.key) ?? '—';
           const branch = level === 'cashier' ? bName.get(uBranch.get(r.key) ?? '') ?? null : null;
-          const parts = [`نسبة ${LABEL[m.k]} ${pct(rate)} (${ev} ${m.k === 'discount' ? 'طلبًا مخصومًا' : 'طلبًا'} بقيمة ${sar(m.amount(r))})`];
+          const parts = [`نسبة ${LABEL[m.k]} ${pct(rate)} (${ev} ${NOUN[m.k]} بقيمة ${sar(m.amount(r))})`];
           const cmp: string[] = [];
           if (peersOk) cmp.push(`${pct(med)} لدى ${level === 'cashier' ? 'الزملاء' : 'الفروع الأخرى'}`);
           if (usual != null) cmp.push(`${pct(usual)} في الأسابيع الأربعة السابقة`);

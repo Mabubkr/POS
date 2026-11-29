@@ -267,6 +267,21 @@ class _SalesScreenState extends State<SalesScreen> {
     _snack(tr('عُلّق الطلب{0} — السلة جاهزة لعميل جديد', [name.isEmpty ? '' : ' «$name»']));
   }
 
+  /// رقابة: كل وحدة تُحذف من طلب لم يُدفع تُسجَّل (من، متى، ماذا، وإجمالي السلة قبل الحذف) وتُرسل مع المزامنة
+  void _logRemoval(CartLine l) {
+    unawaited(widget.sync.logCartRemoval({
+      'id': _uuid.v4(),
+      'userId': widget.user.id,
+      'shiftId': widget.shift['id'],
+      'productId': l.product.id,
+      'name': l.title,
+      'unitPrice': l.unitGross,
+      'quantity': 1,
+      'cartTotal': cart.total,
+      'at': DateTime.now().toUtc().toIso8601String(),
+    }));
+  }
+
   Future<void> _showHeld(Menu menu) async {
     final picked = await showDialog<Map<String, dynamic>>(
       context: context,

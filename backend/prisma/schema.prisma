@@ -1800,6 +1800,27 @@ model OrderFlag {
   @@index([companyId, createdAt])
 }
 
+/// صنف حذفه الكاشير من طلب لم يُدفع بعد (للرقابة: نمط حذف مرتفع بعد قبض الثمن). معرّف السجل يولَّده الجهاز فالإرسال المتكرر آمن
+model CartRemoval {
+  id           String   @id @db.Uuid
+  companyId    String   @db.Uuid
+  branchId     String   @db.Uuid
+  deviceId     String   @db.Uuid
+  userId       String?  @db.Uuid // الكاشير الذي حذف
+  shiftId      String?  @db.Uuid
+  productId    String?  @db.Uuid
+  name         String
+  unitPrice    Int      // سعر الوحدة شاملًا الإضافات بالهللة
+  quantity     Int      @default(1)
+  cartTotal    Int      // إجمالي السلة وقت الحذف (قبله) بالهللة
+  businessDate DateTime @db.Date
+  removedAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([companyId, businessDate])
+  @@index([shiftId])
+}
+
 // ───────────────────────── موارد الخادم (لوحة المنصة) ─────────────────────────
 /// ملخّص كل 5 دقائق لكل نسخة من الخادم: المعالج والذاكرة والطلبات وقاعدة البيانات والطوابير — يُحذف بعد 35 يومًا
 model ServerMetric {

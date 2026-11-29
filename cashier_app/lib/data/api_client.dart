@@ -152,6 +152,12 @@ class ApiClient {
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
   }
 
+  /// أصناف حذفها الكاشير من طلب لم يُدفع (رقابة). الخادم يتجاهل المكرر بمعرّفه
+  Future<void> cartRemovals(List<Map<String, dynamic>> removals) async {
+    final r = await http.post(_u('/sync/cart-removals'), headers: _headers, body: jsonEncode({'removals': removals})).timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+  }
+
   /// أخطاء التطبيق (لفريق الدعم)
   Future<void> postErrors(List<Map<String, String>> errors, String version) async {
     final r = await http

@@ -364,9 +364,12 @@ extension _SalesView on _SalesScreenState {
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: () => _update(() {
-                    if (--l.quantity == 0) cart.lines.remove(l);
-                  }),
+                  onPressed: () {
+                    _logRemoval(l);
+                    _update(() {
+                      if (--l.quantity == 0) cart.lines.remove(l);
+                    });
+                  },
                 ),
                 Text('${l.quantity}'),
                 IconButton(

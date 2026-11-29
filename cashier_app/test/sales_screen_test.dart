@@ -226,6 +226,38 @@ void main() {
     expect(find.widgetWithText(OutlinedButton, 'تعليق'), findsOneWidget);
   });
 
+  testWidgets('حذف وحدة من طلب لم يُدفع يُسجَّل للرقابة: من، ماذا، وإجمالي السلة قبل الحذف؛ والإضافة لا تُسجَّل', (tester) async {
+    final db = await openSales(tester);
+    List<Map<String, dynamic>> logs() => [
+          for (final e in db.kv.entries)
+            if (e.key.startsWith('cartlog:')) jsonDecode(e.value) as Map<String, dynamic>
+        ];
+    await tapProduct(tester, 'إسبريسو');
+    await tapProduct(tester, 'إسبريسو'); // الكمية 2
+    expect(logs(), isEmpty, reason: 'الإضافة ليست حذفًا');
+
+    await tester.tap(find.byIcon(Icons.remove_circle_outline)); // 2 → 1
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.remove_circle_outline)); // 1 → اختفى السطر
+    await tester.pumpAndSettle();
+    expect(totalShown(tester), '0.00 ر.س');
+
+    final l = logs()..sort((a, b) => (b['cartTotal'] as int).compareTo(a['cartTotal'] as int));
+    expect(l.length, 2);
+    expect(l.map((e) => e['cartTotal']), [2000, 1000], reason: 'إجمالي السلة قبل كل حذف');
+    for (final e in l) {
+      expect(e['name'], 'إسبريسو');
+      expect(e['unitPrice'], 1000);
+      expect(e['quantity'], 1);
+      expect(e['userId'], 'owner');
+      expect(e['shiftId'], 'shift-1');
+      expect(e['productId'], 'esp');
+      expect(DateTime.tryParse(e['at'] as String), isNotNull);
+    }
+    expect(l.map((e) => e['id']).toSet().length, 2, reason: 'معرّف فريد لكل حذف (للإرسال الآمن المتكرر)');
+    expect(db.orders, isEmpty);
+  });
+
   testWidgets('خصم 10% بصلاحية الكاشير: الإجمالي ينقص والطلب يحمل الخصم ومن وافق', (tester) async {
     final db = await openSales(tester);
     await tapProduct(tester, 'إسبريسو');
