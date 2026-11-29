@@ -114,9 +114,9 @@ export const MEASURES: Record<Fact, Record<string, Measure>> = {
     net: m('net', 'الصافي قبل الضريبة', 'money', Prisma.sql`SUM(x.s * x.net)`),
     vat: m('vat', 'ض.ق.م', 'money', Prisma.sql`SUM(x.s * x.vat)`),
     total: m('total', 'الإجمالي شامل الضريبة', 'money', Prisma.sql`SUM(x.s * (x.net + x.vat))`),
-    cost: m('cost', 'التكلفة', 'money', Prisma.sql`SUM(x.s * x.quantity * COALESCE(pc.unit_cost, 0))`),
-    profit: m('profit', 'الربح الإجمالي', 'money', Prisma.sql`SUM(x.s * (x.net - x.quantity * COALESCE(pc.unit_cost, 0)))`),
-    margin: m('margin', 'هامش الربح', 'pct', Prisma.sql`CASE WHEN SUM(x.s * x.net) = 0 THEN NULL ELSE SUM(x.s * (x.net - x.quantity * COALESCE(pc.unit_cost, 0))) / SUM(x.s * x.net) END`, false),
+    cost: m('cost', 'التكلفة', 'money', Prisma.sql`SUM(x.s * x.quantity * (COALESCE(pc.unit_cost, 0) + COALESCE(ccx.unit_cost, 0)))`),
+    profit: m('profit', 'الربح الإجمالي', 'money', Prisma.sql`SUM(x.s * (x.net - x.quantity * (COALESCE(pc.unit_cost, 0) + COALESCE(ccx.unit_cost, 0))))`),
+    margin: m('margin', 'هامش الربح', 'pct', Prisma.sql`CASE WHEN SUM(x.s * x.net) = 0 THEN NULL ELSE SUM(x.s * (x.net - x.quantity * (COALESCE(pc.unit_cost, 0) + COALESCE(ccx.unit_cost, 0)))) / SUM(x.s * x.net) END`, false),
     invoices: m('invoices', 'عدد الفواتير', 'int', Prisma.sql`COUNT(DISTINCT x.oid) FILTER (WHERE x.s = 1)`),
   },
   order: {
@@ -192,8 +192,11 @@ export function orderHasLine(f: F) {
   return Prisma.sql`AND EXISTS (SELECT 1 FROM "OrderItem" i3 LEFT JOIN "Product" p3 ON p3.id = i3."productId" WHERE i3."orderId" = o.id AND ${Prisma.join(parts, ' AND ')})`;
 }
 
-/** تكلفة وحدة المنتج من وصفته بمتوسط تكلفة الأصناف الحالي (كل الفروع) */
-const PRODUCT_COST = Prisma.sql`
+/**
+ * تكلفة وحدة المنتج من وصفته بمتوسط تكلفة الأصناف الحالي (كل الفروع)،
+ * و(cc) التكلفة الإضافية لكل وحدة حسب قناة البيع (استيكر المزوّد…) — تكلفة الطلب الواحد (كيس التوصيل) لا تُوزّع على الأصناف.
+ */
+const PRODUCT_COST = (companyId: string) => Prisma.sql`
   ic AS (
     SELECT "itemId", CASE WHEN SUM(quantity) > 0 THEN SUM(value) / SUM(quantity) ELSE MAX("lastCost") END AS avg
     FROM "StockLevel" GROUP BY "itemId"
@@ -201,7 +204,20 @@ const PRODUCT_COST = Prisma.sql`
   pc AS (
     SELECT r."productId", SUM(r.quantity * COALESCE(ic.avg, 0)) AS unit_cost
     FROM "RecipeLine" r LEFT JOIN ic ON ic."itemId" = r."itemId" GROUP BY r."productId"
+  ),
+  cc AS (
+    SELECT ch."orderType", ch."providerId", ch."productId", ch.quantity * COALESCE(ic.avg, 0) AS unit_cost
+    FROM "ChannelCost" ch LEFT JOIN ic ON ic."itemId" = ch."itemId"
+    WHERE ch."companyId" = ${companyId}::uuid AND ch.per = 'ITEM'
   )`;
+/** تكلفة القناة لسطر البيع: القواعد العامة لنوع الطلب، وقواعد مزوّده، ولمنتجه أو منتجه الأب أو كل المنتجات */
+const CHANNEL_COST_JOIN = Prisma.sql`
+  LEFT JOIN LATERAL (
+    SELECT SUM(cc.unit_cost) AS unit_cost FROM cc
+    WHERE cc."orderType" = x.type
+      AND (cc."providerId" IS NULL OR cc."providerId" = x."deliveryProviderId")
+      AND (cc."productId" IS NULL OR cc."productId" = x."productId" OR cc."productId" = p."parentId")
+  ) ccx ON true`;
 
 /** المستأجر يوم البيع (فرع انتقلت ملكيته تُنسب مبيعاته السابقة لمالكه السابق) */
 export const OWNER_AT = Prisma.sql`
@@ -324,7 +340,7 @@ const DIM_KEYS: Record<string, string[]> = {
 function sourceInner(fact: Fact, f: F, needCost: boolean, roll: Roll | null): { cte: Prisma.Sql; from: Prisma.Sql; where: Prisma.Sql } {
   // مع التجميعات: الطلبات الخام للأيام غير المجمَّعة فقط
   const ow = roll ? Prisma.sql`${orderWhere(f)} AND ${UNROLLED(f)}` : orderWhere(f);
-  const cost = needCost ? Prisma.sql`${PRODUCT_COST},` : Prisma.empty;
+  const cost = needCost ? Prisma.sql`${PRODUCT_COST(f.companyId)},` : Prisma.empty;
   if (fact === 'line') {
     const lw = lineWhere(f);
     const raw = Prisma.sql`
@@ -345,7 +361,7 @@ function sourceInner(fact: Fact, f: F, needCost: boolean, roll: Roll | null): { 
       from: Prisma.sql`FROM x ${JOINS}
         LEFT JOIN "Product" p ON p.id = x."productId"
         LEFT JOIN "Category" c ON c.id = p."categoryId"
-        ${needCost ? Prisma.sql`LEFT JOIN pc ON pc."productId" = x."productId"` : Prisma.empty}`,
+        ${needCost ? Prisma.sql`LEFT JOIN pc ON pc."productId" = x."productId" ${CHANNEL_COST_JOIN}` : Prisma.empty}`,
       where: lw.length ? Prisma.sql`WHERE ${Prisma.join(lw, ' AND ')}` : Prisma.empty,
     };
   }
@@ -401,6 +417,8 @@ export function aggregateSql(spec: AggSpec, f: F) {
   // مفاتيح التجميع المسبق؛ لا يُجمَّع إن احتاج مقياس صفًا مفردًا (عدد الفواتير المميزة في الأسطر)
   const keys = new Set<string>(['branchId', 's', ...spec.dims.flatMap((k) => DIM_KEYS[k] ?? ['__none'])]);
   if (needCost || f.categoryId || f.product) { keys.add('productId'); keys.add('nameSnapshot'); }
+  // تكلفة القناة تحتاج نوع الطلب ومزوّده لكل سطر
+  if (needCost) { keys.add('type'); keys.add('deliveryProviderId'); }
   const preagg = !keys.has('__none') && !(spec.fact === 'line' && spec.measures.includes('invoices'));
   const s = source(spec.fact, f, needCost, spec.raw || process.env.REPORTS_RAW === '1' ? null : rollupKind(spec, f), preagg ? keys : null);
   const dims = spec.dims.map((k) => DIMS[k]);

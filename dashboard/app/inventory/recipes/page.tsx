@@ -13,8 +13,11 @@ interface Recipe {
   netPrice: number;
   cost: number;
   costPercent: number | null;
-  lines: { itemId: string; name: string; baseUnit: string; quantity: string; unitCost: string; cost: number }[];
+  lines: { itemId: string; name: string; baseUnit: string; quantity: string; unitCost: string; cost: number; substitutes?: { itemId: string; name: string; quantity: string; priority: number }[] }[];
 }
+
+/** بديل مكوّن: يُستعمل بالترتيب حين لا يكفي رصيد الأساسي في الفرع */
+interface Sub { itemId: string; quantity: string }
 
 interface ModLine { itemId: string; name?: string; baseUnit?: string; quantity: string; replacesItemId: string | null; replacesName?: string | null; cost?: number | null }
 interface ModRecipe {
@@ -25,7 +28,7 @@ interface ModRecipe {
 export default function RecipesPage() {
   const [list, setList] = useState<Recipe[]>([]);
   const [items, setItems] = useState<InvItem[]>([]);
-  const [edit, setEdit] = useState<{ productId: string; name: string; lines: { itemId: string; quantity: string }[] } | null>(null);
+  const [edit, setEdit] = useState<{ productId: string; name: string; lines: { itemId: string; quantity: string }[]; subs: Record<string, Sub[]> } | null>(null);
   const [filter, setFilter] = useState<'all' | 'missing'>('all');
   const [tab, setTab] = useState<'products' | 'modifiers'>('products');
   const [mods, setMods] = useState<ModRecipe[]>([]);
@@ -50,7 +53,11 @@ export default function RecipesPage() {
     if (!edit) return;
     setError(null);
     try {
-      await put(`/admin/inventory/recipes/${edit.productId}`, { lines: edit.lines.filter((l) => l.itemId && Number(l.quantity) > 0) });
+      await put(`/admin/inventory/recipes/${edit.productId}`, {
+        lines: edit.lines.filter((l) => l.itemId && Number(l.quantity) > 0).map((l) => ({
+          ...l, substitutes: (edit.subs[l.itemId] ?? []).filter((s) => s.itemId && Number(s.quantity) > 0),
+        })),
+      });
       setEdit(null);
       load();
     } catch (e) {
@@ -138,10 +145,11 @@ export default function RecipesPage() {
               <tr key={r.productId}>
                 <td><strong>{r.name}</strong></td>
                 <td>{sar(r.netPrice)}</td>
-                <td className="small">{r.lines.map((l) => l.name).join('، ') || <span className="muted">—</span>}</td>
+                <td className="small">{r.lines.map((l) => (l.substitutes?.length ? `${l.name} (أو ${l.substitutes.map((s) => s.name).join(' / ')})` : l.name)).join('، ') || <span className="muted">—</span>}</td>
                 <td>{r.lines.length ? sar(r.cost) : '—'}</td>
                 <td>{r.lines.length && r.costPercent != null ? <span className={`badge ${tone(r.costPercent)}`}>{r.costPercent}%</span> : '—'}</td>
-                <td><button className="btn small" onClick={() => setEdit({ productId: r.productId, name: r.name, lines: r.lines.map((l) => ({ itemId: l.itemId, quantity: String(Number(l.quantity)) })) })}>
+                <td><button className="btn small" onClick={() => setEdit({ productId: r.productId, name: r.name, lines: r.lines.map((l) => ({ itemId: l.itemId, quantity: String(Number(l.quantity)) })),
+                  subs: Object.fromEntries(r.lines.map((l) => [l.itemId, (l.substitutes ?? []).map((s) => ({ itemId: s.itemId, quantity: String(Number(s.quantity)) }))])) })}>
                   {r.lines.length ? 'تعديل' : 'إضافة وصفة'}</button></td>
               </tr>
             ))}
@@ -198,6 +206,44 @@ export default function RecipesPage() {
           <p className="muted small">الكميات لكل طبق واحد، بالوحدة الأساسية لكل صنف.</p>
           <LinesEditor items={items.filter((i) => i.isActive)} lines={edit.lines} onChange={(lines) => setEdit({ ...edit, lines })}
             unitOf={(id) => items.find((i) => i.id === id)?.baseUnit ?? ''} label="الكمية لكل طبق" />
+
+          <h3 className="mt">البدائل عند نفاد المكوّن</h3>
+          <p className="muted small">
+            مثل نوعين من الأكواب: يُخصم المكوّن الأساسي ما دام رصيده في الفرع يكفي، وإلا أول بديل يكفي رصيده بالترتيب.
+            إن لم يكفِ شيء يُخصم الأساسي (ويظهر رصيده بالسالب في الجرد).
+          </p>
+          {edit.lines.filter((l) => l.itemId).map((l) => {
+            const subs = edit.subs[l.itemId] ?? [];
+            const setSubs = (next: Sub[]) => setEdit({ ...edit, subs: { ...edit.subs, [l.itemId]: next } });
+            const unit = (id: string) => items.find((i) => i.id === id)?.baseUnit ?? '';
+            return (
+              <div key={l.itemId} className="sub-block">
+                <div className="row-inline">
+                  <strong>{items.find((i) => i.id === l.itemId)?.name}</strong>
+                  <span className="muted small">{l.quantity} {unit(l.itemId)} · الأساسي</span>
+                  <button type="button" className="btn small" onClick={() => setSubs([...subs, { itemId: '', quantity: l.quantity }])}>+ بديل</button>
+                </div>
+                {subs.map((s, k) => (
+                  <div key={k} className="row-inline">
+                    <span className="muted small">البديل {k + 1}</span>
+                    <select aria-label={`بديل ${k + 1}`} value={s.itemId} onChange={(e) => setSubs(subs.map((x, j) => (j === k ? { ...x, itemId: e.target.value } : x)))}>
+                      <option value="">— اختر —</option>
+                      {items.filter((i) => i.isActive && i.id !== l.itemId && !subs.some((x, j) => j !== k && x.itemId === i.id))
+                        .map((i) => <option key={i.id} value={i.id}>{i.name} ({i.baseUnit})</option>)}
+                    </select>
+                    <input dir="ltr" className="narrow" inputMode="decimal" aria-label={`كمية البديل ${k + 1}`} value={s.quantity}
+                      onChange={(e) => setSubs(subs.map((x, j) => (j === k ? { ...x, quantity: e.target.value.replace(/[^\d.]/g, '') } : x)))} />
+                    <span className="muted small">{unit(s.itemId)}</span>
+                    {k > 0 && (
+                      <button type="button" className="btn small ghost" aria-label="رفع الأولوية"
+                        onClick={() => setSubs(subs.map((x, j) => (j === k - 1 ? subs[k] : j === k ? subs[k - 1] : x)))}>↑</button>
+                    )}
+                    <button type="button" className="btn small ghost" aria-label="حذف البديل" onClick={() => setSubs(subs.filter((_, j) => j !== k))}>✕</button>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
         </Modal>
       )}
     </Shell>

@@ -169,6 +169,8 @@ export default function ChannelsPage() {
         </div>
       </div>
 
+      <ChannelCostsCard providers={providers} products={products} />
+
       {form && (
         <Modal title={form.id ? 'تعديل مزود توصيل' : 'مزود توصيل جديد'} onClose={() => setForm(null)}
           footer={<><ErrorBox error={error} /><button className="btn" onClick={() => setForm(null)}>إلغاء</button><button className="btn primary" onClick={saveProvider}>حفظ</button></>}>
@@ -188,5 +190,128 @@ export default function ChannelsPage() {
         </Modal>
       )}
     </Shell>
+  );
+}
+
+interface ChannelCostRow {
+  id: string; orderType: ChannelPrice['orderType']; providerId: string | null; providerName: string | null;
+  productId: string | null; productName: string | null; itemId: string; itemName: string; baseUnit: string;
+  quantity: string; per: 'ITEM' | 'ORDER'; note: string | null; unitCost: number;
+}
+interface StockItem { id: string; name: string; baseUnit: string; isActive: boolean }
+const TYPE_AR: Record<ChannelPrice['orderType'], string> = { DRIVE_THRU: 'درايف ثرو', DINE_IN: 'محلي', TAKEAWAY: 'سفري', DELIVERY: 'توصيل' };
+
+/**
+ * تكلفة إضافية حسب القناة: مكوّنات تُستهلك فوق الوصفة حين يُباع المنتج عبر قناة معيّنة
+ * (استيكر المزوّد على كل موكا، كيس توصيل لكل طلب…). تُخصم من المخزون وتدخل في التكلفة والربحية.
+ */
+function ChannelCostsCard({ providers, products }: { providers: Provider[]; products: Product[] }) {
+  const [rows, setRows] = useState<ChannelCostRow[]>([]);
+  const [items, setItems] = useState<StockItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const blank = { channel: 'DELIVERY|', productId: '', itemId: '', quantity: '1', per: 'ITEM' as 'ITEM' | 'ORDER', note: '' };
+  const [f, setF] = useState<typeof blank | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setRows(await api<ChannelCostRow[]>('/admin/channels/costs'));
+      setItems((await api<StockItem[]>('/admin/inventory/items')).filter((i) => i.isActive));
+    } catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const channels = [
+    ...(['DRIVE_THRU', 'DINE_IN', 'TAKEAWAY', 'DELIVERY'] as const).map((t) => ({ key: `${t}|`, label: t === 'DELIVERY' ? 'كل طلبات التوصيل' : TYPE_AR[t] })),
+    ...providers.filter((p) => p.isActive).map((p) => ({ key: `DELIVERY|${p.id}`, label: `توصيل — ${p.name}` })),
+  ];
+
+  async function add() {
+    if (!f) return;
+    if (!f.itemId) return setError('اختر صنف المخزون');
+    if (!(Number(f.quantity) > 0)) return setError('الكمية أكبر من صفر');
+    const [orderType, providerId] = f.channel.split('|');
+    setBusy(true); setError(null);
+    try {
+      await post('/admin/channels/costs', {
+        orderType, providerId: providerId || null, productId: f.productId || null, itemId: f.itemId,
+        quantity: f.quantity, per: f.per, note: f.note.trim() || undefined,
+      });
+      setF(null); await load();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  async function remove(r: ChannelCostRow) {
+    if (!confirm(`حذف «${r.itemName}» من ${r.providerName ?? TYPE_AR[r.orderType]}؟`)) return;
+    try { await api(`/admin/channels/costs/${r.id}`, { method: 'DELETE' }); await load(); } catch (e) { setError((e as Error).message); }
+  }
+
+  return (
+    <div className="card mt">
+      <div className="card-head">
+        <h2>تكاليف إضافية حسب القناة</h2>
+        <button className="btn small" onClick={() => { setError(null); setF(blank); }}>+ تكلفة</button>
+      </div>
+      <p className="muted small">
+        مكوّنات تُخصم من المخزون فوق الوصفة حين يُباع المنتج عبر القناة، مثل استيكر المزوّد على كل موكا أو كيس توصيل لكل طلب.
+        تدخل في تكلفة المبيعات وربحية القنوات. «لكل طلب» لا تُوزَّع على الأصناف في تقارير تكلفة الصنف.
+      </p>
+      {!f && <ErrorBox error={error} />}
+      <table>
+        <thead><tr><th>القناة</th><th>المنتج</th><th>المكوّن</th><th>الكمية</th><th>التكلفة الحالية</th><th>ملاحظة</th><th></th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id}>
+              <td>{r.providerName ? `توصيل — ${r.providerName}` : r.orderType === 'DELIVERY' ? 'كل طلبات التوصيل' : TYPE_AR[r.orderType]}</td>
+              <td>{r.productName ?? <span className="muted">كل المنتجات</span>}</td>
+              <td>{r.itemName}</td>
+              <td className="small">{Number(r.quantity).toLocaleString('en-US', { maximumFractionDigits: 4 })} {r.baseUnit} {r.per === 'ORDER' ? 'لكل طلب' : 'لكل وحدة'}</td>
+              <td className="small">{sar(r.unitCost)}</td>
+              <td className="small muted">{r.note}</td>
+              <td><button className="btn small ghost" onClick={() => remove(r)}>حذف</button></td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={7} className="muted">لا تكاليف إضافية. مثال: استيكر هنقرستيشن على الموكا، أو كيس لكل طلب توصيل.</td></tr>}
+        </tbody>
+      </table>
+
+      {f && (
+        <Modal title="تكلفة إضافية حسب القناة" onClose={() => setF(null)}
+          footer={<><ErrorBox error={error} /><button className="btn" onClick={() => setF(null)}>إلغاء</button><button className="btn primary" disabled={busy} onClick={add}>إضافة</button></>}>
+          <div className="fields">
+            <div className="row-2">
+              <label>القناة
+                <select value={f.channel} onChange={(e) => setF({ ...f, channel: e.target.value })}>
+                  {channels.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                </select>
+              </label>
+              <label>المنتج
+                <select value={f.productId} onChange={(e) => setF({ ...f, productId: e.target.value })}>
+                  <option value="">كل المنتجات</option>
+                  {products.filter((p) => !p.parentId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="row-2">
+              <label>صنف المخزون
+                <select value={f.itemId} onChange={(e) => setF({ ...f, itemId: e.target.value })}>
+                  <option value="">— اختر —</option>
+                  {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.baseUnit})</option>)}
+                </select>
+              </label>
+              <label>الكمية بالوحدة الأساسية
+                <input dir="ltr" inputMode="decimal" value={f.quantity} onChange={(e) => setF({ ...f, quantity: e.target.value.replace(/[^\d.]/g, '') })} />
+              </label>
+            </div>
+            <div className="row-inline">
+              <label className="inline check"><input type="radio" checked={f.per === 'ITEM'} onChange={() => setF({ ...f, per: 'ITEM' })} /> لكل وحدة مباعة</label>
+              <label className="inline check"><input type="radio" checked={f.per === 'ORDER'} onChange={() => setF({ ...f, per: 'ORDER' })} /> مرة لكل طلب</label>
+            </div>
+            <label>ملاحظة (اختياري)<input value={f.note} maxLength={120} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
+            <p className="muted small">المنتج ذو المقاسات يشمل كل مقاساته. قاعدة «كل طلبات التوصيل» تُطبّق مع قاعدة المزوّد معًا إن وُجدتا.</p>
+          </div>
+        </Modal>
+      )}
+    </div>
   );
 }

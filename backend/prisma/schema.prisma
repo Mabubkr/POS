@@ -395,6 +395,7 @@ model Product {
   inCombos    ComboItem[] @relation("ComboChild")
   recipe      RecipeLine[]
   channelPrices ProductChannelPrice[]
+  channelCosts  ChannelCost[]
 
   @@unique([companyId, sku])
   @@index([companyId, updatedAt])
@@ -862,6 +863,8 @@ model InventoryItem {
   productionOutputs ProductionRecipe[] @relation("ProductionOutput")
   productionInputs  ProductionRecipeLine[]
   resaleProducts    Product[] @relation("ResaleStock")
+  channelCosts      ChannelCost[]
+  substituteUses    RecipeSubstitute[] @relation("RecipeSubstituteItem")
 
   @@unique([companyId, sku])
   @@unique([companyId, name])
@@ -1142,8 +1145,24 @@ model RecipeLine {
 
   product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   item      InventoryItem @relation(fields: [itemId], references: [id])
+  substitutes RecipeSubstitute[]
 
   @@unique([productId, itemId])
+}
+
+/// بديل لمكوّن في الوصفة بأولوية: عند البيع يُخصم المكوّن الأساسي إن كفى رصيده في الفرع،
+/// وإلا أول بديل (بالأولوية) يكفي رصيده؛ وإن لم يكفِ شيء يُخصم الأساسي (رصيد سالب يظهر في الجرد).
+model RecipeSubstitute {
+  id           String  @id @default(uuid()) @db.Uuid
+  recipeLineId String  @db.Uuid
+  itemId       String  @db.Uuid
+  quantity     Decimal @db.Decimal(18, 4) // بالوحدة الأساسية للبديل لكل صنف مباع
+  priority     Int     @default(1)        // 1 = أول بديل بعد الأساسي
+
+  recipeLine   RecipeLine    @relation(fields: [recipeLineId], references: [id], onDelete: Cascade)
+  item         InventoryItem @relation("RecipeSubstituteItem", fields: [itemId], references: [id])
+
+  @@unique([recipeLineId, itemId])
 }
 
 /// وصفة التصنيع لصنف مُحضّر: الناتج القياسي ومكوناته
@@ -1248,8 +1267,30 @@ model DeliveryProvider {
   isActive     Boolean @default(true)
   sortOrder    Int     @default(0)
   prices       ProductChannelPrice[]
+  channelCosts ChannelCost[]
 
   @@unique([companyId, name])
+}
+
+/// تكلفة إضافية حسب القناة: مكوّن مخزون يُستهلك فوق الوصفة حين يُباع عبر نوع طلب (ومزوّد توصيل معيّن اختياريًا)،
+/// مثل استيكر المزوّد على كل موكا، أو كيس توصيل لكل طلب. يُخصم من المخزون ويدخل في التكلفة والربحية.
+model ChannelCost {
+  id         String    @id @default(uuid()) @db.Uuid
+  companyId  String    @db.Uuid
+  orderType  OrderType
+  providerId String?   @db.Uuid // فارغ = كل طلبات هذا النوع
+  productId  String?   @db.Uuid // فارغ = كل المنتجات
+  itemId     String    @db.Uuid
+  quantity   Decimal   @db.Decimal(18, 4) // بالوحدة الأساسية
+  per        String    @default("ITEM") // ITEM لكل وحدة مباعة | ORDER مرة لكل طلب فيه المنتج (أو أي منتج)
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  provider   DeliveryProvider? @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  product    Product?          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  item       InventoryItem     @relation(fields: [itemId], references: [id])
+
+  @@index([companyId, orderType])
 }
 
 /// سعر المنتج حسب نوع الطلب، ولمزود توصيل معيّن (يتقدّم على السعر الأساسي)

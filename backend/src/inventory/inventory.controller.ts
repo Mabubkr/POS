@@ -146,8 +146,18 @@ class ModifierRecipeDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => ModifierRecipeLineDto) lines: ModifierRecipeLineDto[];
 }
 
+class SubstituteDto {
+  @IsUUID() itemId: string;
+  @IsNumberString() quantity: string;
+}
+
+/** سطر وصفة المنتج: مع بدائل مرتبة بالأولوية (الأول يُستعمل أولًا إن نقص الأساسي) */
+class RecipeLineDto extends QtyLineDto {
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => SubstituteDto) substitutes?: SubstituteDto[];
+}
+
 class RecipeDto {
-  @IsArray() @ValidateNested({ each: true }) @Type(() => QtyLineDto) lines: QtyLineDto[];
+  @IsArray() @ValidateNested({ each: true }) @Type(() => RecipeLineDto) lines: RecipeLineDto[];
 }
 
 class ProductionRecipeDto {

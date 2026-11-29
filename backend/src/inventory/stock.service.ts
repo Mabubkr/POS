@@ -1,10 +1,13 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { Prisma, StockDocType } from '@prisma/client';
+import { OrderType, Prisma, StockDocType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from './fx';
 import { ACCOUNTS, JLine, journal, move, nextNumber } from './ledger';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
+
+/** مكوّن وصفة له بدائل: الخيارات بالترتيب (الأساسي أولًا)، وكمية كل خيار لكل وحدة × عدد الوحدات المباعة */
+interface ChoiceGroup { key: string; options: { itemId: string; qty: Fx }[]; mult: number }
 const PREFIX: Record<StockDocType, string> = { PRODUCTION: 'MO', TRANSFER: 'TR', COUNT: 'SC', WASTE: 'WS', OPENING: 'OB' };
 
 export interface StockDocInput {
@@ -26,17 +29,30 @@ export class StockService {
 
   // ═════════════ الوصفات ═════════════
 
-  async setRecipe(companyId: string, productId: string, lines: { itemId: string; quantity: string }[]) {
+  async setRecipe(companyId: string, productId: string, lines: { itemId: string; quantity: string; substitutes?: { itemId: string; quantity: string }[] }[]) {
     const p = await this.prisma.product.findFirst({ where: { id: productId, companyId } });
     if (!p) throw new NotFoundException('المنتج غير موجود');
-    await this.checkItems(companyId, lines.map((l) => l.itemId));
+    await this.checkItems(companyId, [...lines.map((l) => l.itemId), ...lines.flatMap((l) => (l.substitutes ?? []).map((s) => s.itemId))]);
     const clean = lines.filter((l) => Fx.of(l.quantity).isPos());
-    await this.prisma.$transaction([
-      this.prisma.recipeLine.deleteMany({ where: { productId } }),
-      this.prisma.recipeLine.createMany({
-        data: clean.map((l) => ({ productId, itemId: l.itemId, quantity: Fx.of(l.quantity).toFixed(4) })),
-      }),
-    ]);
+    if (new Set(clean.map((l) => l.itemId)).size !== clean.length) throw new BadRequestException('مكوّن مكرر في الوصفة');
+    for (const l of clean) {
+      const subs = (l.substitutes ?? []).filter((s) => Fx.of(s.quantity).isPos());
+      if (subs.some((s) => s.itemId === l.itemId)) throw new BadRequestException('البديل لا يكون المكوّن نفسه');
+      if (new Set(subs.map((s) => s.itemId)).size !== subs.length) throw new BadRequestException('بديل مكرر لنفس المكوّن');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.recipeLine.deleteMany({ where: { productId } });
+      for (const l of clean) {
+        const subs = (l.substitutes ?? []).filter((s) => Fx.of(s.quantity).isPos());
+        await tx.recipeLine.create({
+          data: {
+            productId, itemId: l.itemId, quantity: Fx.of(l.quantity).toFixed(4),
+            // الترتيب في القائمة هو الأولوية
+            substitutes: subs.length ? { create: subs.map((s, k) => ({ itemId: s.itemId, quantity: Fx.of(s.quantity).toFixed(4), priority: k + 1 })) } : undefined,
+          },
+        });
+      }
+    }, TX);
     return this.recipeWithCost(companyId, productId);
   }
 
@@ -103,7 +119,10 @@ export class StockService {
 
   /** الوصفة مع تكلفتها الحالية (بمتوسط تكلفة الفرع أو متوسط كل الفروع) ونسبة التكلفة من سعر البيع */
   async recipeWithCost(companyId: string, productId: string, branchId?: string) {
-    const p = await this.prisma.product.findFirst({ where: { id: productId, companyId }, include: { recipe: { include: { item: true } } } });
+    const p = await this.prisma.product.findFirst({
+      where: { id: productId, companyId },
+      include: { recipe: { include: { item: true, substitutes: { orderBy: { priority: 'asc' }, include: { item: { select: { name: true, baseUnit: true } } } } } } },
+    });
     if (!p) throw new NotFoundException();
     const levels = await this.prisma.stockLevel.findMany({
       where: { itemId: { in: p.recipe.map((r) => r.itemId) }, ...(branchId ? { branchId } : {}) },
@@ -114,7 +133,10 @@ export class StockService {
       const val = ls.reduce((s, l) => s.add(l.value), Fx.ZERO);
       const last = ls.reduce((m, l) => m.max(Fx.of(l.lastCost)), Fx.ZERO);
       const unit = qty.isPos() ? val.div(qty) : last;
-      return { itemId: r.itemId, name: r.item.name, baseUnit: r.item.baseUnit, quantity: r.quantity.toString(), unitCost: unit.toFixed(6), cost: unit.mul(r.quantity).round() };
+      return {
+        itemId: r.itemId, name: r.item.name, baseUnit: r.item.baseUnit, quantity: r.quantity.toString(), unitCost: unit.toFixed(6), cost: unit.mul(r.quantity).round(),
+        substitutes: r.substitutes.map((s) => ({ itemId: s.itemId, name: s.item.name, baseUnit: s.item.baseUnit, quantity: s.quantity.toString(), priority: s.priority })),
+      };
     });
     const cost = lines.reduce((s, l) => s + l.cost, 0);
     const netPrice = Math.round((p.price * 10000) / (10000 + p.taxRateBp)); // سعر البيع قبل الضريبة
@@ -330,20 +352,35 @@ export class StockService {
     if (order.status === 'REFUNDED' && order.restock && order.refundOfId && !hasReversal) await this.restock(order);
   }
 
-  /** كميات المكونات لأصناف الطلب: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة */
-  private async needFor(items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[]) {
+  /**
+   * كميات المكونات لأصناف الطلب: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة،
+   * ثم التكلفة الإضافية لقناة البيع (استيكر المزوّد، كيس التوصيل…).
+   * مكوّن له بدائل في الوصفة يعود «مجموعة اختيار» يُحسم بديلها لاحقًا برصيد الفرع (البيع) أو بما خُصم فعلًا (المرتجع).
+   */
+  private async needFor(
+    items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[],
+    ctx?: { companyId: string; type: OrderType; providerId: string | null },
+  ): Promise<{ need: Map<string, Fx>; groups: ChoiceGroup[] }> {
     const modIds = (i: { modifiers?: Prisma.JsonValue | null }) =>
       (Array.isArray(i.modifiers) ? i.modifiers : []).map((m) => (m as { id?: string } | null)?.id).filter((x): x is string => typeof x === 'string');
     const allMods = [...new Set(items.flatMap(modIds))];
-    const [recipes, modRecipes] = await Promise.all([
-      this.prisma.recipeLine.findMany({ where: { productId: { in: items.map((i) => i.productId) } } }),
+    const productIds = [...new Set(items.map((i) => i.productId))];
+    const [recipes, modRecipes, rules, parents] = await Promise.all([
+      this.prisma.recipeLine.findMany({ where: { productId: { in: productIds } }, include: { substitutes: { orderBy: { priority: 'asc' } } } }),
       allMods.length ? this.prisma.modifierRecipeLine.findMany({ where: { modifierId: { in: allMods } } }) : [],
+      ctx ? this.prisma.channelCost.findMany({
+        where: { companyId: ctx.companyId, orderType: ctx.type, OR: [{ providerId: null }, ...(ctx.providerId ? [{ providerId: ctx.providerId }] : [])] },
+      }) : [],
+      ctx ? this.prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, parentId: true } }) : [],
     ]);
-    if (!recipes.length && !modRecipes.length) return new Map<string, Fx>();
-    // تجميع الاستهلاك لكل صنف مخزون: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة
     const need = new Map<string, Fx>();
+    const groups = new Map<string, ChoiceGroup>();
+    if (!recipes.length && !modRecipes.length && !rules.length) return { need, groups: [] };
+    const add = (itemId: string, q: Fx) => need.set(itemId, (need.get(itemId) ?? Fx.ZERO).add(q));
+    // تجميع الاستهلاك لكل صنف مخزون: وصفة المنتج، ثم ما تغيّره أو تضيفه الإضافات المختارة
     for (const i of items) {
-      const unit = new Map<string, Fx>(recipes.filter((x) => x.productId === i.productId).map((r) => [r.itemId, Fx.of(r.quantity)]));
+      const mine = recipes.filter((x) => x.productId === i.productId);
+      const unit = new Map<string, Fx>(mine.map((r) => [r.itemId, Fx.of(r.quantity)]));
       const lines = modIds(i).flatMap((id) => modRecipes.filter((l) => l.modifierId === id));
       // الاستبدال أولًا (حليب شوفان بدل العادي بنفس كمية وصفة المنتج)، ثم الإضافات بكمياتها
       for (const l of lines.filter((x) => x.replacesItemId)) {
@@ -353,18 +390,60 @@ export class StockService {
         unit.set(l.itemId, (unit.get(l.itemId) ?? Fx.ZERO).add(q));
       }
       for (const l of lines.filter((x) => !x.replacesItemId)) unit.set(l.itemId, (unit.get(l.itemId) ?? Fx.ZERO).add(Fx.of(l.quantity)));
-      for (const [itemId, q] of unit) need.set(itemId, (need.get(itemId) ?? Fx.ZERO).add(q.mul(i.quantity)));
+      // مكوّن له بدائل ولم تستبدله إضافة: كمية الوصفة تذهب لمجموعة اختيار، وما زادته الإضافات يبقى على الأساسي
+      for (const r of mine.filter((x) => x.substitutes.length)) {
+        const q = unit.get(r.itemId);
+        const base = Fx.of(r.quantity);
+        if (!q || q.cmp(base) < 0) continue;
+        const rest = q.sub(base);
+        if (rest.isZero()) unit.delete(r.itemId); else unit.set(r.itemId, rest);
+        const g = groups.get(r.id) ?? { key: r.id, options: [{ itemId: r.itemId, qty: base }, ...r.substitutes.map((s) => ({ itemId: s.itemId, qty: Fx.of(s.quantity) }))], mult: 0 };
+        g.mult += i.quantity;
+        groups.set(r.id, g);
+      }
+      for (const [itemId, q] of unit) add(itemId, q.mul(i.quantity));
     }
-    return need;
+    // تكلفة القناة: المنتج نفسه أو منتجه الأب (المقاسات)، أو كل المنتجات إن لم يُحدَّد منتج
+    const matches = (ruleProduct: string | null, productId: string) =>
+      !ruleProduct || ruleProduct === productId || parents.find((p) => p.id === productId)?.parentId === ruleProduct;
+    for (const r of rules) {
+      const hit = items.filter((i) => matches(r.productId, i.productId));
+      if (!hit.length) continue;
+      const units = r.per === 'ORDER' ? 1 : hit.reduce((s, i) => s + i.quantity, 0);
+      add(r.itemId, Fx.of(r.quantity).mul(units));
+    }
+    return { need, groups: [...groups.values()] };
   }
 
-  private async consume(order: { id: string; companyId: string; branchId: string; createdAt: Date; orderNumber: number; items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[] }) {
-    const need = await this.needFor(order.items);
-    if (!need.size) return;
+  /**
+   * يحسم مجموعات البدائل عند البيع: الأساسي إن كفى رصيد الفرع (بعد ما سيُخصم منه في الطلب نفسه)،
+   * وإلا أول بديل يكفي رصيده بالترتيب؛ وإن لم يكفِ شيء فالأساسي.
+   */
+  private async resolveByStock(tx: Prisma.TransactionClient, branchId: string, need: Map<string, Fx>, groups: ChoiceGroup[]) {
+    if (!groups.length) return;
+    const ids = [...new Set(groups.flatMap((g) => g.options.map((o) => o.itemId)))];
+    const levels = await tx.stockLevel.findMany({ where: { branchId, itemId: { in: ids } }, select: { itemId: true, quantity: true } });
+    const onHand = new Map(levels.map((l) => [l.itemId, Fx.of(l.quantity)]));
+    for (const g of [...groups].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+      const pick = g.options.find((o) => {
+        const want = o.qty.mul(g.mult).add(need.get(o.itemId) ?? Fx.ZERO);
+        return (onHand.get(o.itemId) ?? Fx.ZERO).cmp(want) >= 0;
+      }) ?? g.options[0];
+      need.set(pick.itemId, (need.get(pick.itemId) ?? Fx.ZERO).add(pick.qty.mul(g.mult)));
+    }
+  }
+
+  private async consume(order: {
+    id: string; companyId: string; branchId: string; createdAt: Date; orderNumber: number; type: OrderType; deliveryProviderId: string | null;
+    items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[];
+  }) {
+    const { need, groups } = await this.needFor(order.items, { companyId: order.companyId, type: order.type, providerId: order.deliveryProviderId });
+    if (!need.size && !groups.length) return;
     await this.prisma.$transaction(async (tx) => {
       // قفل على الطلب: المزامنة والمعالجة الدورية قد تصلان له معًا — الثانية تنتظر ثم تجده مخصومًا فتتجاوزه
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order:' + order.id}))`;
       if (await tx.stockMovement.count({ where: { refType: 'ORDER', refId: order.id, type: 'SALE' } })) return;
+      await this.resolveByStock(tx, order.branchId, need, groups);
       const jl: JLine[] = [];
       // ترتيب ثابت للأصناف يمنع الجمود بين طلبين يخصمان نفس الأصناف في نفس اللحظة
       for (const [itemId, qty] of [...need].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -408,10 +487,19 @@ export class StockService {
    * مرتجع مع «إعادة للمخزون» (منتج مغلّف لم يُستهلك): تعود مكونات الأصناف المرتجعة
    * بنفس تكلفة خصمها في الطلب الأصلي، فتنخفض تكلفة المبيعات بقدرها.
    */
-  private async restock(order: { id: string; companyId: string; branchId: string; orderNumber: number; refundOfId: string | null; items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[] }) {
-    const need = await this.needFor(order.items);
-    if (!need.size) return;
+  private async restock(order: {
+    id: string; companyId: string; branchId: string; orderNumber: number; refundOfId: string | null;
+    items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[];
+  }) {
+    // بلا تكلفة القناة: الاستيكر والكيس استُهلكا ولا يعودان للمخزون مع المنتج المرتجع
+    const { need, groups } = await this.needFor(order.items);
+    if (!need.size && !groups.length) return;
     const sold = await this.prisma.stockMovement.findMany({ where: { refType: 'ORDER', refId: order.refundOfId!, type: 'SALE' } });
+    // البدائل: يعود ما خُصم فعلًا في الطلب الأصلي (الأساسي أو البديل)، وإلا الأساسي
+    for (const g of groups) {
+      const pick = g.options.find((o) => sold.some((m) => m.itemId === o.itemId)) ?? g.options[0];
+      need.set(pick.itemId, (need.get(pick.itemId) ?? Fx.ZERO).add(pick.qty.mul(g.mult)));
+    }
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order:' + order.id}))`;
       if (await tx.stockMovement.count({ where: { refType: 'ORDER', refId: order.id, type: 'SALE_REVERSAL' } })) return;
@@ -444,7 +532,8 @@ export class StockService {
     const since = new Date(Date.now() - 3 * 86400_000);
     const companies = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT DISTINCT p."companyId" AS id FROM "RecipeLine" r JOIN "Product" p ON p.id = r."productId"
-      UNION SELECT DISTINCT g."companyId" FROM "ModifierRecipeLine" mr JOIN "Modifier" m ON m.id = mr."modifierId" JOIN "ModifierGroup" g ON g.id = m."groupId"`;
+      UNION SELECT DISTINCT g."companyId" FROM "ModifierRecipeLine" mr JOIN "Modifier" m ON m.id = mr."modifierId" JOIN "ModifierGroup" g ON g.id = m."groupId"
+      UNION SELECT DISTINCT "companyId" FROM "ChannelCost"`;
     for (const c of companies) {
       const orders = await this.prisma.$queryRaw<{ id: string }[]>`
         SELECT o.id FROM "Order" o
@@ -452,7 +541,9 @@ export class StockService {
           AND (EXISTS (SELECT 1 FROM "OrderItem" oi JOIN "RecipeLine" r ON r."productId" = oi."productId" WHERE oi."orderId" = o.id)
             -- أو طلب فيه إضافة لها وصفة (المنتج نفسه قد يكون بلا وصفة)
             OR EXISTS (SELECT 1 FROM "OrderItem" oi, jsonb_array_elements(CASE WHEN jsonb_typeof(oi.modifiers) = 'array' THEN oi.modifiers ELSE '[]'::jsonb END) e
-                       JOIN "ModifierRecipeLine" mr ON mr."modifierId"::text = e->>'id' WHERE oi."orderId" = o.id))
+                       JOIN "ModifierRecipeLine" mr ON mr."modifierId"::text = e->>'id' WHERE oi."orderId" = o.id)
+            -- أو تكلفة قناة لنوع هذا الطلب
+            OR EXISTS (SELECT 1 FROM "ChannelCost" cc WHERE cc."companyId" = o."companyId" AND cc."orderType" = o.type))
           AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."refType" = 'ORDER' AND m."refId" = o.id)
         ORDER BY o."createdAt" LIMIT 200`;
       for (const o of orders) await this.onOrderSynced(o.id);

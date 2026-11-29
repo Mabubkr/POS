@@ -178,6 +178,8 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'PUT', path: '/admin/menu/modifier-groups/:id', action: 'modifiers.update', label: 'تعديل مجموعة إضافات', entity: 'modifierGroup', id: pid, load: modifierGroup },
   ...crud('/admin/channels/providers', 'provider', 'مزود توصيل', generic('deliveryProvider')),
   { method: 'PUT', path: '/admin/channels/prices/:productId', action: 'product.channel_price', label: 'أسعار منتج في القنوات', entity: 'product', id: (c) => c.params.productId, meta: (c) => c.body },
+  { method: 'POST', path: '/admin/channels/costs', action: 'channel.cost_add', label: 'إضافة تكلفة حسب القناة', entity: 'channelCost', id: rid, meta: (c) => c.body },
+  { method: 'DELETE', path: '/admin/channels/costs/:id', action: 'channel.cost_delete', label: 'حذف تكلفة حسب القناة', entity: 'channelCost', id: pid },
 
   // المخزون والوصفات
   ...crud('/admin/inventory/categories', 'invCategory', 'تصنيف مخزون', generic('inventoryCategory'), { del: true }),
