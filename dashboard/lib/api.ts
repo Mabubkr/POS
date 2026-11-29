@@ -97,15 +97,36 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * طلبات القراءة المتطابقة الجارية في نفس اللحظة (مثل الفروع والمناطق تطلبها أكثر من مكوّن في الصفحة)
+ * تُرسل مرة واحدة ويتشاركها الجميع؛ كل مستدعٍ يفكّ النص بنفسه فلا يتشارك الكائن.
+ */
+const inflight = new Map<string, Promise<{ ok: boolean; status: number; text: string }>>();
+
+function rawFetch(path: string, init: RequestInit, headers: Headers, token: string | null) {
+  const run = async () => {
+    const res = await fetch(`${API}${path}`, { ...init, headers });
+    return { ok: res.ok, status: res.status, text: await res.text() };
+  };
+  const isGet = !init.method || init.method.toUpperCase() === 'GET';
+  if (!isGet || init.signal) return run();
+  const key = `${token ?? ''} ${path}`;
+  const hit = inflight.get(key);
+  if (hit) return hit;
+  const p = run().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
 export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
 
-  let res: Response;
+  let res: { ok: boolean; status: number; text: string };
   try {
-    res = await fetch(`${API}${path}`, { ...init, headers });
+    res = await rawFetch(path, init, headers, token);
   } catch {
     throw new ApiError(0, 'تعذّر الاتصال بالخادم — تأكد أن run-backend.bat يعمل');
   }
@@ -113,7 +134,7 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
     logout();
     throw new ApiError(401, 'انتهت الجلسة');
   }
-  const text = await res.text();
+  const text = res.text;
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
     const msg = Array.isArray(data?.message) ? data.message.map(arValidation).join('، ') : data?.message ? arValidation(String(data.message)) : `خطأ ${res.status}`;

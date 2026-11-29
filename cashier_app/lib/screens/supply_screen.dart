@@ -75,6 +75,46 @@ class _SupplyScreenState extends State<SupplyScreen> {
   num _factor(Map i) => i['packUnit'] != null ? (_n(i['packFactor']) > 0 ? _n(i['packFactor']) : 1) : 1;
   String _unit(Map i) => (i['packUnit'] ?? i['baseUnit']) as String;
 
+  static String _fmtQty(num q) => q == q.roundToDouble() ? q.toInt().toString() : q.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+
+  /// يقبل الأرقام العربية والفاصلة العربية من لوحة المفاتيح
+  static num? _parseQty(String s) {
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    final t = s.trim().replaceAll('٫', '.').replaceAll(',', '.').split('').map((c) {
+      final k = ar.indexOf(c);
+      return k < 0 ? c : '$k';
+    }).join();
+    return num.tryParse(t);
+  }
+
+  /// كتابة الكمية مباشرة بوحدة الصنف المعروضة (كرتون إن وُجد وإلا الوحدة الأساسية)
+  Future<void> _editQty(Map i) async {
+    final id = i['itemId'] as String;
+    final c = TextEditingController(text: (_packs[id] ?? 0) > 0 ? _fmtQty(_packs[id]!) : '');
+    final v = await showDialog<num>(
+      context: context,
+      builder: (ctx) {
+        void ok() => Navigator.pop(ctx, _parseQty(c.text) ?? 0);
+        return AlertDialog(
+          title: Text(i['name']),
+          content: TextField(
+            controller: c,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(labelText: tr('الكمية'), suffixText: _unit(i)),
+            onSubmitted: (_) => ok(),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('إلغاء'))),
+            FilledButton(onPressed: ok, child: Text(tr('تم'))),
+          ],
+        );
+      },
+    );
+    if (v != null && mounted) setState(() => _packs[id] = v < 0 ? 0 : (v > 9999999 ? 9999999 : v));
+  }
+
   Future<StaffUser?> _approve(String perm, String action) =>
       authorize(context, sync: widget.sync, current: widget.user, permission: perm, action: action);
 
@@ -206,7 +246,23 @@ class _SupplyScreenState extends State<SupplyScreen> {
                         icon: const Icon(Icons.remove_circle_outline),
                         onPressed: q <= 0 ? null : () => setState(() => _packs[id] = (q - 1).clamp(0, 9999)),
                       ),
-                      SizedBox(width: 72, child: Text('${q == q.roundToDouble() ? q.toInt() : q.toStringAsFixed(1)} ${_unit(i)}', textAlign: TextAlign.center)),
+                      // اضغط الرقم لكتابة الكمية مباشرة (مثل 10000 جم) بدل الضغط على + مرارًا
+                      Tooltip(
+                        message: tr('اضغط لكتابة الكمية'),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _editQty(i),
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 88),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text('${_fmtQty(q)} ${_unit(i)}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                      ),
                       IconButton(
                         tooltip: tr('زيادة'),
                         icon: const Icon(Icons.add_circle_outline),
@@ -410,6 +466,46 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   late final _priceReason = {for (final l in _lines) l['id'] as String: TextEditingController()};
   String? _error;
 
+  // أسباب النقص الشائعة: اختيار بلمسة بدل الكتابة؛ «أخرى» تفتح حقل كتابة
+  static const _otherReason = '__other';
+  late final Map<String, String?> _pick = {for (final l in _lines) l['id'] as String: null};
+  List<String> get _reasons => widget.fromSupplier
+      ? const ['لم يوصّل المورّد الكمية كاملة', 'تالف أو مكسور', 'منتهي الصلاحية أو قريب الانتهاء', 'مرفوض لعدم مطابقة المواصفات']
+      : const ['لم تصل ضمن الشحنة', 'تالف أو مكسور أثناء النقل', 'منتهي الصلاحية أو قريب الانتهاء', 'عبوة ناقصة الوزن أو العدد'];
+
+  Widget _reasonField(Map l) {
+    final id = l['id'] as String;
+    final short = (num.tryParse(_qty[id]!.text) ?? 0) < _n(l['issuedQty']);
+    final pick = short ? _pick[id] : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      DropdownButtonFormField<String>(
+        key: ValueKey('$id-$short'),
+        initialValue: pick,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: tr('سبب النقص'), isDense: true),
+        items: [
+          for (final r in _reasons) DropdownMenuItem(value: r, child: Text(tr(r), overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: _otherReason, child: Text(tr('سبب آخر…'))),
+        ],
+        onChanged: short
+            ? (v) => setState(() {
+                  _pick[id] = v;
+                  _reason[id]!.text = v == null || v == _otherReason ? '' : v;
+                })
+            : null,
+      ),
+      if (pick == _otherReason)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: TextField(
+            controller: _reason[id],
+            autofocus: true,
+            decoration: InputDecoration(labelText: tr('اكتب السبب'), isDense: true),
+          ),
+        ),
+    ]);
+  }
+
   static String _fmt(num n) => n == n.roundToDouble() ? n.toInt().toString() : n.toString();
   static String _fmtSar(num n) => n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
 
@@ -494,13 +590,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _reason[l['id']],
-                    enabled: (num.tryParse(_qty[l['id']]!.text) ?? 0) < _n(l['issuedQty']),
-                    decoration: InputDecoration(labelText: tr('سبب النقص'), isDense: true),
-                  ),
-                ),
+                Expanded(child: _reasonField(l)),
               ]),
               if (_priced(l)) ...[
                 const SizedBox(height: 8),

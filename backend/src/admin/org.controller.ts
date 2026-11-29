@@ -196,6 +196,27 @@ export class OrgAdminController {
     return this.prisma.company.findUnique({ where: { id: a.companyId } });
   }
 
+  /** حالة خطوات دليل البدء بعدّادات خفيفة (بدل جلب المنيو والموظفين كاملين في كل فتحة للوحة) */
+  @Get('setup-status')
+  async setupStatus(@CurrentAdmin() a: AdminContext) {
+    const [company, branches, products, cashiers, devices] = await Promise.all([
+      this.prisma.company.findUnique({ where: { id: a.companyId }, select: { vatNumber: true, crNumber: true } }),
+      this.prisma.branch.findMany({ where: { companyId: a.companyId }, select: { city: true, district: true, street: true, buildingNumber: true, postalCode: true } }),
+      this.prisma.product.count({ where: { companyId: a.companyId } }),
+      this.prisma.user.count({
+        where: { companyId: a.companyId, isSystem: false, isActive: true, OR: [{ pinHash: { not: null } }, { pinSealed: { not: null } }] },
+      }),
+      this.prisma.device.count({ where: { branch: { companyId: a.companyId }, lastSeenAt: { not: null } } }),
+    ]);
+    return {
+      company: !!company?.vatNumber && !!company?.crNumber,
+      branch: branches.some((b) => b.city && b.district && b.street && b.buildingNumber && b.postalCode),
+      menu: products > 0,
+      staff: cashiers > 0,
+      device: devices > 0,
+    };
+  }
+
   @Put('company')
   updateCompany(@CurrentAdmin() a: AdminContext, @Body() dto: CompanyDto) {
     forgetCutoffs(a.companyId);

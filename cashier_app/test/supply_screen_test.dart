@@ -128,13 +128,31 @@ void main() {
     expect(find.textContaining('اكتب سبب النقص'), findsOneWidget);
     expect(api.received, isEmpty);
 
-    await tester.enterText(find.widgetWithText(TextField, 'سبب النقص'), 'كرتون تالف');
+    // السبب باختيار جاهز من القائمة بلا كتابة
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تالف أو مكسور أثناء النقل').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد الاستلام'));
     await tester.pumpAndSettle();
     expect(api.received.single['lines'], [
-      {'lineId': 'l1', 'receivedQty': '1500', 'shortReason': 'كرتون تالف'},
+      {'lineId': 'l1', 'receivedQty': '1500', 'shortReason': 'تالف أو مكسور أثناء النقل'},
     ]);
     expect(find.textContaining('مستلم'), findsWidgets);
+  });
+
+  testWidgets('طلب جديد: كتابة الكمية مباشرة (أرقام عربية أيضًا) بدل الضغط على +', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('كل الأصناف'));
+    await tester.pumpAndSettle();
+    // أول صنف بلا وحدة تعبئة: اضغط الرقم واكتب 10000
+    final first = find.byTooltip('اضغط لكتابة الكمية').first;
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '١٠٠٠٠');
+    await tester.tap(find.widgetWithText(FilledButton, 'تم'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10000'), findsWidgets);
   });
 
   testWidgets('توريد المورّد: تعديل الكمية قبل الموعد، ثم الاستلام بفرق وسببه', (tester) async {
@@ -156,7 +174,12 @@ void main() {
     expect(find.textContaining('المطلوب'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'المستلم'), '230');
     await tester.pump();
-    await tester.enterText(find.widgetWithText(TextField, 'سبب النقص'), 'طبق ناقص');
+    // «سبب آخر…» تفتح حقل كتابة حرة
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('سبب آخر…').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'اكتب السبب'), 'طبق ناقص');
     await tester.tap(find.text('تأكيد الاستلام'));
     await tester.pumpAndSettle();
     expect(api.delivered.single['lines'], [{'lineId': 'pl1', 'receivedQty': '230', 'shortReason': 'طبق ناقص'}]);
