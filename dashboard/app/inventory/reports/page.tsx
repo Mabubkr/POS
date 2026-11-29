@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../../components/Shell';
 import { api, Branch, sar } from '../../../lib/api';
 import { InvItem, qtyLabel, today, unitCostLabel } from '../../../lib/inventory';
+import Analytics from './Analytics';
 
-type Tab = 'valuation' | 'card' | 'trial' | 'journal';
+type Tab = 'valuation' | 'analytics' | 'card' | 'trial' | 'journal';
 const MOVE: Record<string, string> = {
   OPENING: 'رصيد افتتاحي', PURCHASE: 'شراء', PURCHASE_RETURN: 'مرتجع مشتريات', SALE: 'بيع', SALE_REVERSAL: 'إلغاء بيع',
   PRODUCTION_IN: 'إنتاج', PRODUCTION_OUT: 'استهلاك تصنيع', TRANSFER_OUT: 'تحويل صادر', TRANSFER_IN: 'تحويل وارد',
@@ -65,7 +66,7 @@ export default function InventoryReportsPage() {
   return (
     <Shell title="تقارير المخزون">
       <div className="tabs">
-        {([['valuation', 'تقييم المخزون'], ['card', 'كرت الصنف'], ['trial', 'ميزان المراجعة'], ['journal', 'دفتر اليومية']] as [Tab, string][]).map(([k, l]) => (
+        {([['valuation', 'تقييم المخزون'], ['analytics', 'تحليلات المخزون'], ['card', 'كرت الصنف'], ['trial', 'ميزان المراجعة'], ['journal', 'دفتر اليومية']] as [Tab, string][]).map(([k, l]) => (
           <button key={k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
@@ -129,6 +130,8 @@ export default function InventoryReportsPage() {
           </>
         );
       })()}
+
+      {tab === 'analytics' && <Analytics branches={branches} from={from} to={to} dates={dates} setError={setError} />}
 
       {tab === 'card' && (
         <>

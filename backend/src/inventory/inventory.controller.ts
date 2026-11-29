@@ -15,6 +15,7 @@ import { Fx } from './fx';
 import { ProductionService } from './production.service';
 import { PurchasesService } from './purchases.service';
 import { StockService } from './stock.service';
+import { StockReportsService } from './stock-reports.service';
 
 // ───── DTOs (الكميات والأسعار نصوص عشرية لتفادي أخطاء الكسور) ─────
 class ItemDto {
@@ -176,6 +177,7 @@ export class InventoryController {
     private readonly purchases: PurchasesService,
     private readonly stock: StockService,
     private readonly production: ProductionService,
+    private readonly stockReports: StockReportsService,
   ) {}
 
   // ───────────── تصنيفات المخزون ─────────────
@@ -602,6 +604,59 @@ export class InventoryController {
   }
 
   // ───────────── التقارير ─────────────
+
+  // ───── تقارير تحليلية: حركة الخامات، فروقات الجرد، تحت الحد، الهدر، الراكد ─────
+  private period(from?: string, to?: string) {
+    const today = new Date().toISOString().slice(0, 10);
+    const f = from || `${today.slice(0, 8)}01`;
+    const t = to || today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
+    if (f > t) throw new BadRequestException('تاريخ البداية بعد النهاية');
+    if (+new Date(t) - +new Date(f) > 400 * 86400_000) throw new BadRequestException('المدة أطول من 400 يوم');
+    return { f, t };
+  }
+  /** الفروع المسموحة: الفرع المختار أو كل فروع المستخدم (undefined = كل الشركة) */
+  private scoped(a: AdminContext, branchId?: string) {
+    if (branchId) {
+      if (a.branchIds && !a.branchIds.includes(branchId)) throw new ForbiddenException('الفرع خارج نطاقك');
+      return [branchId];
+    }
+    return a.branchIds ?? undefined;
+  }
+
+  @Get('reports/movement-summary')
+  @RequirePermission('inventory.reports')
+  movementSummary(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    const { f, t } = this.period(from, to);
+    return this.stockReports.movementSummary(a.companyId, f, t, this.scoped(a, branchId));
+  }
+
+  @Get('reports/count-variance')
+  @RequirePermission('inventory.reports')
+  countVariance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    const { f, t } = this.period(from, to);
+    return this.stockReports.countVariance(a.companyId, f, t, this.scoped(a, branchId));
+  }
+
+  @Get('reports/below-reorder')
+  @RequirePermission('inventory.reports')
+  belowReorder(@CurrentAdmin() a: AdminContext, @Query('branchId') branchId?: string) {
+    return this.stockReports.belowReorder(a.companyId, this.scoped(a, branchId));
+  }
+
+  @Get('reports/waste')
+  @RequirePermission('inventory.reports')
+  wasteReport(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
+    const { f, t } = this.period(from, to);
+    return this.stockReports.waste(a.companyId, f, t, this.scoped(a, branchId));
+  }
+
+  @Get('reports/unused')
+  @RequirePermission('inventory.reports')
+  unusedReport(@CurrentAdmin() a: AdminContext, @Query('days') days = '30', @Query('branchId') branchId?: string) {
+    const d = Math.min(365, Math.max(1, parseInt(days) || 30));
+    return this.stockReports.unused(a.companyId, d, this.scoped(a, branchId));
+  }
 
   @Get('reports/valuation')
   @RequirePermission('inventory.reports')

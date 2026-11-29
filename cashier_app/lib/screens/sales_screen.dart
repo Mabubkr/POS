@@ -267,6 +267,32 @@ class _SalesScreenState extends State<SalesScreen> {
     _snack(tr('عُلّق الطلب{0} — السلة جاهزة لعميل جديد', [name.isEmpty ? '' : ' «$name»']));
   }
 
+  /// مسح الطلب الحالي كاملًا والبدء من جديد (بعد تأكيد)
+  Future<void> _clearOrder() async {
+    if (cart.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('مسح الطلب؟')),
+        content: Text(tr('سيُحذف كل ما في الطلب الحالي ({0} ر.س) ولا يمكن التراجع. للاحتفاظ به استخدم «تعليق».', [(cart.total / 100).toStringAsFixed(2)])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('إلغاء'))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(tr('مسح الطلب')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      cart.clear();
+      _cartGen++;
+    });
+    _snack(tr('تم مسح الطلب'));
+  }
+
   Future<void> _showHeld(Menu menu) async {
     final picked = await showDialog<Map<String, dynamic>>(
       context: context,

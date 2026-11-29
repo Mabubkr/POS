@@ -3,13 +3,14 @@ import { InventoryController } from './inventory.controller';
 import { ProductionService } from './production.service';
 import { PurchasesService } from './purchases.service';
 import { StockService } from './stock.service';
+import { StockReportsService } from './stock-reports.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { exclusive } from '../prisma/job-lease';
 
 @Global()
 @Module({
   controllers: [InventoryController],
-  providers: [PurchasesService, StockService, ProductionService],
+  providers: [PurchasesService, StockService, ProductionService, StockReportsService],
   exports: [StockService, PurchasesService],
 })
 export class InventoryModule implements OnModuleInit, OnModuleDestroy {
