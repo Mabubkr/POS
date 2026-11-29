@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
 import { api, post, put, sar } from '../../../lib/api';
-import { Supplier, sarToHalalas, today } from '../../../lib/inventory';
+import { InvItem, Supplier, sarToHalalas, today } from '../../../lib/inventory';
 import { arDays } from '../../../lib/arabic';
 
 type Form = Omit<Supplier, 'id' | 'balance' | 'paymentTermsDays'> & { id?: string; paymentTermsDays: string };
@@ -19,6 +19,7 @@ export default function SuppliersPage() {
   const [list, setList] = useState<Supplier[]>([]);
   const [form, setForm] = useState<Form | null>(null);
   const [stmt, setStmt] = useState<Statement | null>(null);
+  const [link, setLink] = useState<{ supplierId: string; name: string; items: InvItem[]; sel: Record<string, string>; q: string } | null>(null);
   const [pay, setPay] = useState<{ supplierId: string; name: string; amount: string; method: 'CASH' | 'BANK'; date: string; reference: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +68,15 @@ export default function SuppliersPage() {
                 <td className="small">{s.paymentTermsDays ? arDays(s.paymentTermsDays) : 'نقدًا'}</td>
                 <td className={(s.balance ?? 0) > 0 ? '' : 'muted'}>{s.balance === null ? '—' : sar(s.balance)}</td>
                 <td className="row-actions">
+                  <button className="btn small" onClick={() => run(async () => {
+                    const [items, links] = await Promise.all([
+                      api<InvItem[]>('/admin/inventory/items'),
+                      api<{ supplierId: string; itemId: string; supplierSku: string | null }[]>('/admin/inventory/supplier-items'),
+                    ]);
+                    const sel: Record<string, string> = {};
+                    links.filter((x) => x.supplierId === s.id).forEach((x) => { sel[x.itemId] = x.supplierSku ?? ''; });
+                    setLink({ supplierId: s.id, name: s.name, items: items.filter((i) => i.isActive && i.type !== 'PREPARED'), sel, q: '' });
+                  }, () => undefined)}>الأصناف</button>
                   {!scoped && <button className="btn small" onClick={() => run(async () => setStmt(await api<Statement>(`/admin/inventory/suppliers/${s.id}/statement`)), () => undefined)}>كشف حساب</button>}
                   <button className="btn small" onClick={() => setPay({ supplierId: s.id, name: s.name, amount: '', method: 'BANK', date: today(), reference: '' })}>سداد</button>
                   <button className="btn ghost small" onClick={() => setForm({ ...s, vatNumber: s.vatNumber ?? '', crNumber: s.crNumber ?? '', phone: s.phone ?? '', email: s.email ?? '', address: s.address ?? '', paymentTermsDays: String(s.paymentTermsDays) })}>تعديل</button>
@@ -92,6 +102,41 @@ export default function SuppliersPage() {
               <label className="inline check"><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /> نشط</label>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {link && (
+        <Modal title={`أصناف المورد: ${link.name}`} onClose={() => setLink(null)}
+          footer={<>
+            <ErrorBox error={error} />
+            <span className="muted small">{Object.keys(link.sel).length} صنف</span>
+            <button className="btn" onClick={() => setLink(null)}>إلغاء</button>
+            <button className="btn primary" onClick={() => run(() => put(`/admin/inventory/suppliers/${link.supplierId}/items`, {
+              items: Object.entries(link.sel).map(([itemId, sku]) => ({ itemId, supplierSku: sku || undefined })),
+            }), () => setLink(null))}>حفظ</button>
+          </>}>
+          <div className="toolbar">
+            <input placeholder="بحث في الأصناف" value={link.q} onChange={(e) => setLink({ ...link, q: e.target.value })} style={{ flex: 1 }} />
+          </div>
+          <table>
+            <thead><tr><th></th><th>الصنف</th><th>كود المورد</th></tr></thead>
+            <tbody>
+              {link.items.filter((i) => !link.q || i.name.includes(link.q)).map((i) => {
+                const on = link.sel[i.id] !== undefined;
+                return (
+                  <tr key={i.id} className={on ? '' : 'dim'}>
+                    <td><input type="checkbox" checked={on} onChange={(e) => {
+                      const sel = { ...link.sel };
+                      if (e.target.checked) sel[i.id] = ''; else delete sel[i.id];
+                      setLink({ ...link, sel });
+                    }} /></td>
+                    <td>{i.name}</td>
+                    <td>{on && <input dir="ltr" value={link.sel[i.id]} onChange={(e) => setLink({ ...link, sel: { ...link.sel, [i.id]: e.target.value } })} />}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </Modal>
       )}
 

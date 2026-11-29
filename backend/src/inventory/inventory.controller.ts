@@ -6,7 +6,7 @@ import {
 import { InventoryItemType, StockDocType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { PrismaService } from '../prisma/prisma.service';
@@ -116,6 +116,17 @@ class CategoryDto {
   @IsString() @MinLength(1) name: string;
   @IsOptional() @IsInt() sortOrder?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  /** المجموعة الرئيسية (مستويان فقط). غير مذكور = بلا تغيير، وnull = مجموعة رئيسية */
+  @IsOptional() @IsUUID() parentId?: string | null;
+}
+
+class SupplierItemDto {
+  @IsUUID() itemId: string;
+  @IsOptional() @IsString() supplierSku?: string;
+  @IsOptional() @IsBoolean() isPreferred?: boolean;
+}
+class SupplierItemsDto {
+  @IsArray() @ArrayMaxSize(3000) @ValidateNested({ each: true }) @Type(() => SupplierItemDto) items: SupplierItemDto[];
 }
 
 class ProductionOrderDto {
@@ -189,12 +200,31 @@ export class InventoryController {
       select: { id: true, group: true },
     });
     for (const it of legacy) {
-      const name = it.group!.trim();
-      if (!name) continue;
-      const cat = await this.prisma.inventoryCategory.upsert({
-        where: { companyId_name: { companyId, name } }, update: {}, create: { companyId, name },
-      });
-      await this.prisma.inventoryItem.update({ where: { id: it.id }, data: { categoryId: cat.id } });
+      // «أب > ابن» (أو ›) ينشئ مجموعة رئيسية وفرعية تحتها؛ الصنف يتبع الفرعية ويحمل اسمها في group
+      const parts = it.group!.split(/[>›]/).map((p) => p.trim()).filter(Boolean).slice(0, 2);
+      if (!parts.length) continue;
+      const upsert = (name: string, parentId?: string) =>
+        this.prisma.inventoryCategory.upsert({ where: { companyId_name: { companyId, name } }, update: {}, create: { companyId, name, ...(parentId ? { parentId } : {}) } });
+      const parent = parts.length === 2 ? await upsert(parts[0]) : null;
+      const leaf = parts[parts.length - 1];
+      let cat = await upsert(leaf, parent && !parent.parentId ? parent.id : undefined);
+      // الفرعية الموجودة سلفًا بلا أب تُربط بالأب المذكور إن كانت بلا أبناء
+      if (parent && !parent.parentId && !cat.parentId && cat.id !== parent.id && !(await this.prisma.inventoryCategory.count({ where: { parentId: cat.id } }))) {
+        cat = await this.prisma.inventoryCategory.update({ where: { id: cat.id }, data: { parentId: parent.id } });
+      }
+      await this.prisma.inventoryItem.update({ where: { id: it.id }, data: { categoryId: cat.id, group: cat.name } });
+    }
+  }
+
+  /** مجموعة أب صالحة: من الشركة، رئيسية (مستويان فقط)، وليست المجموعة نفسها، والمجموعة ليس لها فروع */
+  private async checkParent(companyId: string, parentId: string | null | undefined, selfId?: string) {
+    if (!parentId) return;
+    if (parentId === selfId) throw new BadRequestException('المجموعة لا تكون أبًا لنفسها');
+    const p = await this.prisma.inventoryCategory.findFirst({ where: { id: parentId, companyId } });
+    if (!p) throw new BadRequestException('المجموعة الرئيسية غير موجودة');
+    if (p.parentId) throw new BadRequestException('المستويات مستويان فقط: اختر مجموعة رئيسية');
+    if (selfId && (await this.prisma.inventoryCategory.count({ where: { parentId: selfId } }))) {
+      throw new BadRequestException('هذه المجموعة لها مجموعات فرعية فلا تُنقل تحت مجموعة أخرى');
     }
   }
 
@@ -207,13 +237,22 @@ export class InventoryController {
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       include: { _count: { select: { items: true } } },
     });
-    return list.map(({ _count, ...c }) => ({ ...c, itemCount: _count.items }));
+    const byId = new Map(list.map((c) => [c.id, c]));
+    const rows = list.map(({ _count, ...c }) => {
+      const parent = c.parentId ? byId.get(c.parentId) : undefined;
+      return { ...c, itemCount: _count.items, level: parent ? 1 : 0, path: parent ? `${parent.name} › ${c.name}` : c.name };
+    });
+    // الشجرة: كل رئيسية يتبعها فروعها
+    const tops = rows.filter((r) => !r.parentId || !byId.has(r.parentId));
+    return tops.flatMap((t) => [t, ...rows.filter((r) => r.parentId === t.id)]);
   }
 
   @Post('categories')
-  createCategory(@CurrentAdmin() a: AdminContext, @Body() dto: CategoryDto) {
-    return this.prisma.inventoryCategory.create({ data: { companyId: a.companyId, name: dto.name.trim(), sortOrder: dto.sortOrder ?? 0, isActive: dto.isActive ?? true } })
-      .catch(() => { throw new BadRequestException('يوجد تصنيف بنفس الاسم'); });
+  async createCategory(@CurrentAdmin() a: AdminContext, @Body() dto: CategoryDto) {
+    await this.checkParent(a.companyId, dto.parentId);
+    return this.prisma.inventoryCategory.create({
+      data: { companyId: a.companyId, name: dto.name.trim(), sortOrder: dto.sortOrder ?? 0, isActive: dto.isActive ?? true, parentId: dto.parentId ?? null },
+    }).catch(() => { throw new BadRequestException('يوجد تصنيف بنفس الاسم'); });
   }
 
   @Put('categories/:id')
@@ -221,8 +260,12 @@ export class InventoryController {
     const c = await this.prisma.inventoryCategory.findFirst({ where: { id, companyId: a.companyId } });
     if (!c) throw new NotFoundException();
     const name = dto.name.trim();
+    if (dto.parentId !== undefined) await this.checkParent(a.companyId, dto.parentId, id);
     const [updated] = await this.prisma.$transaction([
-      this.prisma.inventoryCategory.update({ where: { id }, data: { name, sortOrder: dto.sortOrder ?? c.sortOrder, isActive: dto.isActive ?? c.isActive } }),
+      this.prisma.inventoryCategory.update({
+        where: { id },
+        data: { name, sortOrder: dto.sortOrder ?? c.sortOrder, isActive: dto.isActive ?? c.isActive, ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}) },
+      }),
       this.prisma.inventoryItem.updateMany({ where: { categoryId: id }, data: { group: name } }),
     ]).catch(() => { throw new BadRequestException('يوجد تصنيف بنفس الاسم'); });
     return updated;
@@ -394,6 +437,38 @@ export class InventoryController {
       if (a.branchIds) return { ...s, balance: null };
       return { ...s, balance: b ? Fx.of(b._sum.credit ?? 0).sub(b._sum.debit ?? 0).round() : 0 };
     });
+  }
+
+  /** كل روابط (مورد ← صنف) في الشركة: تُستعمل لتصفية أصناف فاتورة الشراء بحسب المورد */
+  @RequirePermission('inventory.suppliers', 'inventory.purchases')
+  @Get('supplier-items')
+  supplierItems(@CurrentAdmin() a: AdminContext) {
+    return this.prisma.supplierItem.findMany({
+      where: { supplier: { companyId: a.companyId } },
+      select: { supplierId: true, itemId: true, supplierSku: true, isPreferred: true },
+    });
+  }
+
+  /** يستبدل مجموعة الأصناف التي يوردها المورد بالقائمة المرسلة */
+  @RequirePermission('inventory.suppliers')
+  @Put('suppliers/:id/items')
+  async setSupplierItems(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SupplierItemsDto) {
+    const supplier = await this.prisma.supplier.findFirst({ where: { id, companyId: a.companyId }, select: { id: true } });
+    if (!supplier) throw new NotFoundException();
+    const ids = [...new Set(dto.items.map((i) => i.itemId))];
+    if (ids.length) {
+      const found = await this.prisma.inventoryItem.count({ where: { id: { in: ids }, companyId: a.companyId } });
+      if (found !== ids.length) throw new BadRequestException('صنف غير موجود');
+    }
+    const seen = new Set<string>();
+    const data = dto.items.filter((i) => !seen.has(i.itemId) && seen.add(i.itemId)).map((i) => ({
+      supplierId: id, itemId: i.itemId, supplierSku: i.supplierSku?.trim() || null, isPreferred: !!i.isPreferred,
+    }));
+    await this.prisma.$transaction([
+      this.prisma.supplierItem.deleteMany({ where: { supplierId: id } }),
+      this.prisma.supplierItem.createMany({ data }),
+    ]);
+    return { count: data.length };
   }
 
   @RequirePermission('inventory.suppliers')

@@ -59,13 +59,15 @@ export default function PurchasesPage() {
 
   const load = useCallback(async () => {
     try {
-      const [inv, r, it, s, b] = await Promise.all([
+      const [inv, r, it, s, b, sl] = await Promise.all([
         api<PurchaseInvoice[]>('/admin/inventory/purchase-invoices'),
         api<ReturnRow[]>('/admin/inventory/purchase-returns'),
         api<InvItem[]>('/admin/inventory/items'),
         api<Supplier[]>('/admin/inventory/suppliers'),
         api<Branch[]>('/admin/branches'),
+        api<{ supplierId: string; itemId: string }[]>('/admin/inventory/supplier-items').catch(() => []),
       ]);
+      setSupplierLinks(sl);
       setInvoices(inv); setReturns(r); setItems(it); setSuppliers(s); setBranches(b);
     } catch (e) {
       setError((e as Error).message);
@@ -73,6 +75,8 @@ export default function PurchasesPage() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const [supplierLinks, setSupplierLinks] = useState<{ supplierId: string; itemId: string }[]>([]);
+  const mine = useMemo(() => new Set(supplierLinks.filter((x) => x.supplierId === form?.supplierId).map((x) => x.itemId)), [supplierLinks, form?.supplierId]);
   const name = (list: { id: string; name: string }[], id: string) => list.find((x) => x.id === id)?.name ?? '';
   const pv = useMemo(() => (form ? preview(form, items) : null), [form, items]);
 
@@ -262,7 +266,14 @@ export default function PurchasesPage() {
                           setLine(i, { itemId: e.target.value, unit: it?.purchaseUnit ? 'PURCHASE' : 'BASE' });
                         }}>
                           <option value="">— اختر —</option>
-                          {items.filter((x) => x.isActive && x.type !== 'PREPARED').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                          {(() => {
+                            const all = items.filter((x) => x.isActive && x.type !== 'PREPARED');
+                            if (!mine.size) return all.map((x) => <option key={x.id} value={x.id}>{x.name}</option>);
+                            return (<>
+                              <optgroup label="أصناف المورد">{all.filter((x) => mine.has(x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                              <optgroup label="باقي الأصناف">{all.filter((x) => !mine.has(x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                            </>);
+                          })()}
                         </select>
                       </td>
                       <td>

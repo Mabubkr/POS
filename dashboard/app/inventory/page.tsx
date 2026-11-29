@@ -145,7 +145,7 @@ export default function InventoryItemsPage() {
         <input placeholder="بحث بالاسم أو التصنيف أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} aria-label="التصنيف">
           <option value="">كل التصنيفات</option>
-          {cats.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.itemCount})</option>)}
+          {cats.map((c) => <option key={c.id} value={c.id}>{c.level ? '\u00A0\u00A0\u21B3 ' : ''}{c.name} ({c.itemCount})</option>)}
           <option value="none">بدون تصنيف</option>
         </select>
         <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="النوع">
@@ -209,7 +209,7 @@ export default function InventoryItemsPage() {
               <label>التصنيف
                 <select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
                   <option value="">— بدون تصنيف —</option>
-                  {cats.filter((c) => c.isActive || c.id === form.categoryId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {cats.filter((c) => c.isActive || c.id === form.categoryId).map((c) => <option key={c.id} value={c.id}>{c.path}</option>)}
                 </select>
               </label>
             </div>
@@ -306,18 +306,23 @@ export default function InventoryItemsPage() {
 /** إدارة تصنيفات المخزون: إضافة، إعادة تسمية، ترتيب، إيقاف، حذف */
 function CategoriesModal({ cats, onClose, onChanged }: { cats: InvCategory[]; onClose: () => void; onChanged: () => Promise<void> | void }) {
   const [name, setName] = useState('');
+  const [parentId, setParentId] = useState('');
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await fn(); await onChanged(); } catch (e) { setError((e as Error).message); }
   };
-  const add = () => name.trim() && run(async () => { await post('/admin/inventory/categories', { name, sortOrder: cats.length }); setName(''); });
+  const add = () => name.trim() && run(async () => { await post('/admin/inventory/categories', { name, sortOrder: cats.length, parentId: parentId || undefined }); setName(''); });
   return (
     <Modal title="تصنيفات المخزون" onClose={onClose} footer={<><ErrorBox error={error} /><button className="btn" onClick={onClose}>إغلاق</button></>}>
       <div className="toolbar">
         <input value={name} placeholder="تصنيف جديد: لحوم، خضار، ألبان، مخبوزات، تغليف…" onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && add()} style={{ flex: 1 }} />
+        <select value={parentId} onChange={(e) => setParentId(e.target.value)} aria-label="المجموعة الرئيسية">
+          <option value="">— مجموعة رئيسية —</option>
+          {cats.filter((c) => !c.parentId).map((c) => <option key={c.id} value={c.id}>داخل: {c.name}</option>)}
+        </select>
         <button className="btn primary" onClick={add} disabled={!name.trim()}>إضافة</button>
       </div>
       <table>
@@ -329,7 +334,14 @@ function CategoriesModal({ cats, onClose, onChanged }: { cats: InvCategory[]; on
                 {edit[c.id] !== undefined
                   ? <input autoFocus value={edit[c.id]} onChange={(e) => setEdit({ ...edit, [c.id]: e.target.value })}
                       onKeyDown={(e) => e.key === 'Enter' && run(async () => { await put(`/admin/inventory/categories/${c.id}`, { name: edit[c.id] }); const n = { ...edit }; delete n[c.id]; setEdit(n); })} />
-                  : <strong>{c.name}</strong>}
+                  : <strong style={{ paddingInlineStart: c.level ? 22 : 0 }}>{c.level ? '\u21B3 ' : ''}{c.name}</strong>}
+                {edit[c.id] === undefined && !cats.some((x) => x.parentId === c.id) && (
+                  <select className="small" style={{ marginInlineStart: 8 }} value={c.parentId ?? ''} aria-label="نقل"
+                    onChange={(e) => run(() => put(`/admin/inventory/categories/${c.id}`, { name: c.name, parentId: e.target.value || null }))}>
+                    <option value="">— رئيسية —</option>
+                    {cats.filter((x) => !x.parentId && x.id !== c.id).map((x) => <option key={x.id} value={x.id}>داخل: {x.name}</option>)}
+                  </select>
+                )}
               </td>
               <td>{c.itemCount}</td>
               <td>

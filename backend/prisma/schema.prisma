@@ -856,6 +856,7 @@ model InventoryItem {
   company        Company  @relation(fields: [companyId], references: [id])
   category       InventoryCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   levels         StockLevel[]
+  supplierLinks  SupplierItem[]
   movements      StockMovement[]
   recipeUses     RecipeLine[]
   modifierRecipeUses     ModifierRecipeLine[] @relation("ModifierRecipeItem")
@@ -880,10 +881,16 @@ model InventoryCategory {
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
 
+  /// مجموعة أب (مستويان فقط): الفرعية تتبع مجموعة رئيسية
+  parentId  String?  @db.Uuid
+  parent    InventoryCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children  InventoryCategory[]  @relation("CategoryTree")
+
   company   Company  @relation(fields: [companyId], references: [id])
   items     InventoryItem[]
 
   @@unique([companyId, name])
+  @@index([parentId])
 }
 
 /// الرصيد الحالي لكل صنف في كل فرع. متوسط التكلفة = value / quantity
@@ -1008,6 +1015,7 @@ model Supplier {
   invoices    PurchaseInvoice[]
   returns     PurchaseReturn[]
   payments    SupplierPayment[]
+  items       SupplierItem[]
 
   @@unique([companyId, name])
 }
@@ -2202,4 +2210,19 @@ model SupplyCreditNoteLine {
   note      SupplyCreditNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
 
   @@index([noteId])
+}
+
+/// الأصناف التي يوردها كل مورد (يسهّل اختيار الصنف في فاتورة الشراء ويحفظ كود المورد)
+model SupplierItem {
+  supplierId  String   @db.Uuid
+  itemId      String   @db.Uuid
+  supplierSku String?  // كود الصنف عند المورد
+  isPreferred Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  supplier    Supplier      @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  item        InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@id([supplierId, itemId])
+  @@index([itemId])
 }

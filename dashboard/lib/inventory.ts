@@ -36,7 +36,7 @@ export interface InvItem {
   productionRecipe: { outputQty: string; lines: { itemId: string; quantity: string }[] } | null;
 }
 
-export interface InvCategory { id: string; name: string; sortOrder: number; isActive: boolean; itemCount: number }
+export interface InvCategory { id: string; name: string; sortOrder: number; isActive: boolean; itemCount: number; parentId: string | null; level: number; path: string }
 
 export interface Supplier {
   id: string;
