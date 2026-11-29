@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { useFrame } from '../../components/AppFrame';
 import { api, Branch, canAny, post, sar } from '../../lib/api';
-import { BOXES, DELIVERY_MODE, packLabel, STATUS, Suggestion, SupplyLine, SupplyRequest, SupplyRow, Waiting } from '../../lib/supply';
+import {
+  BOXES, CREDIT_STATUS, CreditNote, DELIVERY_MODE, packLabel, STATUS, Suggestion, SupplyLine, SupplyRequest, SupplyRow, Waiting,
+} from '../../lib/supply';
 import { arDays } from '../../lib/arabic';
 
 type Tab = 'OPEN' | Waiting | 'DONE';
@@ -56,6 +58,7 @@ export default function SupplyPage() {
         <button className={`tab ${tab === 'DONE' ? 'on' : ''}`} onClick={() => setTab('DONE')}>المنتهية</button>
       </div>
       <ErrorBox error={openId || creating ? null : error} />
+      {can('supply.approve') && <PendingCredits key={rows.map((r) => r.status).join()} onOpen={setOpenId} />}
 
       <div className="card">
         <table>
@@ -320,6 +323,9 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
         </div>
       )}
       {r.costValue > 0 && <p className="muted small">تكلفة المصروف من المستودع: {sar(r.costValue)}</p>}
+      {franchise && r.invoiceNumber && (
+        <CreditNotes r={r} can={can} onChanged={async () => { fill(await api<SupplyRequest>(`/admin/supply/requests/${id}`)); onChanged(); }} />
+      )}
 
       {rejecting !== null && (
         <div className="fields">
@@ -334,3 +340,120 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
   );
 }
 
+
+const SOURCE: Record<string, string> = { SHORTAGE: 'نقص في الاستلام', MANUAL: 'تخفيض سعر / تسوية' };
+
+/** الإشعارات الدائنة على فاتورة التوريد: ما خُصم أو ينتظر، وإشعار يدوي جديد */
+function CreditNotes({ r, can, onChanged }: { r: SupplyRequest; can: (p: string) => boolean; onChanged: () => Promise<void> }) {
+  const notes = r.creditNotes ?? [];
+  const [form, setForm] = useState<{ reason: string; amounts: Record<string, string> } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const live = notes.filter((n) => n.status !== 'REJECTED');
+  const credited = notes.filter((n) => n.status === 'APPROVED').reduce((s, n) => s + n.totalAmount, 0);
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true); setError(null);
+    try { await fn(); await onChanged(); setForm(null); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  const decide = (id: string, approve: boolean) => {
+    const note = approve ? undefined : prompt('سبب الرفض') ?? '';
+    if (!approve && !note?.trim()) return;
+    run(() => post(`/admin/supply/credit-notes/${id}/decide`, { approve, note }));
+  };
+
+  return (
+    <div className="mt">
+      <div className="row-between">
+        <h3 style={{ margin: 0 }}>الإشعارات الدائنة</h3>
+        {(can('supply.approve') || can('supply.review')) && !form && (
+          <button className="btn small" onClick={() => { setError(null); setForm({ reason: '', amounts: {} }); }}>+ إشعار دائن (تخفيض سعر)</button>
+        )}
+      </div>
+      {notes.length ? (
+        <table>
+          <thead><tr><th>الرقم</th><th>السبب</th><th>قبل الضريبة</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead>
+          <tbody>
+            {notes.map((n) => (
+              <tr key={n.id}>
+                <td dir="ltr"><code>{n.number}</code></td>
+                <td className="small">{SOURCE[n.source]}<div className="muted">{n.reason}</div>{n.decisionNote && <div className="neg">{n.decisionNote}</div>}</td>
+                <td>{sar(n.netAmount)}</td>
+                <td>{sar(n.totalAmount)}</td>
+                <td><span className={`badge ${CREDIT_STATUS[n.status].cls}`}>{CREDIT_STATUS[n.status].label}</span></td>
+                <td className="nowrap">
+                  {n.status === 'PENDING' && can('supply.approve') && (
+                    <>
+                      <button className="btn small primary" disabled={busy} onClick={() => decide(n.id, true)}>اعتماد</button>{' '}
+                      <button className="btn small" disabled={busy} onClick={() => decide(n.id, false)}>رفض</button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="muted small">لا إشعارات على هذه الفاتورة.</p>}
+      {credited > 0 && <p className="small">صافي الفاتورة بعد الإشعارات المعتمدة: <strong>{sar(r.totalAmount - credited)}</strong></p>}
+
+      {form && (
+        <div className="fields card">
+          <p className="muted small">يُخصم المبلغ (قبل الضريبة) من الفاتورة ومن ذمة شركة الامتياز، وينخفض به متوسط تكلفة الصنف في الفرع. يمر باعتماد المالية حسب الإعداد.</p>
+          <label>السبب<input value={form.reason} placeholder="خصم متفق عليه، تسعير خاطئ…" onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
+          <table>
+            <thead><tr><th>الصنف</th><th>قيمة السطر</th><th>خُصم سابقًا</th><th>الخصم الآن (ر.س)</th></tr></thead>
+            <tbody>
+              {r.lines.filter((l) => l.lineAmount > 0).map((l) => {
+                const used = live.flatMap((n) => n.lines ?? []).filter((x) => x.lineId === l.id).reduce((s, x) => s + x.netAmount, 0);
+                return (
+                  <tr key={l.id}>
+                    <td>{l.name}</td>
+                    <td>{sar(l.lineAmount)}</td>
+                    <td className="muted">{used ? sar(used) : '—'}</td>
+                    <td><input dir="ltr" className="narrow" inputMode="decimal" aria-label={`خصم ${l.name}`} value={form.amounts[l.id] ?? ''}
+                      onChange={(e) => setForm({ ...form, amounts: { ...form.amounts, [l.id]: e.target.value.replace(/[^\d.]/g, '') } })} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <ErrorBox error={error} />
+          <div className="row-inline">
+            <button className="btn" onClick={() => setForm(null)}>إلغاء</button>
+            <button className="btn primary" disabled={busy || form.reason.trim().length < 2} onClick={() => run(() => post(`/admin/supply/requests/${r.id}/credit-notes`, {
+              reason: form.reason,
+              lines: Object.entries(form.amounts).map(([lineId, v]) => ({ lineId, amount: Math.round((Number(v) || 0) * 100) })).filter((x) => x.amount > 0),
+            }))}>إصدار الإشعار</button>
+          </div>
+        </div>
+      )}
+      {!form && <ErrorBox error={error} />}
+    </div>
+  );
+}
+
+/** إشعارات دائنة بانتظار اعتماد المالية (من نقص الاستلام أو التخفيض اليدوي) */
+function PendingCredits({ onOpen }: { onOpen: (requestId: string) => void }) {
+  const [rows, setRows] = useState<CreditNote[]>([]);
+  useEffect(() => { api<CreditNote[]>('/admin/supply/credit-notes?status=PENDING').then(setRows).catch(() => setRows([])); }, []);
+  if (!rows.length) return null;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>إشعارات دائنة بانتظار الاعتماد ({rows.length})</h3>
+      <table>
+        <thead><tr><th>الإشعار</th><th>الفرع</th><th>الفاتورة</th><th>السبب</th><th>الإجمالي</th></tr></thead>
+        <tbody>
+          {rows.map((n) => (
+            <tr key={n.id} className="clickable" onClick={() => n.requestId && onOpen(n.requestId)}>
+              <td dir="ltr"><code>{n.number}</code></td>
+              <td>{n.branchName}</td>
+              <td dir="ltr" className="small">{n.request?.invoiceNumber}</td>
+              <td className="small">{SOURCE[n.source]}<div className="muted">{n.reason}</div></td>
+              <td>{sar(n.totalAmount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

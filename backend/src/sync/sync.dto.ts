@@ -11,6 +11,7 @@ import {
   Matches,
   IsOptional,
   MaxLength,
+  IsNumberString,
   IsString,
   IsUUID,
   Min,
@@ -111,6 +112,19 @@ export class SyncOrderDto {
   zatca?: SyncZatcaDocDto[];
 }
 
+export class SyncPettyLineDto {
+  @IsUUID() itemId: string;
+  /** بالوحدة الأساسية */
+  @IsNumberString() quantity: string;
+  @IsInt() @Min(1) total: number;
+}
+
+/** أصناف المشتريات النقدية (PETTY_PURCHASE): ما اشتُري من الدرج وبكم */
+export class SyncPettyPurchaseDto {
+  @IsOptional() @IsString() @MaxLength(80) vendorName?: string;
+  @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => SyncPettyLineDto) lines: SyncPettyLineDto[];
+}
+
 /** إدخال أو إخراج نقد من درج الوردية */
 export class SyncCashMovementDto {
   @IsUUID() id: string;
@@ -123,6 +137,7 @@ export class SyncCashMovementDto {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   @IsOptional() @IsString() @MaxLength(60) reference?: string;
   @IsDateString() createdAt: string;
+  @IsOptional() @ValidateNested() @Type(() => SyncPettyPurchaseDto) purchase?: SyncPettyPurchaseDto;
 }
 
 export class SyncShiftDto {

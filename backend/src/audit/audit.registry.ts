@@ -202,7 +202,23 @@ export const AUDIT_ROUTES: AuditRoute[] = [
     method: 'POST', path: '/admin/supply/purchase-orders/:id/lines/:lineId/price', action: 'po.receive_price_decision', label: 'اعتماد أو رفض سعر استلام',
     entity: 'purchaseOrder', id: pid, meta: (c) => ({ lineId: c.params?.lineId, approve: c.body?.approve, note: c.body?.note }),
   },
-  { method: 'PUT', path: '/admin/supply/flow', action: 'supply.flow_update', label: 'تعديل إعدادات التوريد وسعر الاستلام', entity: 'company', meta: (c) => ({ receivePrice: c.body?.receivePrice }) },
+  {
+    method: 'PUT', path: '/admin/supply/flow', action: 'supply.flow_update', label: 'تعديل إعدادات التوريد وسعر الاستلام', entity: 'company',
+    meta: (c) => ({ receivePrice: c.body?.receivePrice, pettyPurchase: c.body?.pettyPurchase, franchiseShort: c.body?.franchiseShort }),
+  },
+  {
+    method: 'POST', path: '/admin/supply/petty/:id/decide', action: 'petty.decide', label: 'اعتماد أو رفض مشتريات نقدية من فرع',
+    entity: 'pettyPurchase', id: pid, meta: (c) => ({ approve: c.body?.approve, note: c.body?.note }),
+  },
+  { method: 'POST', path: '/admin/supply/petty/:id/receipt', action: 'petty.receipt', label: 'إرفاق إيصال مشتريات نقدية', entity: 'pettyPurchase', id: pid },
+  {
+    method: 'POST', path: '/admin/supply/requests/:id/credit-notes', action: 'supply.credit_note', label: 'إشعار دائن على فاتورة توريد امتياز',
+    entity: 'supplyRequest', id: pid, meta: (c) => ({ number: c.res?.number, status: c.res?.status, net: c.res?.netAmount, reason: c.body?.reason }),
+  },
+  {
+    method: 'POST', path: '/admin/supply/credit-notes/:id/decide', action: 'supply.credit_note_decision', label: 'اعتماد أو رفض إشعار دائن توريد',
+    entity: 'supplyCreditNote', id: pid, meta: (c) => ({ approve: c.body?.approve, note: c.body?.note }),
+  },
   { method: 'POST', path: '/admin/inventory/documents', action: 'stockdoc.create', label: 'إنشاء مستند مخزون', entity: 'stockDocument', id: rid, meta: (c) => ({ type: c.body?.type }) },
   { method: 'POST', path: '/admin/inventory/documents/:id/post', action: 'stockdoc.post', label: 'ترحيل مستند مخزون (جرد/تحويل/هالك)', entity: 'stockDocument', id: pid },
   { method: 'DELETE', path: '/admin/inventory/documents/:id', action: 'stockdoc.delete', label: 'حذف مستند مخزون', entity: 'stockDocument', id: pid },

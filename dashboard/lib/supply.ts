@@ -55,6 +55,8 @@ export interface SupplyRequest extends Omit<SupplyRow, 'lines'> {
   createdBy: string | null; reviewedBy: string | null; approvedBy: string | null; issuedBy: string | null; receivedBy: string | null;
   reviewedAt: string | null; approvedAt: string | null; issuedAt: string | null; receivedAt: string | null;
   lines: SupplyLine[];
+  /** إشعارات دائنة على فاتورة التوريد (امتياز) */
+  creditNotes?: CreditNote[];
 }
 
 export interface Suggestion {
@@ -71,7 +73,25 @@ export interface SupplyFlow {
   coverDays: { owned: number; franchise: number };
   /** سعر الاستلام من المورّد في الفرع: OFF ممنوع | DIRECT فوري | APPROVAL يحتاج اعتمادًا إلا ضمن نسبة التسامح */
   receivePrice: { mode: 'OFF' | 'DIRECT' | 'APPROVAL'; tolerancePct: number };
+  /** المشتريات النقدية من الفرع: الحد بالهللة (ما دونه يدخل المخزون فورًا)، وهل صورة الإيصال شرط */
+  pettyPurchase: { enabled: boolean; autoLimit: number; requireReceipt: boolean };
+  /** نقص استلام الامتياز عن فاتورة التوريد: OFF ملاحظة فقط | AUTO إشعار دائن فوري | APPROVAL باعتماد المالية إلا ضمن النسبة */
+  franchiseShort: { mode: 'OFF' | 'AUTO' | 'APPROVAL'; tolerancePct: number };
 }
+
+export interface CreditNote {
+  id: string; number: string; source: 'SHORTAGE' | 'MANUAL'; status: 'PENDING' | 'APPROVED' | 'REJECTED'; reason: string;
+  netAmount: number; vatAmount: number; totalAmount: number; createdAt: string; decisionNote: string | null;
+  requestId?: string; branchName?: string; createdByName?: string | null; decidedByName?: string | null;
+  request?: { number: string; invoiceNumber: string | null; totalAmount: number };
+  lines?: { id?: string; lineId: string; name?: string; baseUnit?: string; quantity?: string; netAmount: number }[];
+}
+
+export const CREDIT_STATUS: Record<string, { label: string; cls: string }> = {
+  PENDING: { label: 'بانتظار اعتماد المالية', cls: 'b-warn' },
+  APPROVED: { label: 'مُرحَّل', cls: 'b-ok' },
+  REJECTED: { label: 'مرفوض', cls: 'b-err' },
+};
 
 /** الكمية بوحدة التخزين إن وُجدت (3 كرتون + 200 مل)، وإلا بالوحدة الأساسية */
 export function packLabel(qty: string | number | null, baseUnit: string, packUnit: string | null, factor: string | number) {

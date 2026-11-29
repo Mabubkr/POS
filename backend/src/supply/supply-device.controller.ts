@@ -1,4 +1,6 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Param, ParseUUIDPipe, Post, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { PettyService } from './petty.service';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsNumberString, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
 import { CurrentDevice, DeviceAuthGuard, DeviceContext } from '../auth/device-auth.guard';
@@ -41,7 +43,10 @@ class DevicePoReceiveDto {
 @Controller('sync/supply')
 @UseGuards(DeviceAuthGuard)
 export class SupplyDeviceController {
-  constructor(private readonly supply: SupplyService, private readonly po: PurchaseOrdersService, private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly supply: SupplyService, private readonly po: PurchaseOrdersService, private readonly prisma: PrismaService,
+    private readonly petty: PettyService,
+  ) {}
 
   private async actor(d: DeviceContext, userId: string, perm: string): Promise<Actor> {
     const u = await this.prisma.user.findFirst({
@@ -56,16 +61,32 @@ export class SupplyDeviceController {
   @Get()
   async overview(@CurrentDevice() d: DeviceContext) {
     const a: Actor = { companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER' };
-    const [suggestion, open, deliveries, flow] = await Promise.all([
+    const [suggestion, open, deliveries, flow, petty] = await Promise.all([
       this.supply.suggest(d.companyId, d.branchId),
       this.supply.list(a, { branchId: d.branchId, limit: 30 }),
       this.po.forBranch(d.companyId, d.branchId),
       this.supply.flow(d.companyId),
+      this.petty.list(a, { branchId: d.branchId, limit: 15 }),
     ]);
     const mine = open.filter((r) => r.branchId === d.branchId && !['RECEIVED', 'CANCELLED', 'REJECTED'].includes(r.status));
     const recent = open.filter((r) => r.branchId === d.branchId && ['RECEIVED', 'REJECTED'].includes(r.status)).slice(0, 5);
     // إعداد سعر الاستلام: هل يظهر حقل السعر في استلام توريد المورّد، وهل يحتاج اعتمادًا
-    return { suggestion, open: mine, recent, deliveries, receivePrice: flow.receivePrice };
+    // والمشتريات النقدية: هل تظهر، وحد الاعتماد التلقائي، وآخر ما سُجّل في الفرع
+    return {
+      suggestion, open: mine, recent, deliveries, receivePrice: flow.receivePrice, pettyPurchase: flow.pettyPurchase,
+      petty: petty.map((p) => ({
+        id: p.id, number: p.number, total: p.total, status: p.status, pendingReason: p.pendingReason, vendorName: p.vendorName,
+        hasReceipt: !!p.receiptUrl, createdAt: p.createdAt, decisionNote: p.decisionNote, lines: p.lines.map((l) => l.name),
+      })),
+    };
+  }
+
+  /** صورة إيصال المشتريات النقدية بعد مزامنتها */
+  @Post('petty/:id/receipt')
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024 } }))
+  receipt(@CurrentDevice() d: DeviceContext, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file?: { mimetype: string; buffer: Buffer }) {
+    return this.petty.attachReceipt({ companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER' }, id, file);
   }
 
   @Get('requests/:id')

@@ -87,6 +87,55 @@ function FlowTab() {
           </label>
         )}
       </div>
+
+      <h3 className="mt">المشتريات النقدية من الفرع (بقالة)</h3>
+      <p className="muted small">
+        موظف الفرع يشتري من الدرج أصنافًا مثل النعناع والحليب ويسجّلها في الكاشير بالكمية والمبلغ وصورة الإيصال.
+        تدخل المخزون بسعرها (تؤثر في متوسط التكلفة وتقرير المشتريات)، ويخرج المبلغ من نقد الوردية.
+      </p>
+      <div className="fields">
+        <label className="inline check">
+          <input type="checkbox" checked={f.pettyPurchase.enabled} onChange={(e) => setF({ ...f, pettyPurchase: { ...f.pettyPurchase, enabled: e.target.checked } })} />
+          تظهر في الكاشير
+        </label>
+        <label className="inline">
+          تدخل المخزون فورًا حتى
+          <input dir="ltr" className="narrow" inputMode="numeric" aria-label="حد الاعتماد التلقائي" value={Math.round(f.pettyPurchase.autoLimit / 100)}
+            onChange={(e) => setF({ ...f, pettyPurchase: { ...f.pettyPurchase, autoLimit: Math.min(100000, Number(e.target.value.replace(/\D/g, '') || '0')) * 100 } })} />
+          ر.س للعملية، وما فوقها يراجعه المحاسب من صفحة «المشتريات النقدية» (صفر يعني أن كلها تُراجع)
+        </label>
+        <label className="inline check">
+          <input type="checkbox" checked={f.pettyPurchase.requireReceipt} onChange={(e) => setF({ ...f, pettyPurchase: { ...f.pettyPurchase, requireReceipt: e.target.checked } })} />
+          صورة الإيصال شرط: بلا صورة تنتظر حتى تُرفق
+        </label>
+      </div>
+
+      <h3 className="mt">نقص استلام فرع الامتياز (الإشعار الدائن)</h3>
+      <p className="muted small">
+        فاتورة التوريد تصدر لشركة الامتياز عند الصرف بالكمية المصروفة. إذا استلم الفرع أقل، فالإشعار الدائن يخصم قيمة الناقص (مع ضريبتها) من الفاتورة،
+        فتصبح ذمة شركة الامتياز بقدر ما استلمته فعلًا. ويمكن للمالية أيضًا إصدار إشعار يدوي لتخفيض سعر من صفحة الطلب.
+      </p>
+      <div className="fields">
+        {([
+          ['OFF', 'لا إشعار تلقائي', 'يبقى النقص ملاحظة على الطلب، والفاتورة بكاملها على شركة الامتياز'],
+          ['AUTO', 'إشعار فوري', 'يُخصم الناقص من الفاتورة لحظة الاستلام'],
+          ['APPROVAL', 'إشعار باعتماد المالية', 'يُنشأ الإشعار وينتظر اعتماد المالية قبل أن يُخصم'],
+        ] as const).map(([k, label, hint]) => (
+          <label key={k} className="inline check">
+            <input type="radio" name="franchiseShort" checked={f.franchiseShort.mode === k}
+              onChange={() => setF({ ...f, franchiseShort: { ...f.franchiseShort, mode: k } })} />
+            <span><strong>{label}</strong> <span className="muted small">— {hint}</span></span>
+          </label>
+        ))}
+        {f.franchiseShort.mode === 'APPROVAL' && (
+          <label className="inline">
+            يُخصم فورًا إن كان النقص حتى
+            <input dir="ltr" className="narrow" inputMode="numeric" aria-label="نسبة تسامح النقص" value={f.franchiseShort.tolerancePct}
+              onChange={(e) => setF({ ...f, franchiseShort: { ...f.franchiseShort, tolerancePct: Math.min(100, Number(e.target.value.replace(/\D/g, '') || '0')) } })} />
+            ٪ من قيمة الفاتورة، وما زاد يحتاج اعتمادًا (صفر يعني أن كل نقص يحتاج اعتمادًا)
+          </label>
+        )}
+      </div>
       <ErrorBox error={error} />
       <div className="row-inline">
         <button className="btn primary" onClick={async () => {

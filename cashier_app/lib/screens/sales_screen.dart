@@ -17,6 +17,7 @@ import 'terminal_settings_dialog.dart';
 import 'orders_screen.dart';
 import 'printer_settings_dialog.dart';
 import 'supply_screen.dart';
+import 'petty_purchase_screen.dart';
 import 'shift_summary.dart';
 import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
@@ -711,6 +712,22 @@ class _SalesScreenState extends State<SalesScreen> {
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: widget.user))),
           ),
         (icon: Icons.currency_exchange, label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
+        if (widget.user.can(Perm.cashMove))
+          (
+            icon: Icons.shopping_basket_outlined,
+            label: tr('مشتريات نقدية للفرع (بقالة)'),
+            color: null,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => PettyPurchaseScreen(
+                    sync: widget.sync,
+                    user: widget.user,
+                    shift: widget.shift,
+                    openDrawer: () async {
+                      if (_printer.configured) await EscPosPrinter(_printer.host!, port: _printer.port).openDrawer();
+                    },
+                  ),
+                )),
+          ),
         (icon: Icons.contactless, label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade700, onTap: _terminalSetup),
         (icon: Icons.print, label: tr('إعدادات الطابعة'), color: _printer.configured ? null : Colors.orange, onTap: _printerSettings),
       ];

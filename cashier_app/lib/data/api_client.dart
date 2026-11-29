@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart' show MediaType;
 
 class DeviceConfig {
   final String serverUrl; // مثل: http://192.168.1.10:3000/api/v1
@@ -140,6 +141,15 @@ class ApiClient {
     final r = await http.post(_u('/sync/supply/deliveries/$id/receive'), headers: _headers, body: jsonEncode(body)).timeout(_timeout);
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
     return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  /// صورة إيصال المشتريات النقدية (بعد مزامنة حركة النقد). 404 = لم تصل الحركة للخادم بعد
+  Future<void> pettyReceipt(String id, List<int> bytes, String mime) async {
+    final req = http.MultipartRequest('POST', _u('/sync/supply/petty/$id/receipt'))
+      ..headers.addAll({'x-device-id': config.deviceId, 'Authorization': 'Bearer ${config.token}'})
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'receipt.${mime.split('/').last}', contentType: MediaType.parse(mime)));
+    final r = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 30)));
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
   }
 
   /// أخطاء التطبيق (لفريق الدعم)

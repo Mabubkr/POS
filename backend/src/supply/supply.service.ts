@@ -6,6 +6,7 @@ import { JLine, journal, move, nextNumber } from '../inventory/ledger';
 import { lotsOnHand, pickFefo } from '../inventory/lots';
 import { countryOf } from '../org/countries';
 import { stopDeliveredByReceipt } from './trip-stops';
+import { createCreditNote } from './credit-notes';
 import { afterReview, afterSubmit, flowOf, OPEN, SupplyFlow, waitingFor } from './flow';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
@@ -243,8 +244,17 @@ export class SupplyService {
     const flow = await this.flow(a.companyId);
     // بانتظار الصرف: قائمة التجهيز بالأقرب انتهاءً من المستودع
     const lots = r.status === 'APPROVED' ? await lotsOnHand(this.prisma, a.companyId, r.sourceId, r.lines.map((l) => l.itemId)) : null;
+    const creditNotes = r.franchiseeId
+      ? await this.prisma.supplyCreditNote.findMany({
+        where: { requestId: id }, orderBy: { createdAt: 'asc' },
+        select: { id: true, number: true, source: true, status: true, reason: true, netAmount: true, vatAmount: true, totalAmount: true, createdAt: true, decisionNote: true,
+          lines: { select: { lineId: true, netAmount: true } },
+        },
+      })
+      : [];
     return {
       ...r,
+      creditNotes,
       waitingFor: waitingFor(r.status),
       stages: r.franchiseeId ? flow.franchise : flow.owned,
       branchName: names.get(r.branchId) ?? '', sourceName: names.get(r.sourceId) ?? '',
@@ -440,6 +450,7 @@ export class SupplyService {
       const items = await tx.inventoryItem.findMany({ where: { id: { in: r.lines.map((l) => l.itemId) } }, select: { id: true, shelfLifeDays: true } });
       const base = { companyId: r.companyId, refType: 'SUPPLY', refId: r.id, userId: a.userId ?? null };
       const jl: JLine[] = [];
+      const shortages: { lineId: string; itemId: string; quantity: Fx; net: number }[] = [];
       const now = new Date();
       for (const l of r.lines) {
         const issued = Fx.of(l.issuedQty ?? 0);
@@ -471,6 +482,8 @@ export class SupplyService {
         if (!franchise) {
           jl.push({ account: '5250', amount: l.issuedValue - share(l.issuedValue), branchId: r.branchId });
           jl.push({ account: '1310', amount: -l.issuedValue, branchId: r.sourceId });
+        } else if (short) {
+          shortages.push({ lineId: l.id, itemId: l.itemId, quantity: issued.sub(got), net: l.lineAmount - share(l.lineAmount) });
         }
         await tx.supplyRequestLine.update({
           where: { id: l.id },
@@ -479,6 +492,11 @@ export class SupplyService {
       }
       if (!franchise) {
         await journal(tx, { companyId: r.companyId, branchId: r.branchId, date: now, refType: 'SUPPLY_RECEIPT', refId: r.id, memo: `استلام طلب توريد ${r.number}`, lines: jl });
+      }
+      // نقص الامتياز: إشعار دائن بقيمته على الفاتورة (فوري أو باعتماد المالية أو لا شيء، حسب الإعداد)
+      if (franchise && shortages.length) {
+        const why = [...new Set(v.lines.filter((x) => shortages.some((s) => s.lineId === x.lineId)).map((x) => x.shortReason?.trim()).filter(Boolean))].join('، ');
+        await createCreditNote(tx, r, { source: 'SHORTAGE', reason: `نقص في الاستلام${why ? `: ${why}` : ''}`, lines: shortages, userId: a.userId ?? null });
       }
       await tx.supplyRequest.update({ where: { id }, data: { status: 'RECEIVED', receivedAt: now, receivedById: a.userId ?? null } });
     }, TX);

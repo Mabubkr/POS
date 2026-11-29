@@ -865,6 +865,7 @@ model InventoryItem {
   resaleProducts    Product[] @relation("ResaleStock")
   channelCosts      ChannelCost[]
   substituteUses    RecipeSubstitute[] @relation("RecipeSubstituteItem")
+  pettyLines        PettyPurchaseLine[]
 
   @@unique([companyId, sku])
   @@unique([companyId, name])
@@ -1909,6 +1910,7 @@ model SupplyRequest {
   updatedAt     DateTime     @updatedAt
 
   lines         SupplyRequestLine[]
+  creditNotes   SupplyCreditNote[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
@@ -2113,4 +2115,87 @@ model SyncCheckBranch {
   check       SyncCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
 
   @@unique([checkId, branchId])
+}
+
+/// مشتريات نقدية من الفرع (بقالة: نعناع، حليب…): يدفعها الكاشير من درج الوردية وتدخل المخزون بسعرها.
+/// المعرّف هو معرّف حركة النقد نفسها (PETTY_PURCHASE) — تُنشأ معها عند المزامنة.
+model PettyPurchase {
+  id            String    @id @db.Uuid
+  companyId     String    @db.Uuid
+  branchId      String    @db.Uuid
+  shiftId       String    @db.Uuid
+  number        String    // PP-000001
+  vendorName    String?
+  total         Int       // هللة = مبلغ حركة النقد
+  status        String    // APPROVED دخلت المخزون | PENDING بانتظار المراجعة | REJECTED لم تدخل (تبقى مصروفًا نثريًا)
+  pendingReason String?   // OVER_LIMIT فوق حد الاعتماد التلقائي | NO_RECEIPT بانتظار صورة الإيصال | INVALID بيانات لا تُقبل
+  problem       String?
+  receiptUrl    String?
+  createdById   String    @db.Uuid
+  createdAt     DateTime
+  businessDate  DateTime  @db.Date
+  postedAt      DateTime? // وقت دخولها المخزون
+  decidedById   String?   @db.Uuid
+  decidedAt     DateTime?
+  decisionNote  String?
+
+  lines         PettyPurchaseLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([branchId, businessDate])
+}
+
+model PettyPurchaseLine {
+  id         String        @id @default(uuid()) @db.Uuid
+  purchaseId String        @db.Uuid
+  itemId     String        @db.Uuid
+  quantity   Decimal       @db.Decimal(18, 4) // بالوحدة الأساسية
+  total      Int           // هللة
+
+  purchase   PettyPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  item       InventoryItem @relation(fields: [itemId], references: [id])
+
+  @@index([purchaseId])
+}
+
+/// إشعار دائن على فاتورة توريد لفرع امتياز: يخفّض ذمة شركة الامتياز (١٢٠٠) مقابل الإيراد (٤٢٠٠) والضريبة (٢٢٠٠).
+/// SHORTAGE: نقص الاستلام عن المصروف (يُنشأ عند الاستلام حسب الإعداد) | MANUAL: تخفيض سعر أو تسوية من المالية
+model SupplyCreditNote {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  requestId    String    @db.Uuid
+  number       String    // CN-000001
+  source       String    // SHORTAGE | MANUAL
+  status       String    // PENDING | APPROVED (مُرحَّل) | REJECTED
+  reason       String
+  taxRateBp    Int
+  netAmount    Int
+  vatAmount    Int
+  totalAmount  Int
+  createdById  String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+  decidedById  String?   @db.Uuid
+  decidedAt    DateTime?
+  decisionNote String?
+
+  request      SupplyRequest @relation(fields: [requestId], references: [id])
+  lines        SupplyCreditNoteLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([requestId])
+}
+
+model SupplyCreditNoteLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  noteId    String  @db.Uuid
+  lineId    String  @db.Uuid // سطر طلب التوريد
+  itemId    String  @db.Uuid
+  quantity  Decimal @default(0) @db.Decimal(18, 4) // الكمية الناقصة (صفر لتخفيض السعر)
+  netAmount Int     // قبل الضريبة
+
+  note      SupplyCreditNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
 }

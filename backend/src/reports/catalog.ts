@@ -500,7 +500,7 @@ export const REPORTS: ReportDef[] = [
             ${f.branchIds ? Prisma.sql`AND s."branchId" = ANY(${f.branchIds}::uuid[])` : Prisma.empty}
             ${f.userId ? Prisma.sql`AND s."userId" = ${f.userId}::uuid` : Prisma.empty}
           UNION ALL
-          SELECT m."createdAt", CASE m.reason WHEN 'BANK_DEPOSIT' THEN 'إيداع بنكي' WHEN 'PETTY_EXPENSE' THEN 'مصروف نثري' WHEN 'SUPPLIER_PAYMENT' THEN 'دفع لمورد'
+          SELECT m."createdAt", CASE m.reason WHEN 'BANK_DEPOSIT' THEN 'إيداع بنكي' WHEN 'PETTY_EXPENSE' THEN 'مصروف نثري' WHEN 'PETTY_PURCHASE' THEN 'مشتريات نقدية للمخزون' WHEN 'SUPPLIER_PAYMENT' THEN 'دفع لمورد'
               WHEN 'FLOAT_IN' THEN 'إضافة فكة / عهدة' WHEN 'OTHER_IN' THEN 'إدخال آخر' ELSE 'إخراج آخر' END,
             m.reference, b.name, CASE WHEN m.type = 'OUT' THEN -m.amount ELSE m.amount END, u.name, m.note
           FROM "CashMovement" m JOIN "Branch" b ON b.id = m."branchId" JOIN "User" u ON u.id = m."userId"
@@ -646,7 +646,7 @@ export const REPORTS: ReportDef[] = [
             (SELECT COALESCE(SUM(o.total), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status = 'PAID')) AS sales,
           COALESCE(CASE WHEN d.status = 'CLOSED' THEN (d.snapshot->>'refunds')::bigint END,
             (SELECT COALESCE(SUM(o.total), 0) FROM "Order" o WHERE o."branchId" = d."branchId" AND o."businessDate" = d.date AND o.status = 'REFUNDED')) AS refunds,
-          (SELECT COALESCE(SUM(m.amount), 0) FROM "CashMovement" m WHERE m."branchId" = d."branchId" AND m."businessDate" = d.date AND m.reason = 'PETTY_EXPENSE') AS petty
+          (SELECT COALESCE(SUM(m.amount), 0) FROM "CashMovement" m WHERE m."branchId" = d."branchId" AND m."businessDate" = d.date AND m.reason IN ('PETTY_EXPENSE', 'PETTY_PURCHASE')) AS petty
         FROM "BusinessDay" d WHERE d.id = ANY(${days.map((d) => d.id)}::uuid[])`;
       const key = (b: string, d: Date) => `${b}|${d.toISOString().slice(0, 10)}`;
       const sm = new Map(sums.map((s) => [key(s.branchId, s.date), s]));
@@ -785,23 +785,24 @@ function purchaseQuery(f: F, cols: Prisma.Sql, tail: Prisma.Sql) {
   return Prisma.sql`
     WITH m AS (
       SELECT mv.id, mv."branchId", mv."itemId", mv."refId", mv.quantity AS q, mv.value AS v,
-        ((COALESCE(pi.date, pr.date, mv."createdAt") AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date AS d,
+        COALESCE(pp."businessDate", ((COALESCE(pi.date, pr.date, mv."createdAt") AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date) AS d,
         CASE mv."refType" WHEN 'PURCHASE_INVOICE' THEN 'فاتورة مورد' WHEN 'PO_RECEIPT' THEN 'أمر شراء'
-          WHEN 'PURCHASE_RETURN' THEN 'مرتجع لمورد' WHEN 'SUPPLY' THEN 'توريد من المستودع' ELSE mv."refType" END AS src,
-        COALESCE(sup.name, 'المستودع: ' || wb.name, '—') AS party,
-        COALESCE(pi.number, po.number, pr.number, sr.number) AS doc,
+          WHEN 'PURCHASE_RETURN' THEN 'مرتجع لمورد' WHEN 'SUPPLY' THEN 'توريد من المستودع' WHEN 'PETTY_PURCHASE' THEN 'مشتريات نقدية من الفرع' WHEN 'SUPPLY_CREDIT' THEN 'إشعار دائن توريد' ELSE mv."refType" END AS src,
+        COALESCE(sup.name, 'المستودع: ' || wb.name, pp."vendorName", '—') AS party,
+        COALESCE(pi.number, po.number, pr.number, sr.number, pp.number) AS doc,
         COALESCE(pi."supplierInvoiceNo", '') AS "supplierDoc"
       FROM "StockMovement" mv
       LEFT JOIN "PurchaseInvoice" pi ON mv."refType" = 'PURCHASE_INVOICE' AND pi.id = mv."refId"
       LEFT JOIN "PurchaseOrder" po ON mv."refType" = 'PO_RECEIPT' AND po.id = mv."refId"
       LEFT JOIN "PurchaseReturn" pr ON mv."refType" = 'PURCHASE_RETURN' AND pr.id = mv."refId"
       LEFT JOIN "SupplyRequest" sr ON mv."refType" = 'SUPPLY' AND sr.id = mv."refId"
+      LEFT JOIN "PettyPurchase" pp ON mv."refType" = 'PETTY_PURCHASE' AND pp.id = mv."refId"
       LEFT JOIN "Supplier" sup ON sup.id = COALESCE(pi."supplierId", po."supplierId", pr."supplierId")
       LEFT JOIN "Branch" wb ON wb.id = sr."sourceId"
       WHERE mv."companyId" = ${f.companyId}::uuid
         AND (mv.type IN ('PURCHASE', 'PURCHASE_RETURN', 'SUPPLY_RECEIPT')
           OR (mv.type = 'TRANSFER_IN' AND mv."refType" = 'SUPPLY')
-          OR (mv.type = 'COST_VARIANCE' AND mv."refType" IN ('PURCHASE_INVOICE', 'PO_RECEIPT', 'PURCHASE_RETURN')))
+          OR (mv.type = 'COST_VARIANCE' AND mv."refType" IN ('PURCHASE_INVOICE', 'PO_RECEIPT', 'PURCHASE_RETURN', 'SUPPLY_CREDIT')))
     )
     SELECT ${cols} FROM m
     JOIN "Branch" b ON b.id = m."branchId"

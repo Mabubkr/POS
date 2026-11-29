@@ -15,7 +15,20 @@ export interface SupplyFlow {
    * إلا إذا كان الفرق ضمن [tolerancePct] ٪ من سعر الأمر فيُعتمد فورًا (الطريقتان معًا).
    */
   receivePrice: { mode: ReceivePriceMode; tolerancePct: number };
+  /**
+   * المشتريات النقدية من الفرع (بقالة من الدرج):
+   * [autoLimit] هللة: ما دونه يدخل المخزون فورًا وما فوقه ينتظر مراجعة المحاسب (صفر = كلها تُراجع).
+   * [requireReceipt]: بلا صورة إيصال تنتظر المراجعة حتى تصل الصورة.
+   */
+  pettyPurchase: { enabled: boolean; autoLimit: number; requireReceipt: boolean };
+  /**
+   * نقص استلام فرع الامتياز عن فاتورة التوريد:
+   * OFF يبقى النقص ملاحظة على الطلب والفاتورة كما هي | AUTO إشعار دائن فوري بقيمة النقص |
+   * APPROVAL إشعار دائن بانتظار اعتماد المالية، إلا إذا كانت قيمته ضمن [tolerancePct] ٪ من الفاتورة فيُعتمد فورًا.
+   */
+  franchiseShort: { mode: FranchiseShortMode; tolerancePct: number };
 }
+export type FranchiseShortMode = 'OFF' | 'AUTO' | 'APPROVAL';
 export type ReceivePriceMode = 'OFF' | 'DIRECT' | 'APPROVAL';
 
 /** الفرع المملوك تحويل داخلي يذهب للمستودع مباشرة؛ الامتياز بيع يمر بالمبيعات والمالية */
@@ -24,7 +37,24 @@ export const DEFAULT_FLOW: SupplyFlow = {
   franchise: { review: true, approve: true },
   coverDays: { owned: 2, franchise: 30 },
   receivePrice: { mode: 'APPROVAL', tolerancePct: 0 },
+  pettyPurchase: { enabled: true, autoLimit: 20000, requireReceipt: false },
+  franchiseShort: { mode: 'APPROVAL', tolerancePct: 0 },
 };
+
+/** إشعار دائن لنقص الامتياز: null = لا إشعار (OFF) */
+export function shortDecision(f: SupplyFlow['franchiseShort'], invoiceNet: number, shortNet: number): 'APPROVED' | 'PENDING' | null {
+  if (f.mode === 'OFF' || shortNet <= 0) return null;
+  if (f.mode === 'AUTO') return 'APPROVED';
+  if (invoiceNet > 0 && (shortNet / invoiceNet) * 100 <= f.tolerancePct + 1e-9) return 'APPROVED';
+  return 'PENDING';
+}
+
+/** حالة المشتريات النقدية عند وصولها: تُعتمد فورًا أو تنتظر المراجعة ولماذا */
+export function pettyDecision(p: SupplyFlow['pettyPurchase'], total: number, hasReceipt: boolean): { status: 'APPROVED' | 'PENDING'; reason: 'OVER_LIMIT' | 'NO_RECEIPT' | null } {
+  if (total > p.autoLimit) return { status: 'PENDING', reason: 'OVER_LIMIT' };
+  if (p.requireReceipt && !hasReceipt) return { status: 'PENDING', reason: 'NO_RECEIPT' };
+  return { status: 'APPROVED', reason: null };
+}
 
 /** هل يُعتمد سعر الاستلام فورًا؟ null = التعديل غير مسموح */
 export function receivePriceDecision(rp: SupplyFlow['receivePrice'], ordered: number, received: number): 'APPLIED' | 'PENDING' | null {
@@ -49,6 +79,17 @@ export function flowOf(raw: unknown): SupplyFlow {
       mode: (['OFF', 'DIRECT', 'APPROVAL'] as const).find((m) => m === r.receivePrice?.mode) ?? DEFAULT_FLOW.receivePrice.mode,
       tolerancePct: typeof r.receivePrice?.tolerancePct === 'number' && r.receivePrice.tolerancePct >= 0 && r.receivePrice.tolerancePct <= 100
         ? Math.round(r.receivePrice.tolerancePct * 10) / 10 : DEFAULT_FLOW.receivePrice.tolerancePct,
+    },
+    pettyPurchase: {
+      enabled: bool(r.pettyPurchase?.enabled, DEFAULT_FLOW.pettyPurchase.enabled),
+      autoLimit: typeof r.pettyPurchase?.autoLimit === 'number' && r.pettyPurchase.autoLimit >= 0 && r.pettyPurchase.autoLimit <= 100_000_00
+        ? Math.round(r.pettyPurchase.autoLimit) : DEFAULT_FLOW.pettyPurchase.autoLimit,
+      requireReceipt: bool(r.pettyPurchase?.requireReceipt, DEFAULT_FLOW.pettyPurchase.requireReceipt),
+    },
+    franchiseShort: {
+      mode: (['OFF', 'AUTO', 'APPROVAL'] as const).find((m) => m === r.franchiseShort?.mode) ?? DEFAULT_FLOW.franchiseShort.mode,
+      tolerancePct: typeof r.franchiseShort?.tolerancePct === 'number' && r.franchiseShort.tolerancePct >= 0 && r.franchiseShort.tolerancePct <= 100
+        ? Math.round(r.franchiseShort.tolerancePct * 10) / 10 : DEFAULT_FLOW.franchiseShort.tolerancePct,
     },
   };
 }

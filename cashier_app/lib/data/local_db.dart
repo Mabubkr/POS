@@ -133,6 +133,13 @@ class LocalDb implements SignerStorage {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
 
+  Future<void> delete(String key) => db.delete('kv', where: 'key = ?', whereArgs: [key]);
+
+  Future<List<String>> keysWithPrefix(String prefix) async {
+    final r = await db.query('kv', columns: ['key'], where: 'key LIKE ?', whereArgs: ['$prefix%']);
+    return r.map((x) => x['key'] as String).toList();
+  }
+
   /// رقم الطلب اليومي: يبدأ من 1 كل يوم على هذا الجهاز
   Future<int> nextOrderNumber() async {
     return db.transaction((txn) async {

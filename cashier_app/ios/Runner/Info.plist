@@ -35,6 +35,10 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>يحتاج التطبيق الوصول للشبكة المحلية لإرسال الفواتير إلى طابعة الكاشير.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>لتصوير إيصال المشتريات النقدية للفرع.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>لاختيار صورة إيصال المشتريات النقدية للفرع.</string>
 	<key>UIRequiresFullScreen</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

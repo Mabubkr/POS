@@ -167,6 +167,30 @@ class SyncService extends ChangeNotifier {
     await db.set('logo_url', url ?? '');
   }
 
+  /// صور إيصالات المشتريات النقدية: تُحفظ على الجهاز وتُرفع بعد وصول حركة النقد للخادم (تعمل بلا اتصال)
+  Future<void> savePettyReceipt(String id, List<int> bytes, String mime) =>
+      db.set('petty_receipt:$id', jsonEncode({'mime': mime, 'b64': base64Encode(bytes)}));
+
+  Future<void> uploadPettyReceipts() async {
+    for (final key in await db.keysWithPrefix('petty_receipt:')) {
+      final raw = await db.get(key);
+      if (raw == null) continue;
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      try {
+        await api.pettyReceipt(key.substring('petty_receipt:'.length), base64Decode(m['b64'] as String), m['mime'] as String);
+        await db.delete(key);
+      } on ApiException catch (e) {
+        // 404: الحركة لم تصل بعد — نعيد في المزامنة القادمة. غير ذلك (صيغة مرفوضة): نتركها للمحاسب
+        if (e.status != 404) {
+          await db.delete(key);
+          ErrorReporter.add(tr('تعذّر رفع صورة الإيصال: {0}', [e.message]), null, screen: 'sync');
+        }
+      } catch (_) {
+        return; // لا اتصال
+      }
+    }
+  }
+
   Future<void> pushNow() async {
     if (_busy) return;
     _busy = true;
@@ -222,6 +246,7 @@ class SyncService extends ChangeNotifier {
       }
       state = SyncState.online;
       await ErrorReporter.flush(api);
+      await uploadPettyReceipts();
     } catch (e) {
       debugPrint('push failed (will retry): $e');
       state = SyncState.offline;

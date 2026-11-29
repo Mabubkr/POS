@@ -2,6 +2,7 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { PaymentMethod, Prisma } from '@prisma/client';
 import { ensureTenders } from '../org/tenders';
 import { CASH_REASONS } from '../org/cash';
+import { createPetty, PETTY_REASON } from '../supply/petty';
 import { sellerOf } from '../org/seller';
 import { applyDueTransfers } from '../org/ownership';
 import { branchToken, deviceNumber, invoiceTemplate } from '../org/invoice-number';
@@ -375,14 +376,23 @@ export class SyncService {
     const reasons = Object.keys(m.type === 'OUT' ? CASH_REASONS.OUT : CASH_REASONS.IN);
     if (!reasons.includes(m.reason)) return { id: m.id, result: 'rejected' as const, reason: `reason ${m.reason} is not for ${m.type}` };
     try {
-      await this.prisma.cashMovement.create({
-        data: {
-          id: m.id, branchId: device.branchId, deviceId: device.deviceId, shiftId: m.shiftId, userId: m.userId,
-          approvedById: m.approvedById ?? null, type: m.type, reason: m.reason, amount: m.amount,
-          note: m.note?.trim() || null, reference: m.reference?.trim() || null,
-          createdAt: new Date(m.createdAt), businessDate: shift.businessDate,
-        },
-      });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.cashMovement.create({
+          data: {
+            id: m.id, branchId: device.branchId, deviceId: device.deviceId, shiftId: m.shiftId, userId: m.userId,
+            approvedById: m.approvedById ?? null, type: m.type, reason: m.reason, amount: m.amount,
+            note: m.note?.trim() || null, reference: m.reference?.trim() || null,
+            createdAt: new Date(m.createdAt), businessDate: shift.businessDate,
+          },
+        });
+        // مشتريات نقدية للمخزون: تُسجَّل معها وتدخل المخزون فورًا أو تنتظر المحاسب
+        if (m.reason === PETTY_REASON) {
+          await createPetty(tx, {
+            id: m.id, companyId: device.companyId, branchId: device.branchId, shiftId: m.shiftId, userId: m.userId,
+            amount: m.amount, createdAt: new Date(m.createdAt), businessDate: shift.businessDate,
+          }, m.purchase);
+        }
+      }, { timeout: 30_000, maxWait: 10_000 });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return { id: m.id, result: 'duplicate' as const };
       throw e;

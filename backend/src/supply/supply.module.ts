@@ -5,10 +5,12 @@ import { SupplyService } from './supply.service';
 import { PurchaseOrdersService } from './purchase-orders.service';
 import { DriverController, TripsController } from './trips.controller';
 import { TripsService } from './trips.service';
+import { PettyService } from './petty.service';
+import { CreditNotesService } from './credit-notes';
 
 @Module({
   controllers: [SupplyController, SupplyDeviceController, TripsController, DriverController],
-  providers: [SupplyService, PurchaseOrdersService, TripsService],
+  providers: [SupplyService, PurchaseOrdersService, TripsService, PettyService, CreditNotesService],
   exports: [SupplyService],
 })
 export class SupplyModule {}

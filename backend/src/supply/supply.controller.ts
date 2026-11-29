@@ -1,4 +1,7 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException, Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { SupplyStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
@@ -8,6 +11,8 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '.
 import { assertBranch } from '../auth/scope';
 import { Actor, SupplyService } from './supply.service';
 import { PurchaseOrdersService } from './purchase-orders.service';
+import { PettyService } from './petty.service';
+import { CreditNotesService } from './credit-notes';
 
 class LineDto {
   @IsUUID() itemId: string;
@@ -103,11 +108,25 @@ class ReceivePriceDto {
   @IsNumber() @Min(0) @Max(100) tolerancePct: number;
 }
 
+class PettyFlowDto {
+  @IsBoolean() enabled: boolean;
+  /** هللة */
+  @IsInt() @Min(0) @Max(100_000_00) autoLimit: number;
+  @IsBoolean() requireReceipt: boolean;
+}
+
+class FranchiseShortDto {
+  @IsIn(['OFF', 'AUTO', 'APPROVAL']) mode: 'OFF' | 'AUTO' | 'APPROVAL';
+  @IsNumber() @Min(0) @Max(100) tolerancePct: number;
+}
+
 class FlowDto {
   @ValidateNested() @Type(() => StagesDto) owned: StagesDto;
   @ValidateNested() @Type(() => StagesDto) franchise: StagesDto;
   @ValidateNested() @Type(() => CoverDto) coverDays: CoverDto;
   @IsOptional() @ValidateNested() @Type(() => ReceivePriceDto) receivePrice?: ReceivePriceDto;
+  @IsOptional() @ValidateNested() @Type(() => PettyFlowDto) pettyPurchase?: PettyFlowDto;
+  @IsOptional() @ValidateNested() @Type(() => FranchiseShortDto) franchiseShort?: FranchiseShortDto;
 }
 
 class PoLineDto {
@@ -157,6 +176,17 @@ class PoReceiveDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => PoReceivedLineDto) lines: PoReceivedLineDto[];
 }
 
+class CreditLineDto {
+  @IsUUID() lineId: string;
+  /** هللة قبل الضريبة */
+  @IsInt() @Min(0) amount: number;
+}
+
+class CreditNoteDto {
+  @IsString() @MinLength(2) @MaxLength(200) reason: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => CreditLineDto) lines: CreditLineDto[];
+}
+
 class PriceDecisionDto {
   @IsBoolean() approve: boolean;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
@@ -168,7 +198,10 @@ const actor = (a: AdminContext): Actor => ({ companyId: a.companyId, userId: a.u
 @Controller('admin/supply')
 @UseGuards(AdminAuthGuard)
 export class SupplyController {
-  constructor(private readonly supply: SupplyService, private readonly po: PurchaseOrdersService) {}
+  constructor(
+    private readonly supply: SupplyService, private readonly po: PurchaseOrdersService,
+    private readonly pettyService: PettyService, private readonly notes: CreditNotesService,
+  ) {}
 
   // ───── أوامر الشراء للفروع (المورّد يوصّل مباشرة) ─────
 
@@ -247,6 +280,48 @@ export class SupplyController {
     @CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Param('lineId', ParseUUIDPipe) lineId: string, @Body() dto: PriceDecisionDto,
   ) {
     return this.po.decidePrice(actor(a), id, lineId, dto.approve, dto.note);
+  }
+
+  // ───── المشتريات النقدية من الفروع (بقالة من الدرج) ─────
+
+  @RequirePermission('inventory.purchases', 'supply.approve', 'supply.receive')
+  @Get('petty')
+  petty(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    if (branchId) assertBranch(a, branchId);
+    return this.pettyService.list(actor(a), { status, branchId, from, to });
+  }
+
+  @RequirePermission('inventory.purchases', 'supply.approve')
+  @Post('petty/:id/decide')
+  decidePetty(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PriceDecisionDto) {
+    return this.pettyService.decide(actor(a), id, dto.approve, dto.note);
+  }
+
+  @RequirePermission('inventory.purchases', 'supply.approve', 'supply.receive')
+  @Post('petty/:id/receipt')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024 } }))
+  pettyReceipt(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file?: { mimetype: string; buffer: Buffer }) {
+    return this.pettyService.attachReceipt(actor(a), id, file);
+  }
+
+  // ───── الإشعارات الدائنة على فواتير توريد الامتياز ─────
+
+  @RequirePermission('supply.approve', 'supply.review', 'franchise.fees')
+  @Get('credit-notes')
+  creditNotes(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('requestId') requestId?: string) {
+    return this.notes.list(actor(a), { status, requestId });
+  }
+
+  @RequirePermission('supply.approve', 'supply.review')
+  @Post('requests/:id/credit-notes')
+  createCreditNote(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CreditNoteDto) {
+    return this.notes.createManual(actor(a), id, dto);
+  }
+
+  @RequirePermission('supply.approve')
+  @Post('credit-notes/:id/decide')
+  decideCreditNote(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PriceDecisionDto) {
+    return this.notes.decide(actor(a), id, dto.approve, dto.note);
   }
 
   // ───── الإعدادات ─────
