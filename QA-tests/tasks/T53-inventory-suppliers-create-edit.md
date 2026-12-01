@@ -27,7 +27,7 @@
 5. Fill every field with the Test data values.
 6. Click "حفظ".
 7. Assert: POST /admin/inventory/suppliers returns 201 and the modal closes.
-8. Assert: a row appears with strong text `QA-<runId> مورد خضار`, VAT `300000000000003`, phone `0555000111`, مدة السداد "15 يوم" and balance "0.00 ر.س" (muted).
+8. Assert: a row appears with strong text `QA-<runId> مورد خضار`, VAT `300000000000003`, phone `0555000111`, مدة السداد "15 يومًا" and balance "0.00 ر.س" (muted).
 9. Assert: the footer row "إجمالي المستحق للموردين" is visible.
 
 ### TC-02: Edit supplier
@@ -45,7 +45,7 @@
 
 ## Assertions
 - [ ] Supplier row shows all entered fields
-- [ ] Payment term "15 يوم" becomes "نقدًا" after edit to 0
+- [ ] Payment term "15 يومًا" becomes "نقدًا" after edit to 0
 - [ ] Inactive supplier hidden from purchase invoice supplier list
 - [ ] No console errors
 - [ ] No failed network requests except expected

@@ -4,7 +4,9 @@ import { PrismaService } from '../prisma/prisma.service';
 
 /** أنواع قوائم الأسباب. أول نوع: نقص أو رفض صنف عند الاستلام (من المستودع أو المورد) */
 export const REASON_KINDS = {
-  RECEIPT_SHORT: 'أسباب النقص والرفض عند الاستلام',
+  RECEIPT_SHORT: 'النقص والرفض عند الاستلام',
+  ORDER_RETURN: 'مرتجع فاتورة',
+  ORDER_VOID: 'إلغاء فاتورة',
 } as const;
 export type ReasonKind = keyof typeof REASON_KINDS;
 
@@ -16,6 +18,21 @@ const DEFAULTS: Record<ReasonKind, { code: string; label: string; requiresNote?:
     { code: 'SPEC', label: 'مخالف للمواصفات' },
     { code: 'SHORT_SUPPLY', label: 'نقص من المورّد / لم يصل ضمن الشحنة' },
     { code: 'TEMPERATURE', label: 'حرارة تخزين أو نقل غير مناسبة' },
+    { code: 'OTHER', label: 'أخرى', requiresNote: true },
+  ],
+  // تطابق القوائم الثابتة السابقة في الكاشير، فتبقى السجلات القديمة مقروءة بنصها
+  ORDER_RETURN: [
+    { code: 'CUSTOMER_REQUEST', label: 'طلب العميل' },
+    { code: 'QUALITY', label: 'مشكلة في الجودة' },
+    { code: 'WRONG_ITEM', label: 'صنف خاطئ' },
+    { code: 'DELAY', label: 'تأخر الطلب' },
+    { code: 'OTHER', label: 'أخرى', requiresNote: true },
+  ],
+  ORDER_VOID: [
+    { code: 'ENTRY_ERROR', label: 'خطأ في الإدخال' },
+    { code: 'CUSTOMER_REQUEST', label: 'طلب العميل' },
+    { code: 'DELAY', label: 'تأخر الطلب' },
+    { code: 'QUALITY', label: 'مشكلة في الجودة' },
     { code: 'OTHER', label: 'أخرى', requiresNote: true },
   ],
 };

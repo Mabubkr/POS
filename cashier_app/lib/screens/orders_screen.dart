@@ -55,7 +55,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // ───── إلغاء طلب ─────
 
   Future<void> _void(Map<String, dynamic> order) async {
-    final reason = await showDialog<String>(context: context, builder: (_) => const _VoidReasonDialog());
+    final reason = await showDialog<_PickedReason>(
+      context: context,
+      builder: (_) => _VoidReasonDialog(reasons: widget.sync.menu?.voidReasons ?? Reason.voidFallback),
+    );
     if (reason == null || !mounted) return;
     final approver = await authorize(
       context,
@@ -71,7 +74,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ..remove('_syncError')
       ..['status'] = 'VOIDED'
       ..['voidedById'] = approver.id
-      ..['voidReason'] = reason
+      ..['voidReason'] = reason.text
+      ..['voidReasonCode'] = reason.code
       ..['voidedAt'] = DateTime.now().toUtc().toIso8601String();
     // إشعار دائن موقّع على الجهاز بمبلغ الطلب كاملًا، مرجعه فاتورة الطلب
     await widget.sync.saveOrder(updated, zatca: 'CREDIT_NOTE', billingReference: invoiceDocNumber(order));
@@ -99,6 +103,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         final menu = widget.sync.menu;
         final tenders = (menu?.tenders ?? Tender.fallback).where((t) => t.kind != 'ONLINE').toList();
         return _RefundDialog(
+          reasons: menu?.returnReasons ?? Reason.returnFallback,
           order: order,
           previous: previous,
           tenders: tenders.isEmpty ? [Tender.fallback.first] : tenders,
@@ -137,7 +142,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       'createdAt': now,
       'paidAt': now,
       'voidedById': approver.id,
-      'voidReason': draft.reason,
+      'voidReason': draft.reason.text,
+      'voidReasonCode': draft.reason.code,
       'voidedAt': now,
       'items': draft.items,
       'payments': [draft.tender.payment(_uuid.v7(), draft.total, now)],
@@ -410,43 +416,74 @@ class _OrdersScreenState extends State<OrdersScreen> {
       };
 }
 
+/// السبب المختار: كوده من القائمة (للتقارير) ونصه (يُطبع ويظهر)
+class _PickedReason {
+  const _PickedReason(this.code, this.text);
+  final String code;
+  final String text;
+}
+
+/// اختيار سبب من قائمة لوحة التحكم؛ «أخرى» (أو ما يتطلب توضيحًا) يفتح حقل كتابة
+class _ReasonPicker extends StatelessWidget {
+  const _ReasonPicker({required this.reasons, required this.selected, required this.note, required this.onSelect, required this.onNote});
+  final List<Reason> reasons;
+  final Reason? selected;
+  final TextEditingController note;
+  final ValueChanged<Reason> onSelect;
+  final VoidCallback onNote;
+
+  static _PickedReason? resolve(Reason? r, String note) {
+    if (r == null) return null;
+    final n = note.trim();
+    if (r.requiresNote && n.isEmpty) return null;
+    return _PickedReason(r.code, n.isEmpty ? r.label : (r.requiresNote ? n : '${r.label} — $n'));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final r in reasons) ChoiceChip(label: Text(tr(r.label)), selected: selected == r, onSelected: (_) => onSelect(r)),
+        ]),
+        if (selected != null) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: note,
+            autofocus: selected!.requiresNote,
+            decoration: InputDecoration(labelText: selected!.requiresNote ? tr('اكتب السبب') : tr('ملاحظة (اختياري)')),
+            onChanged: (_) => onNote(),
+          ),
+        ],
+      ]);
+}
+
 class _VoidReasonDialog extends StatefulWidget {
-  const _VoidReasonDialog();
+  const _VoidReasonDialog({required this.reasons});
+  final List<Reason> reasons;
 
   @override
   State<_VoidReasonDialog> createState() => _VoidReasonDialogState();
 }
 
 class _VoidReasonDialogState extends State<_VoidReasonDialog> {
-  static const _reasons = ['خطأ في الإدخال', 'طلب العميل', 'تأخر الطلب', 'مشكلة في الجودة'];
-  String? _reason;
-  final _other = TextEditingController();
+  Reason? _reason;
+  final _note = TextEditingController();
 
   @override
   Widget build(BuildContext context) {
-    final value = _reason ?? _other.text.trim();
+    final picked = _ReasonPicker.resolve(_reason, _note.text);
     return AlertDialog(
       title: Text(tr('سبب الإلغاء')),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final r in _reasons)
-            ChoiceChip(
-              label: Text(tr(r)),
-              selected: _reason == r,
-              onSelected: (_) => setState(() => _reason = r),
-            ),
-        ]),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _other,
-          decoration: InputDecoration(labelText: tr('سبب آخر')),
-          onChanged: (_) => setState(() => _reason = null),
-        ),
-      ]),
+      content: _ReasonPicker(
+        reasons: widget.reasons,
+        selected: _reason,
+        note: _note,
+        onSelect: (r) => setState(() => _reason = r),
+        onNote: () => setState(() {}),
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('رجوع'))),
         FilledButton(
-          onPressed: value.isEmpty ? null : () => Navigator.pop(context, value),
+          onPressed: picked == null ? null : () => Navigator.pop(context, picked),
           child: Text(tr('متابعة')),
         ),
       ],
@@ -469,12 +506,13 @@ class _RefundDraft {
   final List<Map<String, dynamic>> items;
   final int subtotal, discount, vat, total;
   final Tender tender;
-  final String reason;
+  final _PickedReason reason;
   final bool restock;
 }
 
 class _RefundDialog extends StatefulWidget {
-  const _RefundDialog({required this.order, required this.previous, required this.tenders, required this.tenderOf});
+  const _RefundDialog({required this.reasons, required this.order, required this.previous, required this.tenders, required this.tenderOf});
+  final List<Reason> reasons;
   final Map<String, dynamic> order;
   final List<Map<String, dynamic>> previous;
   /// طرق رد المبلغ (طرق الدفع المفعّلة عدا الأونلاين)
@@ -486,13 +524,12 @@ class _RefundDialog extends StatefulWidget {
 }
 
 class _RefundDialogState extends State<_RefundDialog> {
-  static const _reasons = ['طلب العميل', 'مشكلة في الجودة', 'صنف خاطئ', 'تأخر الطلب'];
   late final List<Map<String, dynamic>> _lines = (widget.order['items'] as List).cast<Map<String, dynamic>>();
   late final List<int> _max;
   late final List<int> _qty;
   late Tender _tender;
-  String? _reason;
-  final _other = TextEditingController();
+  Reason? _reason;
+  final _note = TextEditingController();
   bool _restock = false;
 
   static String _key(Map i) => '${i['productId']}|${i['unitPrice']}|${i['modifiers']}';
@@ -527,6 +564,8 @@ class _RefundDialogState extends State<_RefundDialog> {
 
   /// يحسب المبالغ: الإجمالي الأصلي يُوزّع على الأسطر بنسبة سعرها (فيشمل الخصم تلقائيًا)
   _RefundDraft? _draft() {
+    // المبالغ تظهر قبل اختيار السبب؛ زر التنفيذ يشترطه
+    final picked = _ReasonPicker.resolve(_reason, _note.text) ?? const _PickedReason('', '');
     final selected = [for (var i = 0; i < _lines.length; i++) if (_qty[i] > 0) i];
     if (selected.isEmpty) return null;
     final o = widget.order;
@@ -567,7 +606,7 @@ class _RefundDialogState extends State<_RefundDialog> {
       vat: vat,
       total: total,
       tender: _tender,
-      reason: _reason ?? _other.text.trim(),
+      reason: picked,
       restock: _restock,
     );
   }
@@ -575,7 +614,6 @@ class _RefundDialogState extends State<_RefundDialog> {
   @override
   Widget build(BuildContext context) {
     final d = _draft();
-    final reason = _reason ?? _other.text.trim();
     final theme = Theme.of(context);
     return AlertDialog(
       title: Text(tr('مرتجع من الطلب رقم {0}', [widget.order['orderNumber']])),
@@ -625,14 +663,12 @@ class _RefundDialogState extends State<_RefundDialog> {
             const Divider(),
             Text(tr('السبب'), style: theme.textTheme.labelLarge),
             const SizedBox(height: 6),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final r in _reasons)
-                ChoiceChip(label: Text(tr(r)), selected: _reason == r, onSelected: (_) => setState(() => _reason = r)),
-            ]),
-            TextField(
-              controller: _other,
-              decoration: InputDecoration(labelText: tr('سبب آخر')),
-              onChanged: (_) => setState(() => _reason = null),
+            _ReasonPicker(
+              reasons: widget.reasons,
+              selected: _reason,
+              note: _note,
+              onSelect: (r) => setState(() => _reason = r),
+              onNote: () => setState(() {}),
             ),
             const SizedBox(height: 12),
             Text(tr('طريقة رد المبلغ'), style: theme.textTheme.labelLarge),
@@ -664,7 +700,7 @@ class _RefundDialogState extends State<_RefundDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('رجوع'))),
         FilledButton.icon(
           icon: const Icon(Icons.assignment_return),
-          onPressed: d == null || d.total <= 0 || reason.isEmpty ? null : () => Navigator.pop(context, _draft()),
+          onPressed: d == null || d.total <= 0 || _ReasonPicker.resolve(_reason, _note.text) == null ? null : () => Navigator.pop(context, _draft()),
           label: Text(tr('تنفيذ المرتجع')),
         ),
       ],

@@ -181,6 +181,46 @@ describe('قوائم الأسباب والإقفال الجماعي والتقا
     assert.equal(zd.s, 200, JSON.stringify(zd.j));
   });
 
+  it('أسباب الإلغاء والمرتجع: تصل مع المنيو، وتعديلها يغيّر علامة المنيو، والكود يُحفظ ويُجمَّع في التقرير', async () => {
+    const m1 = await call('GET', '/sync/menu', undefined, f.deviceHeaders);
+    assert.equal(m1.s, 200);
+    assert.deepEqual(m1.j.reasons.ORDER_VOID.map((x: { code: string }) => x.code), ['ENTRY_ERROR', 'CUSTOMER_REQUEST', 'DELAY', 'QUALITY', 'OTHER']);
+    assert.ok(m1.j.reasons.ORDER_RETURN.some((x: { code: string }) => x.code === 'WRONG_ITEM'));
+    await new Promise((r) => setTimeout(r, 20));
+    const add = await call('POST', '/admin/reasons', { kind: 'ORDER_VOID', code: 'TEST_ORDER', label: 'طلب تجريبي' }, O);
+    assert.equal(add.s, 201, JSON.stringify(add.j));
+    const co = await c.prisma.company.findUniqueOrThrow({ where: { id: f.companyId }, select: { menuChangedAt: true } });
+    assert.ok(co.menuChangedAt && co.menuChangedAt.toISOString() !== m1.j.menuStamp, 'العلامة تغيّرت فتسحب الأجهزة المنيو');
+
+    const s = shift(f);
+    await call('POST', '/sync/push', { shifts: [s], orders: [] }, f.deviceHeaders);
+    const v = paidOrder(f, s.id, { gross: 2300, extra: { status: 'VOIDED', voidReason: 'مشكلة في الجودة — بارد', voidReasonCode: 'QUALITY', voidedAt: new Date().toISOString() } });
+    const p = await call('POST', '/sync/push', { shifts: [], orders: [v] }, f.deviceHeaders);
+    assert.equal(p.j.orders[0].result, 'accepted', JSON.stringify(p.j));
+    const saved = await c.prisma.order.findUniqueOrThrow({ where: { id: v.id } });
+    assert.equal(saved.voidReasonCode, 'QUALITY');
+
+    const r = await call('GET', `/admin/report-center/62?from=${today}&to=${today}`, undefined, O);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    const q = r.j.rows.find((x: { reason: string }) => x.reason === 'مشكلة في الجودة');
+    assert.ok(q, JSON.stringify(r.j.rows));
+    assert.equal(q.kind, 'إلغاء فاتورة');
+    assert.equal(q.amount, 2300);
+    // السجل القديم بلا كود يُجمع بنصه
+    assert.ok(r.j.rows.some((x: { reason: string }) => x.reason === 'خطأ في الإدخال'));
+    const byCashier = await call('GET', `/admin/report-center/62?from=${today}&to=${today}&groupBy=cashier&kind=VOID`, undefined, O);
+    assert.equal(byCashier.s, 200);
+  });
+
+  it('مسؤول التوريد يعدّل أسباب الاستلام فقط، لا أسباب الفواتير', async () => {
+    const role = await call('POST', '/admin/roles', { name: 'توريد', permissions: ['supply.settings'] }, O);
+    const pass = 'Supply#123';
+    await call('POST', '/admin/users', { name: 'توريد', email: `sp.${f.tag}@test.local`, password: pass, mustChangePassword: false, roleId: role.j.id, branchIds: [f.branchId] }, O);
+    const S = bearer((await call('POST', '/auth/login', { email: `sp.${f.tag}@test.local`, password: pass })).j.token);
+    assert.equal((await call('POST', '/admin/reasons', { kind: 'RECEIPT_SHORT', code: 'WET', label: 'مبلل' }, S)).s, 201);
+    assert.equal((await call('POST', '/admin/reasons', { kind: 'ORDER_RETURN', code: 'NOPE', label: 'غير مسموح' }, S)).s, 403);
+  });
+
   it('تقارير الامتياز والموردين تحتاج صلاحيتها فوق عرض التقارير', async () => {
     const role = await call('POST', '/admin/roles', { name: 'محلل', permissions: ['reports.view'] }, O);
     assert.equal(role.s, 201, JSON.stringify(role.j));

@@ -20,16 +20,16 @@
 ## Steps
 ### TC-01: Page elements
 1. Navigate to http://localhost:3001/supply/expiry.
-2. Assert: title "الصلاحية والدفعات"; select "الموقع" has at least one option; select "ينتهي خلال" has options "3 يوم", "7 يوم", "14 يوم", "30 يوم", "60 يوم" with "7 يوم" selected.
+2. Assert: title "الصلاحية والدفعات"; select "الموقع" has at least one option; select "ينتهي خلال" has options "3 أيام", "7 أيام", "14 يومًا", "30 يومًا", "60 يومًا" with "7 أيام" selected.
 3. Assert: table headers "الصنف", "تاريخ الانتهاء", "المتبقي", "الكمية", "القيمة".
-4. Assert: KPI labels "منتهٍ في الرصيد" and "ينتهي خلال 7 يوم" are visible after loading.
+4. Assert: KPI labels "منتهٍ في الرصيد" and "ينتهي خلال 7 أيام" are visible after loading.
 5. Assert: footer text starting "تاريخ الدفعة من الاستلام" is visible.
 
 ### TC-02: Change filters
-1. Select "60 يوم" in "ينتهي خلال". Assert: KPI label becomes "ينتهي خلال 60 يوم".
-2. Select "3 يوم". Assert: KPI label becomes "ينتهي خلال 3 يوم"; table shows rows or the text "لا دفعات تنتهي خلال 3 يوم".
+1. Select "60 يومًا" in "ينتهي خلال". Assert: KPI label becomes "ينتهي خلال 60 يومًا".
+2. Select "3 أيام". Assert: KPI label becomes "ينتهي خلال 3 أيام"; table shows rows or the text "لا دفعات تنتهي خلال 3 أيام".
 3. If more than one location exists, choose the second in "الموقع". Assert: table reloads with no error box.
-4. If rows exist, assert each "المتبقي" cell shows "منتهٍ منذ N يوم", "ينتهي اليوم" or "N يوم".
+4. If rows exist, assert each "المتبقي" cell shows "منتهٍ منذ …" or a remaining-days badge, worded with Arabic number agreement: "يوم واحد", "يومان", "3–10 أيام", "11+ يومًا" (or "ينتهي اليوم").
 
 ## Assertions
 - [ ] KPI label follows the selected days

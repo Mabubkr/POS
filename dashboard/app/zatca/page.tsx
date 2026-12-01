@@ -49,7 +49,17 @@ const ENVS = [
   { v: 'SIMULATION', label: 'المحاكاة', hint: 'OTP من بوابة فاتورة (بيئة المحاكاة)' },
   { v: 'PRODUCTION', label: 'الإنتاج', hint: 'التشغيل الفعلي — OTP من بوابة فاتورة' },
 ];
+type Tab = 'docs' | 'devices' | 'settings';
+const TABS: [Tab, string][] = [['docs', 'المستندات'], ['devices', 'ربط أجهزة الكاشير'], ['settings', 'طريقة الإرسال ووحدة التوريد']];
+
 export default function ZatcaPage() {
+  // التبويب في الرابط (#devices) فيبقى عند التحديث ويمكن مشاركته
+  const [tab, setTab] = useState<Tab>('docs');
+  useEffect(() => {
+    const h = window.location.hash.slice(1) as Tab;
+    if (TABS.some(([k]) => k === h)) setTab(h);
+  }, []);
+  const go = (k: Tab) => { setTab(k); window.history.replaceState(null, '', k === 'docs' ? window.location.pathname : `#${k}`); };
   const [summary, setSummary] = useState<Summary | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [total, setTotal] = useState(0);
@@ -137,6 +147,9 @@ export default function ZatcaPage() {
   }
 
   const count = (k: string) => summary?.byStatus[k] ?? 0;
+  // أجهزة تحتاج متابعة: غير مربوطة أو ببيئة أخرى، أو شهادة تنتهي، أو مستندات مرفوضة أو معلّقة
+  const attention = settings?.mode === 'DIRECT' ? devices.filter((d) => d.zatcaStatus !== 'ACTIVE' || d.zatcaEnv !== settings.env || d.certExpiry
+    || (d.failedDocuments ?? 0) > 0 || d.pendingDocuments > 0).length : 0;
 
   return (
     <Shell
@@ -144,9 +157,18 @@ export default function ZatcaPage() {
       actions={<button className="btn" onClick={() => act(() => post('/admin/zatca/run', {}))}>معالجة الآن</button>}
     >
       <ErrorBox error={error} />
+      <div className="tabs underline" role="tablist">
+        {TABS.map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => go(k)}>
+            {l}
+            {k === 'devices' && attention > 0 && <span className="tab-badge">{attention}</span>}
+            {k === 'docs' && summary && count('REJECTED') + count('FAILED') > 0 && <span className="tab-badge">{count('REJECTED') + count('FAILED')}</span>}
+          </button>
+        ))}
+      </div>
       {summary && (
         <>
-          {settings && (
+          {tab === 'settings' && settings && (
             <div className="card">
               <h2>طريقة الإرسال</h2>
               <div className="mode-row">
@@ -199,7 +221,7 @@ export default function ZatcaPage() {
             </div>
           )}
 
-          {settings?.mode === 'DIRECT' && supplyUnit && (
+          {tab === 'settings' && settings?.mode === 'DIRECT' && supplyUnit && (
             <div className="card mt">
               <h2>فواتير التوريد لشركات الامتياز (ضريبية قياسية)</h2>
               <p className="muted small">
@@ -229,18 +251,21 @@ export default function ZatcaPage() {
             </div>
           )}
 
-          {settings?.mode === 'DIRECT' && <DevicesCard devices={devices} env={settings.env} envs={ENVS} onOnboard={setOnboarding} />}
+          {tab === 'devices' && (settings?.mode === 'DIRECT'
+            ? <DevicesCard devices={devices} env={settings.env} envs={ENVS} onOnboard={setOnboarding} />
+            : <div className="card"><p className="muted">ربط الأجهزة مطلوب فقط في «الربط المباشر». الطريقة الحالية: {MODES.find((m) => m.v === settings?.mode)?.label ?? '—'} — غيّرها من تبويب «طريقة الإرسال».</p></div>)}
 
-          <section className="kpis mt">
+          {tab === 'docs' && <section className="kpis">
             <Kpi label="فواتير" value={summary.byType.INVOICE ?? 0} />
             <Kpi label="إشعارات دائنة" value={summary.byType.CREDIT_NOTE ?? 0} />
             <Kpi label="مقبولة" value={count('REPORTED') + count('WARNING')} />
             <Kpi label="بانتظار الإرسال" value={count('PENDING')} />
             <Kpi label="مرفوضة / فشل" value={count('REJECTED') + count('FAILED')} warn={count('REJECTED') + count('FAILED') > 0} />
-          </section>
+          </section>}
         </>
       )}
 
+      {tab === 'docs' && <>
       <div className="toolbar mt">
         <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
           <option value="">كل الحالات</option>
@@ -305,6 +330,7 @@ export default function ZatcaPage() {
           </div>
         )}
       </div>
+      </>}
       {onboarding && settings && (
         <OnboardModal
           title={`ربط ${onboarding.name}`}

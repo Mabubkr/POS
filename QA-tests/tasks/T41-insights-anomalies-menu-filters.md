@@ -21,7 +21,7 @@
 ## Steps
 ### TC-01: Anomalies period buttons
 1. Navigate to http://localhost:3001/insights?tab=anomalies.
-2. Assert: the group with aria-label "الفترة" shows buttons "آخر 7 يومًا", "آخر 14 يومًا", "آخر 30 يومًا" and "آخر 7 يومًا" has class `on`.
+2. Assert: the group with aria-label "الفترة" shows buttons "آخر 7 أيام", "آخر 14 يومًا", "آخر 30 يومًا" and "آخر 7 أيام" has class `on`.
 3. Click "آخر 30 يومًا".
 4. Assert: network request GET /admin/insights/anomalies?days=30 returns 200 and "آخر 30 يومًا" has class `on`.
 5. Assert: either the text "لا حالات غير معتادة في هذه الفترة. ✓" is visible, or a table with headers الأهمية, المجال, الكاشير / الفرع, النسبة, الزملاء, المعتاد, العدد, القيمة, التفاصيل is visible.

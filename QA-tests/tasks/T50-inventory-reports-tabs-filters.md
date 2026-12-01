@@ -45,7 +45,13 @@
 4. Assert: GET /admin/inventory/reports/journal?page=1 returns 200; entries are shown as cards with memo and date, or the text "لا توجد قيود بعد".
 5. Assert: if total entries exceed 50 the pager shows "صفحة 1 من N" with "الأحدث" disabled; otherwise no pager is present.
 
+### TC-04: Trial balance for one branch (sync 2026-11-29)
+1. In "ميزان المراجعة" choose a single branch that sent or received transfers in the period (e.g. "فرع العليا + المطبخ المركزي").
+2. Assert: when debit and credit differ, the footer shows the badge "فرق تحويلات بين الفروع: <amount>" (class b-warn) with an explanation paragraph, NOT "غير متوازن".
+3. Choose "كل الفروع" again. Assert: the badge is "متوازن" (class b-ok). "غير متوازن" (b-err) may only appear for all branches.
+
 ## Assertions
+- [ ] Single-branch trial balance shows "فرق تحويلات بين الفروع" (warn) instead of "غير متوازن"
 - [ ] Four tabs with exact labels
 - [ ] Valuation totals, by-category and details tables rendered; category filter narrows rows
 - [ ] Item card requires item selection; empty state text exact

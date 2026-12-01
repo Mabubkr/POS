@@ -45,7 +45,16 @@
 11. Assert: the table has a row with the Employee name, the Email beneath it, the Role name, "كل الفروع", the access text "لوحة التحكم", the badge "مؤقتة", and status "نشط".
 12. Assert: the role card for the Role name now shows "1 موظف".
 
+### TC-03: Data scope first, then branches (sync 2026-11-29)
+1. Click "+ موظف" and choose a role that uses the dashboard (not "مدير النظام").
+2. Set "نطاق البيانات في لوحة التحكم" = "فروع شركة امتياز". Assert: under "الفروع التي يعمل بها" the text "اختر شركة الامتياز أولًا لتظهر فروعها" and no branch chips.
+3. Choose a franchise company. Assert: only that company's branches appear as chips, all selected, and the label shows "— فروع <company>"; buttons "تحديد الكل" / "إلغاء التحديد" appear when it has more than one branch.
+4. Switch to "منطقة وما تحتها (مدير منطقة)" and choose a region. Assert: only branches of that region and its sub-regions appear.
+5. Click "إلغاء" (do not save).
+6. (API) POST /admin/users with dataScope FRANCHISEE and a branch from outside that company. Assert: 400 "فروع العمل يجب أن تكون من فروع شركة الامتياز المختارة" and no user is created.
+
 ## Assertions
+- [ ] Branch chips follow the chosen data scope; server rejects out-of-scope branches
 - [ ] Role created with template permissions
 - [ ] Employee row visible with badge "مؤقتة"
 - [ ] Temp password is shown once and not shown after closing

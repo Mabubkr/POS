@@ -93,6 +93,7 @@ export class SyncOrderDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) promotions?: { id: string; name: string; amount: number }[];
   @IsOptional() @IsUUID() voidedById?: string;
   @IsOptional() @IsString() voidReason?: string;
+  @IsOptional() @IsString() @MaxLength(30) voidReasonCode?: string;
   @IsOptional() @IsDateString() voidedAt?: string;
   // الدرايف ثرو ووقت الخدمة
   @IsOptional() @IsString() @MaxLength(20) carPlate?: string;

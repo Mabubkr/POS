@@ -262,6 +262,34 @@ int channelPrice(Product p, String orderType, DeliveryProvider? provider) {
   return p.price;
 }
 
+/// سبب من قوائم الأسباب في لوحة التحكم (إلغاء الفاتورة، المرتجع)
+class Reason {
+  const Reason({required this.code, required this.label, this.requiresNote = false});
+  final String code;
+  final String label;
+  /// «أخرى» وما يشبهها: يحتاج كتابة توضيح
+  final bool requiresNote;
+
+  factory Reason.fromJson(Map j) =>
+      Reason(code: j['code'] as String, label: j['label'] as String, requiresNote: j['requiresNote'] == true);
+
+  /// قبل أن يسحب الجهاز القوائم من الخادم (أو خادم أقدم)
+  static const voidFallback = [
+    Reason(code: 'ENTRY_ERROR', label: 'خطأ في الإدخال'),
+    Reason(code: 'CUSTOMER_REQUEST', label: 'طلب العميل'),
+    Reason(code: 'DELAY', label: 'تأخر الطلب'),
+    Reason(code: 'QUALITY', label: 'مشكلة في الجودة'),
+    Reason(code: 'OTHER', label: 'أخرى', requiresNote: true),
+  ];
+  static const returnFallback = [
+    Reason(code: 'CUSTOMER_REQUEST', label: 'طلب العميل'),
+    Reason(code: 'QUALITY', label: 'مشكلة في الجودة'),
+    Reason(code: 'WRONG_ITEM', label: 'صنف خاطئ'),
+    Reason(code: 'DELAY', label: 'تأخر الطلب'),
+    Reason(code: 'OTHER', label: 'أخرى', requiresNote: true),
+  ];
+}
+
 class Menu {
   final StoreInfo store;
   final List<Category> categories;
@@ -276,6 +304,9 @@ class Menu {
   final List<Tender> tenders;
   /// العروض السارية والقادمة لهذا الفرع (تُطبَّق محليًا)
   final List<Promotion> promotions;
+  /// أسباب إلغاء الفاتورة والمرتجع من لوحة التحكم
+  final List<Reason> voidReasons;
+  final List<Reason> returnReasons;
 
   /// مقاسات كل منتج أب مرتبة (صغير ← كبير)
   late final Map<String, List<Product>> sizes = () {
@@ -320,7 +351,12 @@ class Menu {
         ],
         tenders = j['tenders'] == null || (j['tenders'] as List).isEmpty
             ? Tender.fallback
-            : (j['tenders'] as List).map((e) => Tender.fromJson(e)).toList();
+            : (j['tenders'] as List).map((e) => Tender.fromJson(e)).toList(),
+        voidReasons = _reasons(j['reasons']?['ORDER_VOID'], Reason.voidFallback),
+        returnReasons = _reasons(j['reasons']?['ORDER_RETURN'], Reason.returnFallback);
+
+  static List<Reason> _reasons(dynamic list, List<Reason> fallback) =>
+      list is List && list.isNotEmpty ? [for (final r in list) Reason.fromJson(r as Map)] : fallback;
 
   /// الطريقة المقابلة لدفعة محفوظة (بمعرّفها، أو بتصنيفها في الطلبات القديمة)
   Tender tenderOf(Map p) =>

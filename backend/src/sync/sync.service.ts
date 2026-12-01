@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { reasonsOf } from '../org/reasons';
 import { PaymentMethod, Prisma } from '@prisma/client';
 import { ensureTenders } from '../org/tenders';
 import { CASH_REASONS } from '../org/cash';
@@ -83,7 +84,7 @@ export class SyncService {
       this.transferCheck.set(device.companyId, Date.now());
       await applyDueTransfers(this.prisma, device.companyId);
     }
-    const [branch, categories, products, modifierGroups, tables, users, promotions] =
+    const [branch, categories, products, modifierGroups, tables, users, promotions, voidReasons, returnReasons] =
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
           where: { id: device.branchId },
@@ -132,12 +133,19 @@ export class SyncService {
           },
           orderBy: { createdAt: 'asc' },
         }),
+        // أسباب الإلغاء والمرتجع من لوحة التحكم (تُحفظ على الجهاز للعمل دون إنترنت)
+        reasonsOf(this.prisma, device.companyId, 'ORDER_VOID'),
+        reasonsOf(this.prisma, device.companyId, 'ORDER_RETURN'),
       ]);
     const country = countryOf(branch.countryCode);
 
     return {
       serverTime: new Date().toISOString(),
       menuStamp: stamp,
+      reasons: {
+        ORDER_VOID: voidReasons.map((r) => ({ code: r.code, label: r.label, requiresNote: r.requiresNote })),
+        ORDER_RETURN: returnReasons.map((r) => ({ code: r.code, label: r.label, requiresNote: r.requiresNote })),
+      },
       // فرع الامتياز: الإيصال باسم شركة الامتياز ورقمها الضريبي (الشعار والعلامة التجارية للمنشأة)
       store: {
         companyName: sellerOf(branch).name, // البائع القانوني
@@ -553,6 +561,7 @@ export class SyncService {
               qrCode: o.qrCode,
               voidedById: o.voidedById,
               voidReason: o.voidReason,
+              voidReasonCode: o.voidReasonCode,
               voidedAt: o.voidedAt ? new Date(o.voidedAt) : undefined,
               ...(lateSync ? { lateSync: true } : {}),
               payments: { create: pays },
@@ -628,6 +637,7 @@ export class SyncService {
           vatAmount: o.vatAmount,
           voidedById: o.voidedById,
           voidReason: o.voidReason,
+              voidReasonCode: o.voidReasonCode,
           voidedAt: o.voidedAt ? new Date(o.voidedAt) : null,
           total: o.total,
           notes: o.notes,

@@ -41,7 +41,15 @@
 3. Fill "الاسم" `قائمة QA-<runId>`; assert "حفظ" becomes enabled.
 4. Click "إلغاء". Assert: modal closes and no row named `قائمة QA-<runId>` exists.
 
+### TC-04: Receive price setting (sync 2026-11-29)
+1. Open tab "مراحل الاعتماد". Assert: section "سعر الاستلام من المورّد في الفرع" with three radios: "لا يُعدَّل", "يُعتمد فورًا", "يحتاج اعتمادًا" (default "يحتاج اعتمادًا").
+2. With "يحتاج اعتمادًا" selected, assert the tolerance input (aria-label "نسبة التسامح") is visible; type letters and a dot and assert only digits are kept (max 100).
+3. Select "يُعتمد فورًا". Assert: the tolerance input is hidden.
+4. Select "يحتاج اعتمادًا" again, set tolerance 0 and click "حفظ". Assert: "حُفظ ✓" and PUT /admin/supply/flow returns receivePrice {mode: "APPROVAL", tolerancePct: 0}.
+5. Reload. Assert: the saved choice is kept. (Restore the original value if you changed it.)
+
 ## Assertions
+- [ ] Receive price mode and tolerance save and reload correctly
 - [ ] Vehicle is created, edited and shown as "موقوفة"
 - [ ] Flow save shows "حُفظ ✓"
 - [ ] Price list modal save is gated by non-empty name

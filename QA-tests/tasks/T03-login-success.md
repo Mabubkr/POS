@@ -35,7 +35,12 @@
 3. Assert: the browser is redirected to http://localhost:3001/ and the title "لوحة القيادة" is visible.
 4. Assert: no element with class "error-box" is visible.
 
+### TC-03: Already signed in (sync 2026-11-29)
+1. With the session from TC-02 still saved, navigate to http://localhost:3001/login.
+2. Assert: the page calls GET /auth/me (200) and the browser is redirected to "/" without showing the login form for long.
+
 ## Assertions
+- [ ] Visiting /login with a valid session redirects to /
 - [ ] Login form elements match the source labels
 - [ ] Successful login redirects to /
 - [ ] No console errors

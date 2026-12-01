@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "generatedAt": "2026-11-23T19:23:24.742Z",
+  "generatedAt": "2026-11-29T13:17:45.979Z",
   "framework": "nextjs-app-router",
   "devUrl": "http://localhost:3001",
   "stack": {
@@ -72,7 +72,7 @@
     {
       "path": "/login",
       "sourceFile": "dashboard/app/login/page.tsx",
-      "fingerprint": "027bf1a8b1f9ac4b12f64f4d48f408eb81f8a580cbe5fd206a1461741e8f683e",
+      "fingerprint": "8eb564a0cad3fc2109a42a442492815cebf9b1cb13af5aea08f2797c3ee0adc2",
       "requiresAuth": false,
       "rolesAllowed": [],
       "guards": [],
@@ -87,7 +87,7 @@
     {
       "path": "/account",
       "sourceFile": "dashboard/app/account/page.tsx",
-      "fingerprint": "a17095e8d27830eb43024c98e845144f9f13e14a97f265b65d1dd53cb29bc14e",
+      "fingerprint": "c180ffae8c191a1dbac5ad3bd4db6509aca48c7592f41b82f19357608851c6e4",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -193,7 +193,7 @@
     {
       "path": "/demo",
       "sourceFile": "dashboard/app/demo/page.tsx",
-      "fingerprint": "a0bf2071143f96dd66ff469023f94b38ec96182724e76c90ca1fde176c38413e",
+      "fingerprint": "c29df8bb7cd6dfd7c7b2900d3f059c8eab03bd209a0f955c6ecb4ddc771292a9",
       "requiresAuth": false,
       "rolesAllowed": [],
       "guards": [],
@@ -256,7 +256,7 @@
     {
       "path": "/import",
       "sourceFile": "dashboard/app/import/page.tsx",
-      "fingerprint": "7220906b240c492cbf2803b40e5e4b81f3beb976e713ed931532e1475a83518b",
+      "fingerprint": "036bedc14654bde99f9bd64e2be1caa03cb007cdc04e2d66677346c82a600796",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -274,7 +274,7 @@
     {
       "path": "/insights",
       "sourceFile": "dashboard/app/insights/page.tsx",
-      "fingerprint": "65a5c878e101618e2037c8c4bc75f2b30a3f09ae888b1a75bb0aff03b372c273",
+      "fingerprint": "8bc8290d8ca7cd4feca3cef77bbd36851d6aec79af0daa010cd452d1d3d937e1",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -308,7 +308,7 @@
     {
       "path": "/inventory/production",
       "sourceFile": "dashboard/app/inventory/production/page.tsx",
-      "fingerprint": "6ab3ad70ca0622c5da114ef9e51c39040a9955f82b847415f2519d1fd0f69dae",
+      "fingerprint": "b4e1bd3bdb5df751cdfe2d06df3d8aceabd9eb514db142e17bb9820612a9ef21",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -359,7 +359,7 @@
     {
       "path": "/inventory/reports",
       "sourceFile": "dashboard/app/inventory/reports/page.tsx",
-      "fingerprint": "a0d3a347fd398fb6e2c60176266e126461fff73b029b6408a0908cc87cb4ca8a",
+      "fingerprint": "a7f81b13baad914c23efca64749fe5c5b3fa42f775952b42ea18bc9c959d7c96",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -375,7 +375,7 @@
     {
       "path": "/inventory/stock",
       "sourceFile": "dashboard/app/inventory/stock/page.tsx",
-      "fingerprint": "16ed4382ead9b2aeb4ceb2d619e576e3b32c191d289398a3f7e6bf8a959fb211",
+      "fingerprint": "6796014c9a436aaf3bb3d9ef1d1cd6656b92ca3a6996e8dbafd226e62bd6fb10",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -392,7 +392,7 @@
     {
       "path": "/inventory/suppliers",
       "sourceFile": "dashboard/app/inventory/suppliers/page.tsx",
-      "fingerprint": "3f6b56e43f66a36300fff186d5e1b96fd25931100f337af877cb6f69e3380dbd",
+      "fingerprint": "39280e3df2c67acd17b4c6e40547e9c075bbfe69888538ec462345c928ef1ee1",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -442,7 +442,7 @@
     {
       "path": "/modifiers",
       "sourceFile": "dashboard/app/modifiers/page.tsx",
-      "fingerprint": "9729e50dc713226bba662a7edb4ad55496e97ac28e1d3c92246ee757d415242c",
+      "fingerprint": "f139ebaf7cf21e5bafce74d60faad7eb32bcb291c699a23a9df6ed61e3ca5e9f",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -506,7 +506,7 @@
     {
       "path": "/platform",
       "sourceFile": "dashboard/app/platform/page.tsx",
-      "fingerprint": "f9912aa4294c346ecf190628fecef55eb861eb933609a5330aa20d6d28ede040",
+      "fingerprint": "f45cc858a8654f3ddceca57c90e85b9d0b91dfe3750e542bc08f06da19213ceb",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -605,7 +605,7 @@
     {
       "path": "/supply",
       "sourceFile": "dashboard/app/supply/page.tsx",
-      "fingerprint": "fde0e88ec1988348e1b7b9d16bafcc8f538c73f59ea512d4d9a66e22b7f7837e",
+      "fingerprint": "1b475cc828a1caa741fe1f9c41dd21a0531313f12e97b80b4e7a627f623a9c98",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -637,7 +637,7 @@
     {
       "path": "/supply/expiry",
       "sourceFile": "dashboard/app/supply/expiry/page.tsx",
-      "fingerprint": "b934a2ad224a7168d4ba55ef36002c3a94a1f5132e1274168ff748117a4b026f",
+      "fingerprint": "664ac3d0c2309a042fad755e014cfdfa72333c405403ccabfaf4704bf5c6464f",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -653,7 +653,7 @@
     {
       "path": "/supply/purchase-orders",
       "sourceFile": "dashboard/app/supply/purchase-orders/page.tsx",
-      "fingerprint": "374c89ac5abff2c77a61c968070a37ec59f37858fee6027e1368ae39f1ef18da",
+      "fingerprint": "7cad0f21d8793b68f5491ed459d531788f03adc83c2948851915cb8fc1700073",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -669,7 +669,7 @@
     {
       "path": "/supply/settings",
       "sourceFile": "dashboard/app/supply/settings/page.tsx",
-      "fingerprint": "f949d53a43239d229e5c61522dfdc65ccc3824f3a5dec2a5b062529bab439c63",
+      "fingerprint": "fe1fdb7013ef7207e90d0a1200be55a64c3832e02184c6853fab076c915480e2",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -701,7 +701,7 @@
     {
       "path": "/support",
       "sourceFile": "dashboard/app/support/page.tsx",
-      "fingerprint": "36ad94e504580e69bb2c345f97d843f0d68df90890560f88cec9237e246de03d",
+      "fingerprint": "182906b4a1714d20bfb58bafb884b384289f166808dffb71c06e4167bf0b2ad7",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -718,7 +718,7 @@
     {
       "path": "/support-session",
       "sourceFile": "dashboard/app/support-session/page.tsx",
-      "fingerprint": "d3a82b049fbfba14f039c494713fa50a74d76bb716537a9ebcf7fb21727df2c4",
+      "fingerprint": "70c0a8db9c8b715948c03b933adde507b00a12a2b62836d7c351c61ac49ff00d",
       "requiresAuth": false,
       "rolesAllowed": [],
       "guards": [],
@@ -732,7 +732,7 @@
     {
       "path": "/users",
       "sourceFile": "dashboard/app/users/page.tsx",
-      "fingerprint": "89360b55fa039b9e14d27a0dbc6835e54d8e30a96e4a36c2e3f373748856d616",
+      "fingerprint": "ee8859db8dda9a1d99adb23716b86aaf17e5fdc14fc17b9c714f3cfd2e2b7425",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"
@@ -749,7 +749,7 @@
     {
       "path": "/zatca",
       "sourceFile": "dashboard/app/zatca/page.tsx",
-      "fingerprint": "3fe5297267abb0b875bd2d2c13c1adc9d18aa78f81f7f6d514ea882d241d9ec3",
+      "fingerprint": "28c0a4baa013626877fb8b22ce55268db8066acff6a7f339c04113716a2fdc90",
       "requiresAuth": true,
       "rolesAllowed": [
         "admin"

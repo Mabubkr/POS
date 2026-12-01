@@ -602,6 +602,7 @@ model Order {
   // الإلغاء (بموافقة مشرف)
   voidedById  String?     @db.Uuid
   voidReason  String?
+  voidReasonCode String? // كود سبب الإلغاء/المرتجع من قوائم الأسباب (ORDER_VOID / ORDER_RETURN)
   voidedAt    DateTime?
 
   // ZATCA

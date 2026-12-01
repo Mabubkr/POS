@@ -41,7 +41,16 @@
 2. Assert: badge still "مسودة".
 3. Close the modal. Assert: the new order number is listed in tab "المفتوحة" with status "مسودة".
 
+### TC-04: Receive prices awaiting approval (sync 2026-11-29)
+Precondition: a branch received a purchase order line at a price different from the order (cashier "استلام" with a reason) while the setting is "يحتاج اعتمادًا". If none exists, skip with BLOCKED.
+1. Open the page. Assert: card "أسعار استلام بانتظار الاعتماد (N)" above the orders table, headers الأمر, الفرع, الصنف, المستلم, سعر الأمر, سعر الاستلام, الفرق, أثر الاعتماد, السبب.
+2. Assert: prices are shown per purchase unit (e.g. "5.00 ر.س / لتر"), the difference as a percentage, and the impact in ر.س.
+3. Click "رفض" and dismiss the prompt (Cancel). Assert: nothing changes.
+4. Click "اعتماد". Assert: POST /admin/supply/purchase-orders/<id>/lines/<lineId>/price returns 2xx and the row disappears.
+5. Open that order (tab "بانتظار الفاتورة"). Assert: the line shows "استلام: <price>" with badge "اعتُمد" and the reason.
+
 ## Assertions
+- [ ] Pending receive price can be approved; order line shows "اعتُمد"
 - [ ] Draft order is created with the exact notes text
 - [ ] Dismissing the confirm leaves status unchanged
 - [ ] Repeat controls ("تكرار") are NOT shown for DRAFT status

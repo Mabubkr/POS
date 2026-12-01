@@ -233,6 +233,11 @@ function Runner({ def, onBack }: { def: Def; onBack: () => void }) {
         {has('tender') && sel('tenderId', 'طريقة الدفع', opts?.tenders, 'كل طرق الدفع')}
         {has('supplier') && sel('supplierId', 'المورد', opts?.suppliers, 'كل الموردين')}
         {has('reason') && sel('reasonCode', 'السبب', reasons, 'كل الأسباب')}
+        {has('voidKind') && (
+          <select value={v.kind ?? ''} onChange={(e) => set('kind', e.target.value)} aria-label="النوع">
+            <option value="">الإلغاءات والمرتجعات</option><option value="VOID">الإلغاءات فقط</option><option value="RETURN">المرتجعات فقط</option>
+          </select>
+        )}
         {has('zatcaStatus') && (
           <select value={v.zatcaStatus ?? ''} onChange={(e) => set('zatcaStatus', e.target.value)} aria-label="الحالة">
             <option value="">المرفوضة والفاشلة</option><option value="REJECTED">المرفوضة</option><option value="FAILED">فشل الإرسال</option>

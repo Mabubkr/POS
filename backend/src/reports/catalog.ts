@@ -1020,8 +1020,9 @@ async function voidsAndRemovals(c: Ctx): Promise<Result> {
   const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
     SELECT * FROM (
       SELECT COALESCE(o."voidedAt", o."createdAt") AS at, 'إلغاء فاتورة' AS kind, b.name AS branch, COALESCE(vu.name, u.name) AS cashier, d.name AS device,
-        COALESCE(o."invoiceNumber", o."orderNumber"::text) AS ref, NULL::text AS item, NULL::int AS qty, o.total AS amount, o."voidReason" AS reason
+        COALESCE(o."invoiceNumber", o."orderNumber"::text) AS ref, NULL::text AS item, NULL::int AS qty, o.total AS amount, COALESCE(rc.label || COALESCE(' — ' || NULLIF(split_part(o."voidReason", ' — ', 2), ''), ''), o."voidReason") AS reason
       FROM "Order" o JOIN "Branch" b ON b.id = o."branchId" JOIN "User" u ON u.id = o."userId" LEFT JOIN "User" vu ON vu.id = o."voidedById"
+      LEFT JOIN "ReasonCode" rc ON rc."companyId" = o."companyId" AND rc.kind = 'ORDER_VOID' AND rc.code = o."voidReasonCode"
       LEFT JOIN "Device" d ON d.id = o."deviceId"
       WHERE o."companyId" = ${f.companyId}::uuid AND o.status = 'VOIDED' AND o."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
         ${branchCond(f, 'o."branchId"')} ${userCond(f, 'o."userId"')}
@@ -1555,6 +1556,56 @@ EXTRA_REPORTS.push({
     { key: 'item,reason', label: 'الصنف والسبب' }, { key: 'detail', label: 'كل سطر' },
   ],
   run: receiptGaps,
+});
+REPORTS.push(EXTRA_REPORTS[EXTRA_REPORTS.length - 1]);
+
+// ═════════════════════ الإلغاءات والمرتجعات حسب السبب ═════════════════════
+
+/** كل فاتورة ملغاة أو مرتجعة بسببها من قوائم الأسباب (القديمة بنصها)، مجمّعة بالسبب ثم الكاشير أو الفرع اختياريًا */
+async function voidReturnReasons(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const g = c.q.groupBy ?? '';
+  const kind = c.q.kind === 'VOID' ? Prisma.sql`AND o.status = 'VOIDED'` : c.q.kind === 'RETURN' ? Prisma.sql`AND o.status = 'REFUNDED'` : Prisma.empty;
+  const dim = g === 'cashier' ? Prisma.sql`COALESCE(vu.name, u.name)` : g === 'branch' ? Prisma.sql`b.name` : Prisma.sql`NULL::text`;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    SELECT CASE o.status WHEN 'VOIDED' THEN 'إلغاء فاتورة' ELSE 'مرتجع' END AS kind,
+      COALESCE(rc.label, NULLIF(split_part(o."voidReason", ' — ', 1), ''), 'بدون سبب') AS reason,
+      ${dim} AS dim, COUNT(*) AS docs, SUM(o.total) AS amount
+    FROM "Order" o JOIN "Branch" b ON b.id = o."branchId" JOIN "User" u ON u.id = o."userId" LEFT JOIN "User" vu ON vu.id = o."voidedById"
+    LEFT JOIN "ReasonCode" rc ON rc."companyId" = o."companyId" AND rc.code = o."voidReasonCode"
+      AND rc.kind = CASE o.status WHEN 'VOIDED' THEN 'ORDER_VOID' ELSE 'ORDER_RETURN' END
+    WHERE o."companyId" = ${f.companyId}::uuid AND o.status IN ('VOIDED', 'REFUNDED') ${kind}
+      AND o."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
+      ${branchCond(f, 'o."branchId"')} ${userCond(f, 'o."userId"')}
+    GROUP BY 1, 2, 3 ORDER BY 1, amount DESC LIMIT ${LIMIT}`;
+  const byKind = new Map<string, number>();
+  for (const r of rows) byKind.set(String(r.kind), (byKind.get(String(r.kind)) ?? 0) + Number(r.amount ?? 0));
+  const columns: Col[] = [
+    col('kind', 'النوع', 'text'), col('reason', 'السبب', 'text'),
+    ...(g === 'cashier' ? [col('dim', 'الكاشير / الموافِق', 'text')] : g === 'branch' ? [col('dim', 'الفرع', 'text')] : []),
+    col('docs', 'العدد', 'int', true), col('amount', 'القيمة شاملة الضريبة', 'money', true), col('share', 'الحصة من النوع', 'pct'),
+  ];
+  const out = normalize(rows.map((r) => ({ ...r, share: ratio(r.amount, byKind.get(String(r.kind))) })), columns);
+  const sum = (k: string) => rows.filter((r) => r.kind === k);
+  return {
+    columns, rows: out, totals: totalsOf(out, columns),
+    chart: g ? undefined : { x: 'reason', y: 'amount', kind: 'bar' },
+    kpis: [
+      { label: 'فواتير ملغاة', value: sum('إلغاء فاتورة').reduce((s, r) => s + Number(r.docs ?? 0), 0), type: 'int' },
+      { label: 'قيمة الملغي', value: byKind.get('إلغاء فاتورة') ?? 0, type: 'money' },
+      { label: 'مرتجعات', value: sum('مرتجع').reduce((s, r) => s + Number(r.docs ?? 0), 0), type: 'int' },
+      { label: 'قيمة المرتجع', value: byKind.get('مرتجع') ?? 0, type: 'money' },
+    ],
+    note: 'الأسباب من «الإعدادات ← أسباب الإلغاء والمرتجع». ما سُجّل قبل القوائم يُجمع بنصه. «الكاشير / الموافِق» هو من وافق على الإلغاء أو المرتجع.',
+  };
+}
+
+EXTRA_REPORTS.push({
+  id: '62', group: G.cashier, title: 'الإلغاءات والمرتجعات حسب السبب',
+  desc: 'عدد وقيمة الفواتير الملغاة والمرتجعة لكل سبب، وحصة كل سبب، مع تفصيل اختياري حسب الكاشير الموافِق أو الفرع.',
+  filters: [...SCOPE, 'cashier', 'voidKind', 'groupBy'],
+  groupBy: [{ key: '', label: 'حسب السبب' }, { key: 'cashier', label: 'السبب والكاشير الموافِق' }, { key: 'branch', label: 'السبب والفرع' }],
+  run: voidReturnReasons,
 });
 REPORTS.push(EXTRA_REPORTS[EXTRA_REPORTS.length - 1]);
 
