@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../../components/Shell';
@@ -57,10 +58,7 @@ export default function InventoryReportsPage() {
     </>
   );
   const branchSel = (allowAll: boolean) => (
-    <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-      {allowAll && <option value="">كل الفروع</option>}
-      {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-    </select>
+    <BranchPicker branches={branches} value={branchId} onChange={(v) => setBranchId(v)} allLabel={allowAll ? 'كل الفروع' : undefined} />
   );
 
   return (

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import OwnershipModal from '../../components/OwnershipModal';
+import SearchSelect from '../../components/SearchSelect';
 import {
   API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, REGION_LEVEL, Region, RegionLevel, api, del, getSession, post, put, regionTree,
 } from '../../lib/api';
@@ -467,15 +468,11 @@ export default function BranchesPage() {
               </label>
               {form.locationType === 'STORE' && (
                 <label>يورّد له
-                  <select value={form.supplySourceId} onChange={(e) => setForm({ ...form, supplySourceId: e.target.value })}>
-                    <option value="">— لم يُحدَّد —</option>
-                    <optgroup label="المستودعات والمصانع">
-                      {sites.filter((b) => b.id !== form.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </optgroup>
-                    <optgroup label="فرع بمطبخ مركزي">
-                      {stores.filter((b) => b.id !== form.id && b.ownership === 'OWNED').map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </optgroup>
-                  </select>
+                  <SearchSelect value={form.supplySourceId} onChange={(v) => setForm({ ...form, supplySourceId: v })} allLabel="— لم يُحدَّد —"
+                    options={[
+                      ...sites.filter((b) => b.id !== form.id).map((b) => ({ value: b.id, label: b.name, group: 'المستودعات والمصانع' })),
+                      ...stores.filter((b) => b.id !== form.id && b.ownership === 'OWNED').map((b) => ({ value: b.id, label: b.name, hint: b.code ?? undefined, group: 'فرع بمطبخ مركزي' })),
+                    ]} />
                 </label>
               )}
             </div>

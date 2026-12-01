@@ -1,11 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
+import { BranchPicker } from '../../components/SearchSelect';
+import { FilterTiles, ListToolbar, Pager, Tile, Tone, matches, usePaged } from '../../components/BigList';
 import { api, Branch, del, post, sar } from '../../lib/api';
 
+interface BranchMeta {
+  id: string; name: string; code: string | null; ownership: string; regionId: string | null;
+  region: { name: string } | null; franchisee: { name: string } | null;
+}
 interface DeviceStatus {
-  id: string; name: string; branch: { id: string; name: string };
+  id: string; name: string; branch: BranchMeta;
   lastSyncAt: string | null; pendingCount: number; oldestPendingAt: string | null;
   silentMinutes: number | null; state: 'OK' | 'PENDING' | 'SILENT';
 }
@@ -25,12 +31,22 @@ const EVIDENCE: Record<string, [string, string]> = {
   NEVER: ['b-warn', '⚠ لم يتصل أبدًا'], UNLINKED: ['b-warn', '⚠ مفصول'], NOT_IN_PERIOD: ['b-wait', 'خارج الفترة'],
 };
 interface Close {
-  id: string; branchId: string; branch: string; month: string; closedAt: string; forced: boolean;
+  id: string; branchId: string; branch: string; branchCode: string | null; month: string; closedAt: string; forced: boolean;
   snapshot: Snapshot; lateOrders: number; lateTotal: number; notes: string | null;
 }
 interface Late {
   orders: { id: string; orderNumber: number; status: string; total: number; createdAt: string; syncedAt: string; device: { name: string } }[];
 }
+type CloseStatus = 'READY' | 'WARN' | 'BLOCKED' | 'CLOSED' | 'NOT_ENDED';
+interface CheckAllRow {
+  branch: { id: string; name: string; code: string | null; ownership: string; region: string | null; franchisee: string | null; isActive: boolean };
+  status: CloseStatus; closedAt: string | null; forced: boolean; issues: string[]; devices: number; orders: number; total: number;
+}
+const CLOSE_STATUS: Record<CloseStatus, [string, string]> = {
+  READY: ['b-ok', 'جاهز للإقفال'], WARN: ['b-warn', 'لا يمكن التأكيد'], BLOCKED: ['b-err', 'مبيعات لم تُرسل'],
+  CLOSED: ['b-info', 'مقفل'], NOT_ENDED: ['b-wait', 'الشهر لم ينتهِ'],
+};
+const CLOSE_RANK: Record<CloseStatus, number> = { BLOCKED: 0, WARN: 1, READY: 2, NOT_ENDED: 3, CLOSED: 4 };
 
 const METHODS: Record<string, string> = { CASH: 'نقدًا', CARD: 'بطاقة', ONLINE: 'عبر التطبيقات', OTHER: 'أخرى' };
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—');
@@ -40,10 +56,22 @@ const lastMonth = () => {
   d.setUTCMonth(d.getUTCMonth() - 1);
   return d.toISOString().slice(0, 7);
 };
+/** «منذ…» مقروءة للدقائق */
+function ago(min: number | null) {
+  if (min == null) return 'لم يتصل أبدًا';
+  if (min < 2) return 'الآن';
+  if (min < 60) return `منذ ${min} دقيقة`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `منذ ${h} ساعة`;
+  return `منذ ${Math.round(h / 24)} يومًا`;
+}
+type GroupMode = 'none' | 'region' | 'franchisee';
+const GROUPS: [GroupMode, string][] = [['none', 'بدون'], ['region', 'المنطقة'], ['franchisee', 'الملكية / شركة الامتياز']];
+const groupOf = (mode: GroupMode, b: { ownership: string; region?: string | null; franchisee?: string | null }) =>
+  mode === 'region' ? b.region ?? 'بدون منطقة' : mode === 'franchisee' ? (b.ownership === 'FRANCHISE' ? `امتياز: ${b.franchisee ?? '—'}` : 'الفروع المملوكة') : '';
 
 export default function PeriodsPage() {
   const [devices, setDevices] = useState<DeviceStatus[]>([]);
-  const [closes, setCloses] = useState<Close[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('');
   const [month, setMonth] = useState(lastMonth());
@@ -51,16 +79,12 @@ export default function PeriodsPage() {
   const [late, setLate] = useState<{ close: Close; data: Late } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [closedTick, setClosedTick] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const [d, c, b] = await Promise.all([
-        api<DeviceStatus[]>('/admin/sync-status'),
-        api<Close[]>('/admin/periods'),
-        api<Branch[]>('/admin/branches'),
-      ]);
-      setDevices(d); setCloses(c); setBranches(b);
-      setBranchId((x) => x || b[0]?.id || '');
+      const [d, b] = await Promise.all([api<DeviceStatus[]>('/admin/sync-status'), api<Branch[]>('/admin/branches')]);
+      setDevices(d); setBranches(b);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -71,10 +95,12 @@ export default function PeriodsPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  async function runCheck() {
+  async function openCheck(id: string, m = month) {
     setError(null);
+    setBranchId(id);
+    setMonth(m);
     try {
-      setCheck(await api<Check>(`/admin/periods/check?branchId=${branchId}&month=${month}`));
+      setCheck(await api<Check>(`/admin/periods/check?branchId=${id}&month=${m}`));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -86,7 +112,7 @@ export default function PeriodsPage() {
     try {
       await post('/admin/periods/close', { branchId, month, force });
       setCheck(null);
-      await load();
+      setClosedTick((x) => x + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -94,92 +120,16 @@ export default function PeriodsPage() {
     }
   }
 
-  const problems = devices.filter((d) => d.state !== 'OK');
+  const stores = useMemo(() => branches.filter((b) => !b.locationType || b.locationType === 'STORE'), [branches]);
 
   return (
     <Shell title="إقفال الأشهر ومزامنة الفروع">
       <ErrorBox error={check || late ? null : error} />
-
-      <div className="card">
-        <div className="card-head">
-          <h2>حالة مزامنة أجهزة الكاشير</h2>
-          {problems.length === 0
-            ? <span className="badge b-ok">كل الأجهزة متزامنة</span>
-            : <span className="badge b-warn">{problems.length} جهاز يحتاج متابعة</span>}
-        </div>
-        <table>
-          <thead><tr><th>الجهاز</th><th>الفرع</th><th>آخر مزامنة</th><th>طلبات لم تُرسل</th><th>أقدم طلب معلّق</th><th>الحالة</th></tr></thead>
-          <tbody>
-            {devices.map((d) => (
-              <tr key={d.id}>
-                <td><strong>{d.name}</strong></td>
-                <td className="small">{d.branch.name}</td>
-                <td className="small">{fmt(d.lastSyncAt)}{d.silentMinutes != null && d.silentMinutes > 1 && <div className="muted">قبل {d.silentMinutes} دقيقة</div>}</td>
-                <td className={d.pendingCount ? 'neg' : ''}>{d.pendingCount}</td>
-                <td className="small">{fmt(d.oldestPendingAt)}</td>
-                <td>
-                  {d.state === 'OK' && <span className="badge b-ok">متزامن</span>}
-                  {d.state === 'PENDING' && <span className="badge b-err">لديه مبيعات لم تُرسل</span>}
-                  {d.state === 'SILENT' && <span className="badge b-warn">غير متصل منذ مدة</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="muted small">
-          كل جهاز يُبلغ عند كل مزامنة كم طلبًا لم يُرسل بعد. التقارير تُحسب بوقت البيع الفعلي على الجهاز،
-          فلا ينتقل بيع من شهر لآخر بسبب تأخر المزامنة.
-        </p>
-      </div>
-
+      <SyncStatusCard devices={devices} />
       <SyncChecksCard />
-
-      <div className="card mt">
-        <h2>إقفال شهر</h2>
-        <p className="muted small">
-          الإقفال يتأكد أن كل أجهزة الفرع أرسلت مبيعاتها حتى نهاية الشهر، ثم يجمّد أرقامه. أي طلب يصل بعد الإقفال
-          بتاريخ داخل الشهر لا يغيّر الأرقام المقفلة بصمت، بل يظهر هنا كـ"تسوية متأخرة" لمراجعتها.
-        </p>
-        <div className="toolbar">
-          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-          <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-          <button className="btn primary" disabled={!branchId} onClick={runCheck}>فحص الجاهزية</button>
-        </div>
-      </div>
-
-      <div className="card mt">
-        <h2>الأشهر المقفلة</h2>
-        <table>
-          <thead><tr><th>الشهر</th><th>الفرع</th><th>الطلبات</th><th>المبيعات المقفلة</th><th>الضريبة</th><th>تسويات متأخرة</th><th>أُقفل في</th><th></th></tr></thead>
-          <tbody>
-            {closes.map((c) => (
-              <tr key={c.id}>
-                <td><strong dir="ltr">{c.month}</strong>{c.forced && <span className="badge b-warn">إقفال إجباري</span>}</td>
-                <td className="small">{c.branch}</td>
-                <td>{c.snapshot.orders}</td>
-                <td>{sar(c.snapshot.total)}</td>
-                <td>{sar(c.snapshot.vat)}</td>
-                <td>
-                  {c.lateOrders
-                    ? <button className="btn small" onClick={async () => setLate({ close: c, data: await api<Late>(`/admin/periods/${c.id}/late`) })}>
-                        <span className="neg">{c.lateOrders} طلب · {sar(c.lateTotal)}</span>
-                      </button>
-                    : <span className="muted small">لا يوجد</span>}
-                </td>
-                <td className="small">{fmt(c.closedAt)}</td>
-                <td>
-                  <button className="btn ghost small" onClick={() => confirm(`إعادة فتح ${c.month} لـ ${c.branch}؟`) && del(`/admin/periods/${c.id}`).then(load)}>
-                    إعادة فتح
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {!closes.length && <tr><td colSpan={8} className="muted">لم يُقفل أي شهر بعد</td></tr>}
-          </tbody>
-        </table>
-      </div>
+      <MonthCloseCard branches={stores} month={month} setMonth={setMonth} onOpen={openCheck} tick={closedTick} onClosed={() => setClosedTick((x) => x + 1)} />
+      <ClosedMonthsCard tick={closedTick} branches={stores} onLate={async (c) => setLate({ close: c, data: await api<Late>(`/admin/periods/${c.id}/late`) })}
+        onReopen={async (c) => { if (confirm(`إعادة فتح ${c.month} لـ ${c.branch}؟`)) { await del(`/admin/periods/${c.id}`); setClosedTick((x) => x + 1); } }} />
 
       {check && (
         <Modal size="wide" exportName={`فحص إقفال ${month}`} title={`إقفال ${month} — ${branches.find((b) => b.id === branchId)?.name ?? ''}`} onClose={() => setCheck(null)}
@@ -301,7 +251,17 @@ function SyncChecksCard() {
     try { setOpen(await fn()); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
-  const counts = open ? open.branches.reduce<Record<string, number>>((m, b) => ({ ...m, [b.status]: (m[b.status] ?? 0) + 1 }), {}) : {};
+  const counts: Record<string, number> = {};
+  for (const b of open?.branches ?? []) counts[b.status] = (counts[b.status] ?? 0) + 1;
+  const [scF, setScF] = useState<string | null>(null);
+  const [scQ, setScQ] = useState('');
+  // الافتراضي: غير المكتمل إن وُجد
+  const scFilter = scF ?? (open && open.branches.some((b) => b.status !== 'COMPLETE') ? '!COMPLETE' : '');
+  const scRows = useMemo(() => (open?.branches ?? [])
+    .filter((b) => !scFilter || (scFilter === '!COMPLETE' ? b.status !== 'COMPLETE' : b.status === scFilter))
+    .filter((b) => matches(scQ, b.branchName, b.branchCode, b.detail)), [open, scFilter, scQ]);
+  const scP = usePaged(scRows, 50, `${open?.id}|${scFilter}|${scQ}`);
+  useEffect(() => { setScF(null); setScQ(''); }, [open?.id]);
 
   return (
     <div className="card mt">
@@ -342,19 +302,24 @@ function SyncChecksCard() {
             )}
           </>}>
           {open.note && <p className="small">{open.note}</p>}
-          <div className="row-inline">
-            {Object.entries(counts).map(([k, n]) => <span key={k} className={`badge ${SC_STATUS[k]?.[0] ?? ''}`}>{SC_STATUS[k]?.[1] ?? k}: {n}</span>)}
-          </div>
+          <FilterTiles value={scFilter} onChange={setScF} tiles={[
+            { key: '!COMPLETE', label: 'غير المكتمل', count: open.branches.length - (counts.COMPLETE ?? 0), tone: open.branches.length - (counts.COMPLETE ?? 0) ? 'err' : 'ok' },
+            ...Object.entries(counts).map(([k, c]) => ({ key: k, label: SC_STATUS[k]?.[1] ?? k, count: c, tone: (k === 'COMPLETE' ? 'ok' : k === 'PENDING' ? 'err' : k === 'SILENT' ? 'warn' : 'muted') as Tone })),
+            { key: '', label: 'كل الفروع', count: open.branches.length, tone: 'info' },
+          ]} />
           {open.newlyComplete && (
             <div className={open.newlyComplete.length ? 'ok-box' : 'muted small'}>
-              {open.newlyComplete.length ? `اكتمل الآن: ${open.newlyComplete.join('، ')}` : 'لم يكتمل فرع جديد منذ آخر فحص.'}
+              {open.newlyComplete.length
+                ? `اكتمل الآن (${open.newlyComplete.length}): ${open.newlyComplete.slice(0, 20).join('، ')}${open.newlyComplete.length > 20 ? ` و${open.newlyComplete.length - 20} أخرى` : ''}`
+                : 'لم يكتمل فرع جديد منذ آخر فحص.'}
             </div>
           )}
+          <ListToolbar q={scQ} onQ={setScQ} />
           <div className="table-scroll">
             <table>
               <thead><tr><th>الفرع</th><th>الحالة</th><th>التفاصيل</th><th>طلبات اليوم</th><th>صافي اليوم</th><th>اكتمل</th></tr></thead>
               <tbody>
-                {open.branches.map((b) => (
+                {scP.slice.map((b) => (
                   <tr key={b.branchId}>
                     <td><strong>{b.branchName}</strong>{b.branchCode && <div className="muted small" dir="ltr">{b.branchCode}</div>}</td>
                     <td><span className={`badge ${SC_STATUS[b.status]?.[0] ?? ''}`}>{SC_STATUS[b.status]?.[1] ?? b.status}</span></td>
@@ -364,12 +329,296 @@ function SyncChecksCard() {
                     <td className="small">{fmt(b.completedAt)}</td>
                   </tr>
                 ))}
+                {!scRows.length && <tr><td colSpan={6} className="muted">{scFilter === '!COMPLETE' ? '✓ كل الفروع مكتملة' : 'لا نتائج'}</td></tr>}
               </tbody>
             </table>
           </div>
+          <Pager p={scP} />
           <p className="muted small">«طلبات اليوم» و«صافي اليوم» لمبيعات يوم {open.untilDate} كما وصلت حتى آخر فحص للفرع.</p>
         </Modal>
       )}
+    </div>
+  );
+}
+
+// ───────────────────── حالة مزامنة الأجهزة (مصمّمة لمئات الفروع) ─────────────────────
+
+const SYNC_RANK = { PENDING: 0, SILENT: 1, OK: 2 } as const;
+
+/**
+ * تبدأ بالاستثناءات: مربعات العدّ تفلتر، والافتراضي «يحتاج متابعة» إن وُجد.
+ * الترتيب بالأخطر أولًا: مبيعات لم تُرسل، ثم الأطول انقطاعًا.
+ */
+function SyncStatusCard({ devices }: { devices: DeviceStatus[] }) {
+  const [f, setF] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [g, setG] = useState<GroupMode>('none');
+  const n = { PENDING: 0, SILENT: 0, OK: 0 };
+  for (const d of devices) n[d.state]++;
+  const attn = n.PENDING + n.SILENT;
+  const filt = f ?? (attn ? 'ATTN' : '');
+  const tiles: Tile[] = [
+    { key: 'ATTN', label: 'يحتاج متابعة', count: attn, tone: attn ? 'err' : 'ok' },
+    { key: 'PENDING', label: 'عليه مبيعات لم تُرسل', count: n.PENDING, tone: n.PENDING ? 'err' : 'muted' },
+    { key: 'SILENT', label: 'غير متصل أكثر من ساعة', count: n.SILENT, tone: n.SILENT ? 'warn' : 'muted' },
+    { key: 'OK', label: 'متزامن', count: n.OK, tone: 'ok' },
+    { key: '', label: 'كل الأجهزة', count: devices.length, tone: 'info' },
+  ];
+  const rows = useMemo(() => devices
+    .filter((d) => !filt || (filt === 'ATTN' ? d.state !== 'OK' : d.state === filt))
+    .filter((d) => matches(q, d.name, d.branch.name, d.branch.code, d.branch.region?.name, d.branch.franchisee?.name))
+    .map((d) => ({ d, grp: groupOf(g, { ownership: d.branch.ownership, region: d.branch.region?.name, franchisee: d.branch.franchisee?.name }) }))
+    .sort((a, b) => a.grp.localeCompare(b.grp, 'ar') || SYNC_RANK[a.d.state] - SYNC_RANK[b.d.state]
+      || b.d.pendingCount - a.d.pendingCount || (b.d.silentMinutes ?? 1e9) - (a.d.silentMinutes ?? 1e9) || a.d.branch.name.localeCompare(b.d.branch.name, 'ar')),
+  [devices, filt, q, g]);
+  const p = usePaged(rows, 50, `${filt}|${q}|${g}`);
+  const branchCount = new Set(rows.map((r) => r.d.branch.id)).size;
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h2>حالة مزامنة أجهزة الكاشير</h2>
+        <span className="muted small">{devices.length} جهاز في {new Set(devices.map((d) => d.branch.id)).size} فرع · تتحدث كل 30 ثانية</span>
+      </div>
+      <FilterTiles tiles={tiles} value={filt} onChange={setF} />
+      <ListToolbar q={q} onQ={setQ} groupBy={g} onGroupBy={(x) => setG(x as GroupMode)} groupOptions={GROUPS}>
+        <span className="muted small">{rows.length} جهاز في {branchCount} فرع</span>
+      </ListToolbar>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>الجهاز</th><th>الفرع</th><th>آخر مزامنة</th><th>طلبات لم تُرسل</th><th>أقدم طلب معلّق</th><th>الحالة</th></tr></thead>
+          <tbody>
+            {p.slice.map(({ d, grp }, i) => (
+              <SyncRow key={d.id} d={d} head={g !== 'none' && (i === 0 || p.slice[i - 1].grp !== grp) ? grp : null} />
+            ))}
+            {!rows.length && <tr><td colSpan={6} className="muted">{filt === 'ATTN' ? '✓ لا أجهزة تحتاج متابعة' : 'لا نتائج'}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <Pager p={p} />
+      <p className="muted small">
+        كل جهاز يُبلغ عند كل مزامنة كم طلبًا لم يُرسل بعد. التقارير تُحسب بوقت البيع الفعلي على الجهاز،
+        فلا ينتقل بيع من شهر لآخر بسبب تأخر المزامنة.
+      </p>
+    </div>
+  );
+}
+
+function SyncRow({ d, head }: { d: DeviceStatus; head: string | null }) {
+  return (
+    <>
+      {head && <tr className="group-row"><td colSpan={6}>{head}</td></tr>}
+      <tr>
+        <td><strong>{d.name}</strong></td>
+        <td className="small">{d.branch.code && <span className="mono muted" dir="ltr">{d.branch.code} · </span>}{d.branch.name}</td>
+        <td className="small">{fmt(d.lastSyncAt)}<div className="muted">{ago(d.silentMinutes)}</div></td>
+        <td className={d.pendingCount ? 'neg' : ''}>{d.pendingCount}</td>
+        <td className="small">{fmt(d.oldestPendingAt)}</td>
+        <td>
+          {d.state === 'OK' && <span className="badge b-ok">متزامن</span>}
+          {d.state === 'PENDING' && <span className="badge b-err">لديه مبيعات لم تُرسل</span>}
+          {d.state === 'SILENT' && <span className="badge b-warn">غير متصل منذ مدة</span>}
+        </td>
+      </tr>
+    </>
+  );
+}
+
+// ───────────────────── إقفال شهر لكل الفروع ─────────────────────
+
+/**
+ * فحص جاهزية كل الفروع للشهر دفعة واحدة، ثم إقفال الجاهز منها جماعيًا.
+ * الفرع غير المكتمل يُفتح منفردًا لمراجعة أدلته وإقفاله إجباريًا إن لزم.
+ */
+function MonthCloseCard({ branches, month, setMonth, onOpen, tick, onClosed }: {
+  branches: Branch[]; month: string; setMonth: (m: string) => void; onOpen: (branchId: string, month: string) => void; tick: number; onClosed: () => void;
+}) {
+  const [data, setData] = useState<{ month: string; ended: boolean; rows: CheckAllRow[] } | null>(null);
+  const [f, setF] = useState('');
+  const [q, setQ] = useState('');
+  const [g, setG] = useState<GroupMode>('none');
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [single, setSingle] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; skipped?: { branchId: string; reason: string }[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(async (m: string) => {
+    setBusy(true); setError(null);
+    try { setData(await api(`/admin/periods/check-all?month=${m}`)); setSel(new Set()); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }, []);
+  // إعادة الفحص بعد أي إقفال/إعادة فتح من مكان آخر في الصفحة
+  useEffect(() => { if (data && tick) run(data.month); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick]);
+
+  const all = data?.rows ?? [];
+  const count = (s: CloseStatus) => all.filter((r) => r.status === s).length;
+  const tiles: Tile[] = data ? [
+    { key: 'READY', label: 'جاهز للإقفال', count: count('READY'), tone: 'ok' },
+    { key: 'BLOCKED', label: 'عليه مبيعات لم تُرسل', count: count('BLOCKED'), tone: count('BLOCKED') ? 'err' : 'muted' },
+    { key: 'WARN', label: 'لا يمكن تأكيد الاكتمال', count: count('WARN'), tone: count('WARN') ? 'warn' : 'muted', hint: 'جهاز لم يتصل بعد نهاية الشهر، أو فرع بلا جهاز' },
+    { key: 'CLOSED', label: 'مقفل', count: count('CLOSED'), tone: 'info' },
+    ...(count('NOT_ENDED') ? [{ key: 'NOT_ENDED', label: 'الشهر لم ينتهِ', count: count('NOT_ENDED'), tone: 'muted' as const }] : []),
+    { key: '', label: 'كل الفروع', count: all.length, tone: 'muted' },
+  ] : [];
+  const rows = useMemo(() => all
+    .filter((r) => !f || r.status === f)
+    .filter((r) => matches(q, r.branch.name, r.branch.code, r.branch.region, r.branch.franchisee))
+    .map((r) => ({ r, grp: groupOf(g, r.branch) }))
+    .sort((a, b) => a.grp.localeCompare(b.grp, 'ar') || CLOSE_RANK[a.r.status] - CLOSE_RANK[b.r.status] || (a.r.branch.code ?? a.r.branch.name).localeCompare(b.r.branch.code ?? b.r.branch.name, 'ar')),
+  [all, f, q, g]);
+  const p = usePaged(rows, 50, `${f}|${q}|${g}|${data?.month}`);
+  const readyShown = rows.filter((x) => x.r.status === 'READY').map((x) => x.r.branch.id);
+  const allReadySelected = readyShown.length > 0 && readyShown.every((id) => sel.has(id));
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  async function closeSelected() {
+    const ids = [...sel];
+    if (!ids.length || !confirm(`إقفال ${month} لـ ${ids.length} فرع جاهز؟ تُجمَّد أرقامها، وأي مبيعات تصل بعدها تظهر كتسويات متأخرة.`)) return;
+    setBusy(true); setError(null); setMsg(null);
+    try {
+      const r = await post<{ closed: number; skipped: { branchId: string; reason: string }[] }>('/admin/periods/close-batch', { month, branchIds: ids });
+      setMsg({ ok: !r.skipped.length, text: `أُقفل ${r.closed} فرع${r.skipped.length ? ` · تعذّر ${r.skipped.length}` : ''}`, skipped: r.skipped });
+      onClosed();
+      await run(month);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  const nameOf = (id: string) => all.find((r) => r.branch.id === id)?.branch.name ?? id;
+
+  return (
+    <div className="card mt">
+      <h2>إقفال شهر</h2>
+      <p className="muted small">
+        الإقفال يتأكد أن كل أجهزة الفرع أرسلت مبيعاتها حتى نهاية الشهر، ثم يجمّد أرقامه. أي طلب يصل بعد الإقفال
+        بتاريخ داخل الشهر لا يغيّر الأرقام المقفلة بصمت، بل يظهر كـ«تسوية متأخرة» لمراجعتها.
+      </p>
+      <div className="toolbar">
+        <label className="inline">الشهر <input type="month" value={month} onChange={(e) => { setMonth(e.target.value); setData(null); }} /></label>
+        <button className="btn primary" disabled={busy || !month} onClick={() => run(month)}>{busy && !data ? 'جارٍ الفحص…' : 'فحص كل الفروع'}</button>
+        <span className="muted small">أو فرع واحد:</span>
+        <BranchPicker branches={branches} value={single} onChange={setSingle} placeholder="اختر فرعًا" minWidth={200} />
+        <button className="btn" disabled={!single || !month} onClick={() => onOpen(single, month)}>فحص الفرع</button>
+      </div>
+      <ErrorBox error={error} />
+      {msg && (
+        <div className={msg.ok ? 'ok-box' : 'warn-box'}>
+          {msg.text}
+          {!!msg.skipped?.length && <ul className="small">{msg.skipped.slice(0, 10).map((s) => <li key={s.branchId}>{nameOf(s.branchId)}: {s.reason}</li>)}</ul>}
+        </div>
+      )}
+      {data && (
+        <>
+          <FilterTiles tiles={tiles} value={f} onChange={setF} />
+          <ListToolbar q={q} onQ={setQ} groupBy={g} onGroupBy={(x) => setG(x as GroupMode)} groupOptions={GROUPS} />
+          {count('READY') > 0 && (
+            <div className="bulkbar">
+              <label className="inline"><input type="checkbox" checked={allReadySelected}
+                onChange={(e) => setSel((s) => { const n = new Set(s); for (const id of readyShown) { if (e.target.checked) n.add(id); else n.delete(id); } return n; })} />
+                تحديد كل الجاهز في القائمة ({readyShown.length})</label>
+              <span className="muted small">المحدد: {sel.size}</span>
+              <button className="btn primary" disabled={busy || !sel.size} onClick={closeSelected}>إقفال المحدد ({sel.size})</button>
+            </div>
+          )}
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th style={{ width: 32 }}></th><th>الفرع</th><th>الحالة</th><th>السبب</th><th>طلبات الشهر</th><th>مبيعات الشهر</th><th></th></tr></thead>
+              <tbody>
+                {p.slice.map(({ r, grp }, i) => (
+                  <MonthRow key={r.branch.id} r={r} head={g !== 'none' && (i === 0 || p.slice[i - 1].grp !== grp) ? grp : null}
+                    checked={sel.has(r.branch.id)} onToggle={() => toggle(r.branch.id)} onOpen={() => onOpen(r.branch.id, data.month)} />
+                ))}
+                {!rows.length && <tr><td colSpan={7} className="muted">لا نتائج</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <Pager p={p} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function MonthRow({ r, head, checked, onToggle, onOpen }: { r: CheckAllRow; head: string | null; checked: boolean; onToggle: () => void; onOpen: () => void }) {
+  return (
+    <>
+      {head && <tr className="group-row"><td colSpan={7}>{head}</td></tr>}
+      <tr>
+        <td>{r.status === 'READY' && <input type="checkbox" checked={checked} onChange={onToggle} aria-label={`تحديد ${r.branch.name}`} />}</td>
+        <td><strong>{r.branch.name}</strong>{r.branch.code && <div className="muted small mono" dir="ltr">{r.branch.code}</div>}</td>
+        <td>
+          <span className={`badge ${CLOSE_STATUS[r.status][0]}`}>{CLOSE_STATUS[r.status][1]}</span>
+          {r.forced && <span className="badge b-warn">إجباري</span>}
+        </td>
+        <td className="small" title={r.issues.join('\n')}>
+          {r.status === 'CLOSED' ? `أُقفل ${fmt(r.closedAt)}` : r.issues[0] ?? (r.status === 'READY' ? `${r.devices} جهاز مكتمل` : '—')}
+          {r.issues.length > 1 && <span className="muted"> (+{r.issues.length - 1})</span>}
+        </td>
+        <td>{r.orders}</td>
+        <td>{sar(r.total)}</td>
+        <td><button className="btn small" onClick={onOpen}>التفاصيل</button></td>
+      </tr>
+    </>
+  );
+}
+
+// ───────────────────── الأشهر المقفلة ─────────────────────
+
+function ClosedMonthsCard({ tick, branches, onLate, onReopen }: {
+  tick: number; branches: Branch[]; onLate: (c: Close) => void; onReopen: (c: Close) => void;
+}) {
+  const [month, setMonth] = useState(lastMonth());
+  const [branchId, setBranchId] = useState('');
+  const [rows, setRows] = useState<Close[]>([]);
+  const [q, setQ] = useState('');
+  const [onlyLate, setOnlyLate] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const qs = new URLSearchParams({ ...(month ? { month } : {}), ...(branchId ? { branchId } : {}) });
+    api<Close[]>(`/admin/periods?${qs}`).then(setRows).catch((e) => setError(e.message));
+  }, [month, branchId, tick]);
+  const shown = useMemo(() => rows.filter((c) => (!onlyLate || c.lateOrders > 0) && matches(q, c.branch, c.branchCode, c.month)), [rows, onlyLate, q]);
+  const p = usePaged(shown, 50, `${q}|${onlyLate}|${month}|${branchId}`);
+  const tot = shown.reduce((s, c) => ({ orders: s.orders + c.snapshot.orders, total: s.total + c.snapshot.total, late: s.late + c.lateOrders }), { orders: 0, total: 0, late: 0 });
+
+  return (
+    <div className="card mt">
+      <div className="card-head">
+        <h2>الأشهر المقفلة</h2>
+        <span className="muted small">{shown.length} إقفال · {tot.orders} طلب · {sar(tot.total)}{tot.late ? ` · ${tot.late} تسوية متأخرة` : ''}</span>
+      </div>
+      <div className="toolbar">
+        <label className="inline">الشهر <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+        <button className={`btn small ${month ? '' : 'on'}`} onClick={() => setMonth('')}>كل الأشهر</button>
+        <BranchPicker branches={branches} value={branchId} onChange={setBranchId} allLabel="كل الفروع" minWidth={180} />
+        <input type="search" placeholder="بحث…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <label className="inline check"><input type="checkbox" checked={onlyLate} onChange={(e) => setOnlyLate(e.target.checked)} /> فيها تسويات متأخرة فقط</label>
+      </div>
+      <ErrorBox error={error} />
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>الشهر</th><th>الفرع</th><th>الطلبات</th><th>المبيعات المقفلة</th><th>الضريبة</th><th>تسويات متأخرة</th><th>أُقفل في</th><th></th></tr></thead>
+          <tbody>
+            {p.slice.map((c) => (
+              <tr key={c.id}>
+                <td><strong dir="ltr">{c.month}</strong>{c.forced && <span className="badge b-warn">إقفال إجباري</span>}</td>
+                <td className="small">{c.branchCode && <span className="mono muted" dir="ltr">{c.branchCode} · </span>}{c.branch}</td>
+                <td>{c.snapshot.orders}</td>
+                <td>{sar(c.snapshot.total)}</td>
+                <td>{sar(c.snapshot.vat)}</td>
+                <td>
+                  {c.lateOrders
+                    ? <button className="btn small" onClick={() => onLate(c)}><span className="neg">{c.lateOrders} طلب · {sar(c.lateTotal)}</span></button>
+                    : <span className="muted small">لا يوجد</span>}
+                </td>
+                <td className="small">{fmt(c.closedAt)}</td>
+                <td><button className="btn ghost small" onClick={() => onReopen(c)}>إعادة فتح</button></td>
+              </tr>
+            ))}
+            {!shown.length && <tr><td colSpan={8} className="muted">{month ? `لا إقفالات لشهر ${month}` : 'لم يُقفل أي شهر بعد'}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <Pager p={p} />
     </div>
   );
 }

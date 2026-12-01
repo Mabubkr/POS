@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
@@ -243,9 +244,7 @@ export default function PurchasesPage() {
                 </select>
               </label>
               <label>الفرع المستلم *
-                <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })}>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <BranchPicker branches={branches} value={form.branchId} onChange={(v) => setForm({ ...form, branchId: v })} />
               </label>
               <label>رقم فاتورة المورد<input dir="ltr" value={form.supplierInvoiceNo} onChange={(e) => setForm({ ...form, supplierInvoiceNo: e.target.value })} /></label>
               <label>التاريخ<input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>

@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
@@ -154,15 +155,11 @@ export default function StockPage() {
           <div className="fields">
             <div className="row-2">
               <label>{form.type === 'TRANSFER' ? 'من فرع' : 'الفرع'}
-                <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })}>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <BranchPicker branches={branches} value={form.branchId} onChange={(v) => setForm({ ...form, branchId: v })} />
               </label>
               {form.type === 'TRANSFER' ? (
                 <label>إلى فرع
-                  <select value={form.toBranchId} onChange={(e) => setForm({ ...form, toBranchId: e.target.value })}>
-                    {branches.filter((b) => b.id !== form.branchId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                  </select>
+                  <BranchPicker branches={branches.filter((b) => b.id !== form.branchId)} value={form.toBranchId} onChange={(v) => setForm({ ...form, toBranchId: v })} />
                 </label>
               ) : (
                 <label>التاريخ<input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>

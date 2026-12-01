@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../../components/Shell';
@@ -49,9 +50,7 @@ export default function ExpiryPage() {
     <Shell title="الصلاحية والدفعات" exportInfo={`${name} — خلال ${arDays(Number(days))}`}>
       <div className="row-inline">
         <label>الموقع
-          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
+          <BranchPicker branches={branches} value={branchId} onChange={(v) => setBranchId(v)} />
         </label>
         <label>ينتهي خلال
           <select value={days} onChange={(e) => setDays(e.target.value)}>

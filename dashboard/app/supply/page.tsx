@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../components/SearchSelect';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
@@ -136,9 +137,7 @@ function NewRequest({ stores, onClose, onDone }: { stores: Branch[]; onClose: ()
       <div className="fields">
         <div className="row-2">
           <label>الفرع
-            <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-              {stores.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <BranchPicker branches={stores} value={branchId} onChange={(v) => setBranchId(v)} />
           </label>
           <label>ملاحظة للمستودع<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
         </div>
@@ -177,10 +176,14 @@ function NewRequest({ stores, onClose, onDone }: { stores: Branch[]; onClose: ()
   );
 }
 
+interface Reason { code: string; label: string; requiresNote: boolean }
+
 /** تفاصيل الطلب والإجراء المتاح في مرحلته */
 function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: string) => boolean; onClose: () => void; onChanged: () => void }) {
   const [r, setR] = useState<SupplyRequest | null>(null);
-  const [vals, setVals] = useState<Record<string, { qty: string; reason: string; expiry: string; price: string; priceReason: string }>>({});
+  const [vals, setVals] = useState<Record<string, { qty: string; reason: string; code?: string; expiry: string; price: string; priceReason: string }>>({});
+  // أسباب النقص من الإعدادات (قائمة قابلة للتحرير)
+  const [reasons, setReasons] = useState<Reason[]>([]);
   const [handedTo, setHandedTo] = useState('');
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -194,6 +197,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
     setVals(Object.fromEntries(x.lines.map((l) => [l.id, { qty: String(Number(base(l) ?? 0)), reason: '', expiry: '', price: l.unitPrice ? String(Number(l.unitPrice) / 100) : '', priceReason: '' }])));
   };
   useEffect(() => { api<SupplyRequest>(`/admin/supply/requests/${id}`).then(fill).catch((e) => setError((e as Error).message)); }, [id]);
+  useEffect(() => { api<Reason[]>('/admin/reasons?kind=RECEIPT_SHORT').then(setReasons).catch(() => undefined); }, []);
 
   async function act(path: string, body: unknown) {
     setBusy(true); setError(null);
@@ -217,7 +221,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
   const editable = editQty || issuing || receiving;
   const qtyHead = editQty ? 'المعتمد' : issuing ? 'المصروف' : receiving ? 'المستلم' : '';
   const lines = (key: 'approvedQty' | 'issuedQty' | 'receivedQty') => r.lines.map((l) => ({ lineId: l.id, [key]: vals[l.id]?.qty || '0' }));
-  const set = (lineId: string, p: Partial<{ qty: string; reason: string; expiry: string; price: string; priceReason: string }>) => setVals({ ...vals, [lineId]: { ...vals[lineId], ...p } });
+  const set = (lineId: string, p: Partial<{ qty: string; reason: string; code: string; expiry: string; price: string; priceReason: string }>) => setVals({ ...vals, [lineId]: { ...vals[lineId], ...p } });
   const franchise = !!r.franchiseeId;
   // تسجيل سعر الاستلام بعد الخصم: لفرع الامتياز فقط، ومع تفعيله في إعدادات التوريد
   const pricing = receiving && franchise && !!r.receivePrice && r.receivePrice.mode !== 'OFF';
@@ -249,7 +253,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
         {receiving && (
           <button className="btn primary" disabled={busy} onClick={() => act('receive', {
             lines: r.lines.map((l) => ({
-              lineId: l.id, receivedQty: vals[l.id]?.qty || '0', shortReason: vals[l.id]?.reason || undefined, expiryDate: vals[l.id]?.expiry || undefined,
+              lineId: l.id, receivedQty: vals[l.id]?.qty || '0', shortReasonCode: vals[l.id]?.code || undefined, shortReason: vals[l.id]?.reason || undefined, expiryDate: vals[l.id]?.expiry || undefined,
               // للخادم: هللة لكل وحدة أساسية
               ...(pricing && priceChanged(l) ? { unitPrice: String(Math.round(Number(vals[l.id].price) * 1e8) / 1e6), priceReason: vals[l.id]?.priceReason || undefined } : {}),
             })),
@@ -314,7 +318,16 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
                   )}
                   {receiving && (
                     <>
-                      <td><input aria-label={`سبب النقص ${l.name}`} disabled={!short} placeholder={short ? 'مطلوب' : ''} value={v?.reason ?? ''} onChange={(e) => set(l.id, { reason: e.target.value })} /></td>
+                      <td>
+                      <select aria-label={`سبب النقص ${l.name}`} disabled={!short} value={short ? v?.code ?? '' : ''} onChange={(e) => set(l.id, { code: e.target.value })}>
+                        <option value="">{short ? 'اختر السبب (مطلوب)' : '—'}</option>
+                        {reasons.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}
+                      </select>
+                      {short && v?.code && (
+                        <input aria-label={`توضيح سبب النقص ${l.name}`} style={{ marginTop: 4 }} value={v?.reason ?? ''} onChange={(e) => set(l.id, { reason: e.target.value })}
+                          placeholder={reasons.find((x) => x.code === v.code)?.requiresNote ? 'اكتب التوضيح (مطلوب)' : 'ملاحظة (اختياري)'} />
+                      )}
+                    </td>
                       <td><input type="date" aria-label={`صلاحية ${l.name}`} value={v?.expiry ?? ''} onChange={(e) => set(l.id, { expiry: e.target.value })} /></td>
                     </>
                   )}

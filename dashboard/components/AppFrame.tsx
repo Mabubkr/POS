@@ -62,6 +62,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { key: 'admin', label: 'الإعدادات', icon: 'settings', items: [
     { href: '/settings', label: 'بيانات المنشأة', perm: ['org.settings'] },
     { href: '/payment-methods', label: 'طرق الدفع', perm: ['org.settings'] },
+    { href: '/reasons', label: 'قوائم الأسباب', perm: ['org.settings', 'supply.settings'] },
     { href: '/audit', label: 'سجل التدقيق', perm: ['audit.view'] },
     { href: '/branches', label: 'الفروع والأجهزة', perm: ['org.branches'] },
     { href: '/users', label: 'الموظفون والصلاحيات', perm: ['org.users'] },

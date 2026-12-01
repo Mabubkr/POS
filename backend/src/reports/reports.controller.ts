@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { intersect } from '../auth/scope';
-import { BadRequestException, Controller, Get, NotFoundException, Param, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, NotFoundException, Param, Query, UseGuards } from '@nestjs/common';
+import { can } from '../auth/permissions';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { resolveBranches } from '../org/branch-filter';
@@ -19,21 +20,23 @@ export class ReportCenterController {
 
   @RequirePermission('reports.view')
   @Get()
-  catalog() {
-    return CATALOG;
+  catalog(@CurrentAdmin() a: AdminContext) {
+    // تقارير بصلاحية إضافية لا تظهر لمن لا يملكها
+    return CATALOG.filter((d) => !d.perm || can(a.permissions, d.perm));
   }
 
   /** قوائم الفلاتر (الكاشير، الأجهزة، الفئات، طرق الدفع) دون الحاجة لصلاحيات إدارتها */
   @RequirePermission('reports.view')
   @Get('options')
   async options(@CurrentAdmin() a: AdminContext) {
-    const [users, devices, categories, tenders] = await Promise.all([
+    const [users, devices, categories, tenders, suppliers] = await Promise.all([
       this.prisma.user.findMany({ where: { companyId: a.companyId, isSystem: false }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.device.findMany({ where: { branch: { companyId: a.companyId }, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) }, select: { id: true, name: true, branch: { select: { name: true } } }, orderBy: { name: 'asc' } }),
       this.prisma.category.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.tender.findMany({ where: { companyId: a.companyId }, select: { id: true, code: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.supplier.findMany({ where: { companyId: a.companyId }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
     ]);
-    return { users, devices: devices.map((d) => ({ id: d.id, name: `${d.branch.name} — ${d.name}` })), categories, tenders };
+    return { users, devices: devices.map((d) => ({ id: d.id, name: `${d.branch.name} — ${d.name}` })), categories, tenders, suppliers };
   }
 
   @RequirePermission('reports.view')
@@ -41,7 +44,8 @@ export class ReportCenterController {
   async run(@CurrentAdmin() a: AdminContext, @Param('id') id: string, @Query() q: Record<string, string | undefined>) {
     const def = REPORTS.find((r) => r.id === id);
     if (!def) throw new NotFoundException('التقرير غير موجود');
-    for (const k of ['branchId', 'regionId', 'franchiseeId', 'userId', 'deviceId', 'categoryId', 'tenderId']) {
+    if (def.perm && !can(a.permissions, def.perm)) throw new ForbiddenException('لا تملك صلاحية هذا التقرير');
+    for (const k of ['branchId', 'regionId', 'franchiseeId', 'userId', 'deviceId', 'categoryId', 'tenderId', 'supplierId']) {
       if (q[k] && !UUID.test(q[k]!)) throw new BadRequestException('معرّف غير صحيح في الفلتر');
     }
     const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { dayCutoffMinutes: true } });

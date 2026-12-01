@@ -43,6 +43,8 @@ class SupplyScreen extends StatefulWidget {
 
 class _SupplyScreenState extends State<SupplyScreen> {
   Map<String, dynamic>? _data;
+  /// أسباب النقص من إعدادات المنشأة (تصل مع نظرة التوريد العامة)
+  List<Map>? get _shortReasons => (_data?['shortReasons'] as List?)?.cast<Map>();
   String? _error;
   bool _busy = false;
   /// الكمية المطلوبة بالوحدات (كرتون إن وُجد) لكل صنف
@@ -164,6 +166,7 @@ class _SupplyScreenState extends State<SupplyScreen> {
       barrierDismissible: false,
       builder: (_) => _ReceiveDialog(
         request: req,
+        reasons: _shortReasons,
         franchise: req['franchiseeId'] != null,
         receivePrice: (req['receivePrice'] as Map?)?.cast<String, dynamic>(),
       ),
@@ -307,7 +310,7 @@ class _SupplyScreenState extends State<SupplyScreen> {
     final lines = await showDialog<List<Map<String, dynamic>>>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _ReceiveDialog(request: _asReceipt(d), fromSupplier: true, receivePrice: (_data?['receivePrice'] as Map?)?.cast<String, dynamic>()),
+      builder: (_) => _ReceiveDialog(request: _asReceipt(d), fromSupplier: true, reasons: _shortReasons, receivePrice: (_data?['receivePrice'] as Map?)?.cast<String, dynamic>()),
     );
     if (lines == null || !mounted) return;
     final who = await _approve(Perm.supplyReceive, tr('استلام توريد'));
@@ -450,14 +453,16 @@ class _AdjustDialogState extends State<_AdjustDialog> {
 
 /// كميات ما وصل فعلًا: المصروف جاهز، والنقص يحتاج سببًا
 class _ReceiveDialog extends StatefulWidget {
-  const _ReceiveDialog({required this.request, this.fromSupplier = false, this.franchise = false, this.receivePrice});
+  const _ReceiveDialog({required this.request, this.fromSupplier = false, this.franchise = false, this.receivePrice, this.reasons});
   final Map<String, dynamic> request;
+  /// أسباب النقص من إعدادات المنشأة: [{code, label, requiresNote}] — بدونها قائمة افتراضية
   /// توريد المورّد: الكمية المرجعية هي المطلوبة لا المصروفة
   final bool fromSupplier;
   /// طلب فرع امتياز: فاتورة بسعر، والفرع يسجّل السعر بعد الخصم إن اختلف (لا يتجاوز سعر الفاتورة)
   final bool franchise;
   /// إعداد سعر الاستلام من الخادم: {mode: OFF|DIRECT|APPROVAL, tolerancePct}
   final Map<String, dynamic>? receivePrice;
+  final List<Map>? reasons;
 
   @override
   State<_ReceiveDialog> createState() => _ReceiveDialogState();
@@ -472,12 +477,18 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
   late final _priceReason = {for (final l in _lines) l['id'] as String: TextEditingController()};
   String? _error;
 
-  // أسباب النقص الشائعة: اختيار بلمسة بدل الكتابة؛ «أخرى» تفتح حقل كتابة
-  static const _otherReason = '__other';
+  // أسباب النقص من «الإعدادات ← قوائم الأسباب»: اختيار بلمسة؛ السبب الذي يتطلب توضيحًا يفتح حقل كتابة
   late final Map<String, String?> _pick = {for (final l in _lines) l['id'] as String: null};
-  List<String> get _reasons => widget.fromSupplier
-      ? const ['لم يوصّل المورّد الكمية كاملة', 'تالف أو مكسور', 'منتهي الصلاحية أو قريب الانتهاء', 'مرفوض لعدم مطابقة المواصفات']
-      : const ['لم تصل ضمن الشحنة', 'تالف أو مكسور أثناء النقل', 'منتهي الصلاحية أو قريب الانتهاء', 'عبوة ناقصة الوزن أو العدد'];
+  static const _fallback = [
+    {'code': 'DAMAGED', 'label': 'تالف أو مكسور', 'requiresNote': false},
+    {'code': 'EXPIRED', 'label': 'منتهي الصلاحية أو قريب الانتهاء', 'requiresNote': false},
+    {'code': 'SPEC', 'label': 'مخالف للمواصفات', 'requiresNote': false},
+    {'code': 'SHORT_SUPPLY', 'label': 'نقص من المورّد / لم يصل ضمن الشحنة', 'requiresNote': false},
+    {'code': 'TEMPERATURE', 'label': 'حرارة تخزين أو نقل غير مناسبة', 'requiresNote': false},
+    {'code': 'OTHER', 'label': 'أخرى', 'requiresNote': true},
+  ];
+  List<Map> get _reasons => (widget.reasons?.isNotEmpty ?? false) ? widget.reasons! : _fallback;
+  bool _needsNote(String? code) => code != null && _reasons.any((r) => r['code'] == code && r['requiresNote'] == true);
 
   Widget _reasonField(Map l) {
     final id = l['id'] as String;
@@ -490,17 +501,17 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
         isExpanded: true,
         decoration: InputDecoration(labelText: tr('سبب النقص'), isDense: true),
         items: [
-          for (final r in _reasons) DropdownMenuItem(value: r, child: Text(tr(r), overflow: TextOverflow.ellipsis)),
-          DropdownMenuItem(value: _otherReason, child: Text(tr('سبب آخر…'))),
+          for (final r in _reasons)
+            DropdownMenuItem(value: r['code'] as String, child: Text(tr(r['label'] as String), overflow: TextOverflow.ellipsis)),
         ],
         onChanged: short
             ? (v) => setState(() {
                   _pick[id] = v;
-                  _reason[id]!.text = v == null || v == _otherReason ? '' : v;
+                  _reason[id]!.text = '';
                 })
             : null,
       ),
-      if (pick == _otherReason)
+      if (_needsNote(pick))
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: TextField(
@@ -541,10 +552,16 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
       if (got == null || got < 0 || got > issued) {
         return setState(() => _error = tr('كمية {0} بين صفر والمصروف', [l['name']]));
       }
-      if (got < issued && _reason[id]!.text.trim().isEmpty) {
+      final code = _pick[id];
+      if (got < issued && (code == null || (_needsNote(code) && _reason[id]!.text.trim().isEmpty))) {
         return setState(() => _error = tr('اكتب سبب النقص في {0}', [l['name']]));
       }
-      final line = <String, dynamic>{'lineId': id, 'receivedQty': got.toString(), if (got < issued) 'shortReason': _reason[id]!.text.trim()};
+      final line = <String, dynamic>{
+        'lineId': id,
+        'receivedQty': got.toString(),
+        if (got < issued) 'shortReasonCode': code,
+        if (got < issued && _reason[id]!.text.trim().isNotEmpty) 'shortReason': _reason[id]!.text.trim(),
+      };
       if (_priced(l) && got > 0) {
         final p = num.tryParse(_price[id]!.text.trim());
         if (p == null || p < 0) return setState(() => _error = tr('سعر {0} غير صحيح', [l['name']]));

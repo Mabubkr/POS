@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AdjustLineDto, PoReceivedLineDto, ReceivedLineDto } from './supply.controller';
 import { PurchaseOrdersService } from './purchase-orders.service';
 import { Actor, SupplyService } from './supply.service';
+import { reasonsOf } from '../org/reasons';
 
 class DeviceLineDto {
   @IsUUID() itemId: string;
@@ -61,12 +62,14 @@ export class SupplyDeviceController {
   @Get()
   async overview(@CurrentDevice() d: DeviceContext) {
     const a: Actor = { companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER' };
-    const [suggestion, open, deliveries, flow, petty] = await Promise.all([
+    const [suggestion, open, deliveries, flow, petty, shortReasons] = await Promise.all([
       this.supply.suggest(d.companyId, d.branchId),
       this.supply.list(a, { branchId: d.branchId, limit: 30 }),
       this.po.forBranch(d.companyId, d.branchId),
       this.supply.flow(d.companyId),
       this.petty.list(a, { branchId: d.branchId, limit: 15 }),
+      // أسباب النقص عند الاستلام من الإعدادات (قائمة قابلة للتحرير)
+      reasonsOf(this.prisma, d.companyId, 'RECEIPT_SHORT'),
     ]);
     const mine = open.filter((r) => r.branchId === d.branchId && !['RECEIVED', 'CANCELLED', 'REJECTED'].includes(r.status));
     const recent = open.filter((r) => r.branchId === d.branchId && ['RECEIVED', 'REJECTED'].includes(r.status)).slice(0, 5);
@@ -74,6 +77,7 @@ export class SupplyDeviceController {
     // والمشتريات النقدية: هل تظهر، وحد الاعتماد التلقائي، وآخر ما سُجّل في الفرع
     return {
       suggestion, open: mine, recent, deliveries, receivePrice: flow.receivePrice, pettyPurchase: flow.pettyPurchase,
+      shortReasons: shortReasons.map((r) => ({ code: r.code, label: r.label, requiresNote: r.requiresNote })),
       petty: petty.map((p) => ({
         id: p.id, number: p.number, total: p.total, status: p.status, pendingReason: p.pendingReason, vendorName: p.vendorName,
         hasReceipt: !!p.receiptUrl, createdAt: p.createdAt, decisionNote: p.decisionNote, lines: p.lines.map((l) => l.name),

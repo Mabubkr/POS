@@ -7,9 +7,10 @@ import { DriverController, TripsController } from './trips.controller';
 import { TripsService } from './trips.service';
 import { PettyService } from './petty.service';
 import { CreditNotesService } from './credit-notes';
+import { DeviceReasonsController, ReasonsController } from '../org/reasons.controller';
 
 @Module({
-  controllers: [SupplyController, SupplyDeviceController, TripsController, DriverController],
+  controllers: [SupplyController, SupplyDeviceController, TripsController, DriverController, ReasonsController, DeviceReasonsController],
   providers: [SupplyService, PurchaseOrdersService, TripsService, PettyService, CreditNotesService],
   exports: [SupplyService],
 })

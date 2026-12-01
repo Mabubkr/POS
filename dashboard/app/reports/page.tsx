@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Shell, { ErrorBox } from '../../components/Shell';
 import ScopeFilters, { Scope, emptyScope, scopeQuery } from '../../components/ScopeFilters';
 import { ColumnChart, RankBars } from '../../components/charts';
+import SearchSelect, { norm } from '../../components/SearchSelect';
 import { api, businessToday, getSession, sar } from '../../lib/api';
 
 interface Def { id: string; group: string; title: string; desc: string; filters: string[]; groupBy?: { key: string; label: string }[] }
@@ -16,7 +19,7 @@ interface Result {
   kpis?: { label: string; value: number; type: 'money' | 'int' }[];
 }
 interface Opt { id: string; name: string; code?: string }
-interface Options { users: Opt[]; devices: Opt[]; categories: Opt[]; tenders: Opt[] }
+interface Options { users: Opt[]; devices: Opt[]; categories: Opt[]; tenders: Opt[]; suppliers?: Opt[] }
 
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400_000) + 1;
@@ -40,28 +43,39 @@ function fmt(c: Col, v: unknown): string {
 const numeric = (t: ColType) => ['money', 'int', 'qty', 'pct', 'hour'].includes(t);
 
 export default function ReportsPage() {
+  return <Suspense fallback={null}><ReportsCenter /></Suspense>;
+}
+
+/**
+ * التقرير المفتوح يُقرأ من رابط الصفحة عبر راوتر Next (‎?id=)، فأي رابط إلى «/reports»
+ * — من القائمة الجانبية أو التبويب أو مسار التنقّل — يعيد المستخدم إلى قائمة التقارير.
+ */
+function ReportsCenter() {
   const [catalog, setCatalog] = useState<Def[]>([]);
-  const [id, setId] = useState<string | null>(null);
+  const params = useSearchParams();
+  const id = params.get('id');
+  const focusGroup = params.get('g');
+  const router = useRouter();
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api<Def[]>('/admin/report-center').then(setCatalog).catch((e) => setError(e.message));
-    const sync = () => setId(new URLSearchParams(window.location.search).get('id'));
-    sync();
-    window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
   }, []);
 
-  const open = (rid: string | null) => {
-    window.history.pushState(null, '', rid ? `?id=${rid}` : window.location.pathname);
-    setId(rid);
-  };
+  const open = (rid: string | null) => router.push(rid ? `/reports?id=${rid}` : '/reports', { scroll: true });
+  // الرجوع من مسار التنقّل إلى مجموعة معيّنة: نمرّر إليها
+  useEffect(() => {
+    if (id || !focusGroup || !catalog.length) return;
+    const gi = [...new Set(catalog.map((d) => d.group))].indexOf(focusGroup);
+    if (gi >= 0) document.getElementById(`grp-${gi}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [id, focusGroup, catalog]);
   const def = catalog.find((d) => d.id === id);
-  if (def) return <Runner def={def} onBack={() => open(null)} />;
+  if (id && !catalog.length && !error) return <Shell title="مركز التقارير" noExport><p className="muted">جارٍ التحميل…</p></Shell>;
+  if (def) return <Runner key={def.id} def={def} onBack={() => open(null)} />;
 
   const groups = [...new Set(catalog.map((d) => d.group))];
-  const q = search.trim();
+  const q = norm(search);
   return (
     <Shell title="مركز التقارير" noExport>
       <div className="toolbar">
@@ -70,11 +84,11 @@ export default function ReportsPage() {
       </div>
       <ErrorBox error={error} />
       <div className="report-groups">
-        {groups.map((g) => {
-          const items = catalog.filter((d) => d.group === g && (!q || d.title.includes(q) || d.desc.includes(q) || d.id === q));
+        {groups.map((g, gi) => {
+          const items = catalog.filter((d) => d.group === g && (!q || norm(`${d.title} ${d.desc} ${d.group}`).includes(q) || d.id === q));
           if (!items.length) return null;
           return (
-            <section key={g} className="card">
+            <section key={g} id={`grp-${gi}`} className={`card${g === focusGroup ? ' focus' : ''}`}>
               <h2>{g}</h2>
               <ul className="report-list">
                 {items.map((d) => (
@@ -109,6 +123,7 @@ function Runner({ def, onBack }: { def: Def; onBack: () => void }) {
   });
   const set = (k: string, val: string) => setV((x) => ({ ...x, [k]: val }));
   const [opts, setOpts] = useState<Options | null>(null);
+  const [reasons, setReasons] = useState<Opt[]>();
   const [res, setRes] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -116,9 +131,13 @@ function Runner({ def, onBack }: { def: Def; onBack: () => void }) {
   const has = (k: string) => def.filters.includes(k);
 
   useEffect(() => {
-    if (def.filters.some((k) => ['cashier', 'device', 'category', 'tender'].includes(k))) {
+    if (def.filters.some((k) => ['cashier', 'device', 'category', 'tender', 'supplier'].includes(k))) {
       api<Options>('/admin/report-center/options').then(setOpts).catch(() => undefined);
     }
+  }, [def]);
+
+  useEffect(() => {
+    if (def.filters.includes('reason')) api<{ code: string; label: string }[]>('/admin/reasons?kind=RECEIPT_SHORT').then((r) => setReasons(r.map((x) => ({ id: x.code, name: x.label })))).catch(() => undefined);
   }, [def]);
 
   // فترة المقارنة الافتراضية: الفترة السابقة بنفس الطول
@@ -162,10 +181,8 @@ function Runner({ def, onBack }: { def: Def; onBack: () => void }) {
   const chartCol = res?.chart && res.columns.find((c) => c.key === res.chart!.y);
   const xCol = res?.chart && res.columns.find((c) => c.key === res.chart!.x);
   const sel = (k: string, label: string, list: Opt[] | undefined, all: string) => (
-    <select value={v[k] ?? ''} onChange={(e) => set(k, e.target.value)} aria-label={label}>
-      <option value="">{all}</option>
-      {list?.map((o) => <option key={o.id} value={o.id}>{o.code ? `${o.code} · ` : ''}{o.name}</option>)}
-    </select>
+    <SearchSelect value={v[k] ?? ''} onChange={(x) => set(k, x)} ariaLabel={label} allLabel={all} minWidth={160}
+      options={(list ?? []).map((o) => ({ value: o.id, label: `${o.code ? `${o.code} · ` : ''}${o.name}` }))} />
   );
   const check = (k: string, label: string, def0 = '') => (
     <label className="inline check"><input type="checkbox" checked={(v[k] ?? def0) === '1'} onChange={(e) => set(k, e.target.checked ? '1' : '0')} /> {label}</label>
@@ -174,6 +191,13 @@ function Runner({ def, onBack }: { def: Def; onBack: () => void }) {
   return (
     <Shell title={`${def.id} · ${def.title}`} exportInfo={`${from} ← ${to}`}
       actions={<button className="btn" onClick={onBack}>كل التقارير</button>}>
+      <nav className="breadcrumb" aria-label="مسار التنقّل">
+        <Link href="/reports">مركز التقارير</Link>
+        <span aria-hidden>‹</span>
+        <Link href={`/reports?g=${encodeURIComponent(def.group)}`}>{def.group}</Link>
+        <span aria-hidden>‹</span>
+        <span aria-current="page">{def.title}</span>
+      </nav>
       <p className="muted small" style={{ marginTop: 0 }}>{def.desc}</p>
       <div className="toolbar">
         <div className="seg" role="group" aria-label="الفترة">
@@ -207,6 +231,14 @@ function Runner({ def, onBack }: { def: Def; onBack: () => void }) {
         {has('device') && sel('deviceId', 'الجهاز', opts?.devices, 'كل الأجهزة')}
         {has('category') && sel('categoryId', 'الفئة', opts?.categories, 'كل الفئات')}
         {has('tender') && sel('tenderId', 'طريقة الدفع', opts?.tenders, 'كل طرق الدفع')}
+        {has('supplier') && sel('supplierId', 'المورد', opts?.suppliers, 'كل الموردين')}
+        {has('reason') && sel('reasonCode', 'السبب', reasons, 'كل الأسباب')}
+        {has('zatcaStatus') && (
+          <select value={v.zatcaStatus ?? ''} onChange={(e) => set('zatcaStatus', e.target.value)} aria-label="الحالة">
+            <option value="">المرفوضة والفاشلة</option><option value="REJECTED">المرفوضة</option><option value="FAILED">فشل الإرسال</option>
+            <option value="PENDING">بانتظار الإرسال</option><option value="WARNING">مقبولة بتحذير</option>
+          </select>
+        )}
         {has('product') && <input placeholder="اسم أو كود الصنف" value={v.product ?? ''} onChange={(e) => set('product', e.target.value)} />}
         {has('invoice') && <input placeholder="رقم الفاتورة" value={v.invoice ?? ''} onChange={(e) => set('invoice', e.target.value)} style={{ width: 120 }} />}
         {has('customer') && <input placeholder="اسم أو جوال العميل" value={v.customer ?? ''} onChange={(e) => set('customer', e.target.value)} />}

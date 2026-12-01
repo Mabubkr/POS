@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api, Branch, sar } from '../../../lib/api';
 import { qtyLabel } from '../../../lib/inventory';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 type Sub = 'movement' | 'variance' | 'below' | 'waste' | 'unused';
 const SUBS: [Sub, string][] = [
@@ -63,10 +64,7 @@ export default function Analytics({ branches, from, to, dates, setError }: {
         {SUBS.map(([k, l]) => <button key={k} className={`tab ${sub === k ? 'on' : ''}`} onClick={() => setSub(k)}>{l}</button>)}
       </div>
       <div className="toolbar">
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label="الفرع">
-          <option value="">كل الفروع</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select>
+        <BranchPicker branches={branches} value={branchId} onChange={setBranchId} allLabel="كل الفروع" />
         {needsDates && dates}
         {sub === 'unused' && (
           <label className="inline">بلا خروج منذ

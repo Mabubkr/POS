@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
@@ -161,9 +162,7 @@ function Planner({ trip, date, sources, vehicles, onClose, onDone }: {
       <div className="fields">
         <div className="row-2">
           <label>من (المستودع)
-            <select value={f.sourceId} disabled={!!trip} onChange={(e) => { setF({ ...f, sourceId: e.target.value }); setPicked([]); }}>
-              {sources.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <BranchPicker branches={sources} value={f.sourceId} disabled={!!trip} onChange={(v) => { setF({ ...f, sourceId: v }); setPicked([]); }} />
           </label>
           <label>اليوم<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
         </div>

@@ -2,25 +2,11 @@
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
-import { API_ORIGIN, api, getToken, post, put, sar } from '../../lib/api';
-import { arDays } from '../../lib/arabic';
+import { API_ORIGIN, api, Branch, getToken, post, put, sar } from '../../lib/api';
+import DevicesCard, { ZDevice } from './DevicesCard';
+import { BranchPicker } from '../../components/SearchSelect';
 
 interface Settings { mode: string; env: string; providerUrl: string | null; hasProviderKey: boolean }
-interface ZDevice {
-  id: string;
-  name: string;
-  branch: { name: string };
-  zatcaStatus: 'NONE' | 'COMPLIANCE' | 'ACTIVE' | 'FAILED';
-  zatcaEnv: string | null;
-  zatcaCsidExpires: string | null;
-  zatcaKeyOnDevice?: boolean;
-  /** م8: الشهادة منتهية أو تنتهي خلال 30 يومًا */
-  certExpiry?: { level: 'expired' | 'urgent' | 'soon'; days: number; text: string } | null;
-  zatcaOnboardedAt: string | null;
-  zatcaLog: { step: string; ok: boolean; detail?: string }[] | null;
-  invoiceCounter: number;
-  pendingDocuments: number;
-}
 interface Summary {
   mode: string;
   env: string;
@@ -63,18 +49,13 @@ const ENVS = [
   { v: 'SIMULATION', label: 'المحاكاة', hint: 'OTP من بوابة فاتورة (بيئة المحاكاة)' },
   { v: 'PRODUCTION', label: 'الإنتاج', hint: 'التشغيل الفعلي — OTP من بوابة فاتورة' },
 ];
-const DEVICE_STATUS: Record<string, { label: string; cls: string }> = {
-  NONE: { label: 'غير مربوط', cls: 'b-wait' },
-  COMPLIANCE: { label: 'ربط غير مكتمل', cls: 'b-warn' },
-  ACTIVE: { label: 'مربوط', cls: 'b-ok' },
-  FAILED: { label: 'فشل الربط', cls: 'b-err' },
-};
-
 export default function ZatcaPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
+  const [docBranch, setDocBranch] = useState('');
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +79,7 @@ export default function ZatcaPage() {
     }
   }, []);
   useEffect(() => { loadSettings(); }, [loadSettings]);
+  useEffect(() => { api<Branch[]>('/admin/branches').then(setBranches).catch(() => undefined); }, []);
 
   async function saveSettings(patch: Partial<Settings> & { providerKey?: string }) {
     if (!settings) return;
@@ -120,7 +102,7 @@ export default function ZatcaPage() {
 
   const load = useCallback(async () => {
     try {
-      const q = new URLSearchParams({ page: String(page), ...(status ? { status } : {}) });
+      const q = new URLSearchParams({ page: String(page), ...(status ? { status } : {}), ...(docBranch ? { branchId: docBranch } : {}) });
       const [s, d] = await Promise.all([
         api<Summary>('/admin/zatca/summary'),
         api<{ total: number; rows: Doc[] }>(`/admin/zatca/documents?${q}`),
@@ -131,7 +113,7 @@ export default function ZatcaPage() {
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [page, status]);
+  }, [page, status, docBranch]);
   useEffect(() => { load(); }, [load]);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -247,58 +229,7 @@ export default function ZatcaPage() {
             </div>
           )}
 
-          {settings?.mode === 'DIRECT' && (
-            <div className="card mt">
-              <h2>ربط أجهزة الكاشير بمنصة فاتورة</h2>
-              <p className="muted small">
-                كل جهاز كاشير وحدة إصدار مستقلة (EGS) لها شهادة خاصة. للحصول على OTP: بوابة فاتورة ← تسجيل وحدة جديدة.
-                في بوابة المطورين استخدم 123345.
-              </p>
-              {devices.some((d) => d.certExpiry) && (
-                <div className="warn-box">
-                  <strong>شهادات أجهزة تحتاج تجديدًا:</strong>
-                  <ul className="cert-list">
-                    {devices.filter((d) => d.certExpiry).map((d) => (
-                      <li key={d.id}><strong>{d.name}</strong> ({d.branch.name}): {d.certExpiry!.text}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <table>
-                <thead><tr><th>الجهاز</th><th>الحالة</th><th>البيئة</th><th>الشهادة حتى</th><th>آخر فاتورة</th><th>معلّقة</th><th></th></tr></thead>
-                <tbody>
-                  {devices.map((d) => {
-                    const st = DEVICE_STATUS[d.zatcaStatus] ?? DEVICE_STATUS.NONE;
-                    const envMismatch = d.zatcaStatus === 'ACTIVE' && d.zatcaEnv !== settings.env;
-                    return (
-                      <tr key={d.id}>
-                        <td><strong>{d.name}</strong><div className="muted small">{d.branch.name}</div></td>
-                        <td><span className={`badge ${st.cls}`}>{st.label}</span>
-                          {envMismatch && <div className="warn-text small">مربوط ببيئة أخرى</div>}</td>
-                        <td className="small">{ENVS.find((e) => e.v === d.zatcaEnv)?.label ?? '—'}</td>
-                        <td className="small">
-                          {d.zatcaCsidExpires ? d.zatcaCsidExpires.slice(0, 10) : '—'}
-                          {d.certExpiry && (
-                            <div className={d.certExpiry.level === 'soon' ? 'warn-text small' : 'danger-text small'}>
-                              {d.certExpiry.level === 'expired' ? 'منتهية' : `باقي ${arDays(d.certExpiry.days)}`}
-                            </div>
-                          )}
-                        </td>
-                        <td className="small">{d.invoiceCounter}</td>
-                        <td className="small">{d.pendingDocuments}</td>
-                        <td>
-                          <button className="btn small" onClick={() => setOnboarding(d)}>
-                            {d.zatcaStatus === 'ACTIVE' && !envMismatch ? 'إعادة الربط' : 'ربط'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {!devices.length && <tr><td colSpan={7} className="muted">لا توجد أجهزة كاشير نشطة</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {settings?.mode === 'DIRECT' && <DevicesCard devices={devices} env={settings.env} envs={ENVS} onOnboard={setOnboarding} />}
 
           <section className="kpis mt">
             <Kpi label="فواتير" value={summary.byType.INVOICE ?? 0} />
@@ -315,6 +246,7 @@ export default function ZatcaPage() {
           <option value="">كل الحالات</option>
           {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
+        <BranchPicker branches={branches} value={docBranch} onChange={(v) => { setDocBranch(v); setPage(1); }} allLabel="كل الفروع" minWidth={200} />
         <span className="muted small">{total} مستند</span>
       </div>
 

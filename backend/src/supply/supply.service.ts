@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { resolveReason } from '../org/reasons';
 import { Prisma, SupplyStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from '../inventory/fx';
@@ -515,7 +516,7 @@ export class SupplyService {
    */
   async receive(
     a: Actor, id: string,
-    v: { lines: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string; unitPrice?: string; priceReason?: string }[] },
+    v: { lines: { lineId: string; receivedQty: string; shortReason?: string; shortReasonCode?: string; expiryDate?: string; unitPrice?: string; priceReason?: string }[] },
   ) {
     const pre = await this.load(a, id, 'branch');
     if (pre.status !== 'ISSUED') throw new ConflictException('الطلب ليس بانتظار الاستلام');
@@ -532,6 +533,7 @@ export class SupplyService {
       // خصم السعر عند الاستلام (امتياز): فرق سعر الفاتورة عن السعر المسجّل × الكمية المستلمة
       const priceNotes: { lineId: string; itemId: string; quantity: Fx; net: number; status: 'APPROVED' | 'PENDING'; reason: string }[] = [];
       const now = new Date();
+      const reasonText = new Map<string, string>();
       for (const l of r.lines) {
         const issued = Fx.of(l.issuedQty ?? 0);
         if (!issued.isPos()) continue;
@@ -539,7 +541,10 @@ export class SupplyService {
         const got = given ? Fx.of(given.receivedQty) : issued;
         if (got.isNeg() || got.cmp(issued) > 0) throw new BadRequestException('الكمية المستلمة بين صفر والمصروف');
         const short = got.cmp(issued) < 0;
-        if (short && !given?.shortReason?.trim()) throw new BadRequestException('اكتب سبب النقص لكل صنف وصل أقل من المصروف');
+        // السبب من قائمة الأسباب في الإعدادات (أو نص من عميل قديم يُطابق بالاسم)
+        const reason = short ? await resolveReason(tx, r.companyId, 'RECEIPT_SHORT', given?.shortReasonCode, given?.shortReason) : null;
+        if (short && !reason) throw new BadRequestException('اختر سبب النقص لكل صنف وصل أقل من المصروف');
+        if (reason) reasonText.set(l.id, reason.text);
         const share = (total: number) => (got.cmp(issued) === 0 ? total : got.mul(total).div(issued).round());
         // الانتهاء: ما كتبه المستلم، وإلا أقرب دفعة صُرفت من المستودع، وإلا صلاحية الصنف من اليوم
         const shelf = items.find((i) => i.id === l.itemId)?.shelfLifeDays;
@@ -586,7 +591,7 @@ export class SupplyService {
         await tx.supplyRequestLine.update({
           where: { id: l.id },
           data: {
-            receivedQty: got.toFixed(4), shortReason: short ? given!.shortReason!.trim() : null, expiryDate: expiry,
+            receivedQty: got.toFixed(4), shortReason: reason?.text ?? null, shortReasonCode: reason?.code ?? null, expiryDate: expiry,
             receivedUnitPrice: newPrice ? newPrice.toFixed(6) : null, priceReason: newPrice ? given!.priceReason!.trim() : null,
           },
         });
@@ -596,7 +601,7 @@ export class SupplyService {
       }
       // نقص الامتياز: إشعار دائن بقيمته على الفاتورة (فوري أو باعتماد المالية أو لا شيء، حسب الإعداد)
       if (franchise && shortages.length) {
-        const why = [...new Set(v.lines.filter((x) => shortages.some((s) => s.lineId === x.lineId)).map((x) => x.shortReason?.trim()).filter(Boolean))].join('، ');
+        const why = [...new Set(shortages.map((s) => reasonText.get(s.lineId)).filter(Boolean))].join('، ');
         await createCreditNote(tx, r, { source: 'SHORTAGE', reason: `نقص في الاستلام${why ? `: ${why}` : ''}`, lines: shortages, userId: a.userId ?? null });
       }
       // خصم السعر: فوري (APPROVED) يُرحَّل ويخفّض قيمة المخزون، والمعلّق ينتظر المالية ويدخل المخزون بسعر الفاتورة حتى يُعتمد

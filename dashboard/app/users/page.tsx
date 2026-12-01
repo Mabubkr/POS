@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
+import { norm } from '../../components/SearchSelect';
 import { api, Branch, Franchisee, loadPermissions, PermissionGroup, post, put, Region, regionTree, Role, User } from '../../lib/api';
 
 interface UserForm {
@@ -72,6 +73,7 @@ export default function UsersPage() {
   /** كلمة مرور مؤقتة تُعرض مرة واحدة بعد الحفظ */
   const [issued, setIssued] = useState<{ name: string; email: string; password: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [branchQ, setBranchQ] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -227,7 +229,11 @@ export default function UsersPage() {
                 <td dir="ltr" className="mono small">{u.code ?? '—'}</td>
                 <td><strong>{u.name}</strong>{u.email && <div className="muted small" dir="ltr">{u.email}</div>}</td>
                 <td>{u.role.name}</td>
-                <td className="small">{u.branchIds.map(branchName).join('، ')}</td>
+                <td className="small" title={u.branchIds.length > 3 ? u.branchIds.map(branchName).join('، ') : undefined}>
+                  {u.branchIds.length && u.branchIds.length === branches.length && branches.length > 3
+                    ? `كل الفروع (${branches.length})`
+                    : u.branchIds.slice(0, 3).map(branchName).join('، ') + (u.branchIds.length > 3 ? ` و${u.branchIds.length - 3} أخرى` : '')}
+                </td>
                 <td className="small">{scopeLabel(u)}</td>
                 <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.mustChangePassword && <span className="badge b-warn" title="لم يغيّر كلمة المرور المؤقتة بعد"> مؤقتة</span>}{u.twoFactor && <span className="badge b-ok" title="التحقق الثنائي مفعّل"> تحقق ثنائي</span>}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
@@ -383,8 +389,15 @@ export default function UsersPage() {
               ) : !formBranches.length ? (
                 <p className="warn-text small" style={{ margin: 0 }}>{userForm.dataScope === 'FRANCHISEE' ? 'لا فروع لهذه الشركة بعد — اربط فروعها من صفحة الفروع' : 'لا فروع في هذه المنطقة بعد'}</p>
               ) : (
-                <div className="chips">
-                  {formBranches.map((b) => (
+                <>
+                {formBranches.length > 20 && (
+                  <div className="row" style={{ gap: 8, margin: '6px 0' }}>
+                    <input placeholder="ابحث عن فرع بالاسم أو الكود…" value={branchQ} onChange={(e) => setBranchQ(e.target.value)} style={{ maxWidth: 280 }} />
+                    <span className="muted small">المحدد {userForm.branchIds.filter((id) => formBranches.some((b) => b.id === id)).length} من {formBranches.length}</span>
+                  </div>
+                )}
+                <div className="chips" style={formBranches.length > 20 ? { maxHeight: 240, overflowY: 'auto' } : undefined}>
+                  {formBranches.filter((b) => !branchQ.trim() || norm(`${b.code ?? ''} ${b.name}`).includes(norm(branchQ))).map((b) => (
                     <label key={b.id} className={`chip ${userForm.branchIds.includes(b.id) ? 'on' : ''}`}>
                       <input type="checkbox" hidden checked={userForm.branchIds.includes(b.id)}
                         onChange={() => setUserForm({ ...userForm, branchIds: toggle(userForm.branchIds, b.id) })} />
@@ -392,6 +405,7 @@ export default function UsersPage() {
                     </label>
                   ))}
                 </div>
+                </>
               )}
             </div>
             <label className="inline check">

@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../components/SearchSelect';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
@@ -152,10 +153,7 @@ export default function InventoryItemsPage() {
           <option value="">كل الأنواع</option>
           {Object.entries(ITEM_TYPES).map(([k, t]) => <option key={k} value={k}>{t.prefix} · {t.label}</option>)}
         </select>
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-          <option value="">كل الفروع</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select>
+        <BranchPicker branches={branches} value={branchId} onChange={(v) => setBranchId(v)} allLabel="كل الفروع" />
         <span className="muted small">{rows.length} صنف · قيمة المخزون {sar(total)}</span>
       </div>
       <ErrorBox error={form ? null : error} />

@@ -13,6 +13,7 @@ import { ZatcaService } from './zatca.service';
 import { documentXml } from './document-xml';
 import { certExpiry } from './cert-expiry';
 import { egsStatus, onboardSupplyEgs } from './supply-egs';
+import { BRANCH_META } from '../org/branch-meta';
 
 class SettingsDto {
   @IsIn(['OFF', 'SIMULATION', 'DIRECT', 'PROVIDER']) mode: string;
@@ -82,12 +83,17 @@ export class ZatcaController {
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, name: true, zatcaStatus: true, zatcaEnv: true, zatcaCsidExpires: true, zatcaOnboardedAt: true,
-        zatcaLog: true, invoiceCounter: true, zatcaKeyOnDevice: true, branch: { select: { name: true } },
+        zatcaLog: true, invoiceCounter: true, zatcaKeyOnDevice: true, lastSyncAt: true, branch: { select: BRANCH_META },
         _count: { select: { zatcaDocuments: { where: { status: 'PENDING' } } } },
       },
     });
+    // المرفوض والمتعذّر لكل جهاز في استعلام واحد (لا استعلام لكل جهاز)
+    const bad = list.length ? await this.prisma.zatcaDocument.groupBy({
+      by: ['deviceId'], where: { companyId: a.companyId, status: { in: ['REJECTED', 'FAILED'] }, deviceId: { in: list.map((d) => d.id) } }, _count: true,
+    }) : [];
+    const badOf = new Map(bad.map((b) => [b.deviceId, b._count]));
     // م8: تنبيه انتهاء الشهادة قبل 30 يومًا
-    return list.map(({ _count, ...d }) => ({ ...d, pendingDocuments: _count.zatcaDocuments, certExpiry: certExpiry(d) }));
+    return list.map(({ _count, ...d }) => ({ ...d, pendingDocuments: _count.zatcaDocuments, failedDocuments: badOf.get(d.id) ?? 0, certExpiry: certExpiry(d) }));
   }
 
   /** ربط جهاز: OTP من بوابة فاتورة (في بوابة المطورين يُقبل 123345) */

@@ -241,6 +241,7 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   { method: 'POST', path: '/admin/insights/flags/:id/review', action: 'orderFlag.review', label: 'مراجعة تنبيه على طلب', entity: 'orderFlag', id: pid, meta: (c) => ({ note: c.body?.note ?? null }) },
   { method: 'POST', path: '/admin/sync-rejections/:id/dismiss', action: 'sync.dismiss', label: 'تجاهل طلب رفضه الخادم', entity: 'syncRejection', id: pid },
   { method: 'POST', path: '/admin/periods/close', action: 'period.close', label: 'إقفال فترة محاسبية', entity: 'period', id: rid, meta: (c) => ({ from: c.body?.from, to: c.body?.to, branchId: c.body?.branchId }) },
+  { method: 'POST', path: '/admin/periods/close-batch', action: 'period.close_batch', label: 'إقفال شهر لعدة فروع', entity: 'period', meta: (c) => ({ month: c.body?.month, requested: c.body?.branchIds?.length, closed: c.res?.closed, skipped: c.res?.skipped?.length }) },
   { method: 'DELETE', path: '/admin/periods/:id', action: 'period.reopen', label: 'إعادة فتح فترة مقفلة', entity: 'period', id: pid },
 
   // الاستيراد

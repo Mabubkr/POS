@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
@@ -213,9 +214,7 @@ function ParTab() {
     <div className="card">
       <div className="row-2">
         <label>الفرع
-          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
+          <BranchPicker branches={branches} value={branchId} onChange={(v) => setBranchId(v)} />
         </label>
         <p className="muted small">إذا نزل الرصيد مع ما في الطريق عن الحد الأدنى، يُقترح طلب يكمّله للحد الأعلى. الكميات بالوحدة الأساسية.</p>
       </div>

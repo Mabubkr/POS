@@ -1,4 +1,5 @@
 'use client';
+import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
@@ -177,9 +178,7 @@ export default function ProductionPage() {
                 <input dir="ltr" inputMode="decimal" value={plan.plannedQty} onChange={(e) => setPlan({ ...plan, plannedQty: e.target.value })} />
               </label>
               <label>المطبخ / الفرع
-                <select value={plan.branchId} onChange={(e) => setPlan({ ...plan, branchId: e.target.value })}>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <BranchPicker branches={branches} value={plan.branchId} onChange={(v) => setPlan({ ...plan, branchId: v })} />
               </label>
               <label>تاريخ الإنتاج<input type="date" value={plan.date} onChange={(e) => setPlan({ ...plan, date: e.target.value })} /></label>
             </div>
@@ -431,10 +430,7 @@ function ReportTab({ branches }: { branches: Branch[] }) {
       <div className="toolbar">
         <label className="inline">من <input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
         <label className="inline">إلى <input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-          <option value="">كل الفروع</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select>
+        <BranchPicker branches={branches} value={branchId} onChange={(v) => setBranchId(v)} allLabel="كل الفروع" />
       </div>
       <ErrorBox error={error} />
       {rep && (

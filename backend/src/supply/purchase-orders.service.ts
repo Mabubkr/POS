@@ -6,6 +6,7 @@ import { JLine, journal, move, nextNumber, revalue } from '../inventory/ledger';
 import { PurchasesService } from '../inventory/purchases.service';
 import { flowOf, receivePriceDecision } from './flow';
 import { Actor } from './supply.service';
+import { resolveReason } from '../org/reasons';
 
 /** السعر الذي دخل به السطر المخزون (أو سيدخل بعد الاعتماد): سعر الاستلام المعتمد وإلا سعر الأمر */
 const effectivePrice = (l: { unitPrice: Prisma.Decimal; receivedUnitPrice: Prisma.Decimal | null; priceStatus: string | null }) =>
@@ -198,7 +199,7 @@ export class PurchaseOrdersService {
    */
   async receive(
     a: Actor, id: string, branchId: string,
-    given: { lineId: string; receivedQty: string; shortReason?: string; expiryDate?: string; unitPrice?: string; priceReason?: string }[],
+    given: { lineId: string; receivedQty: string; shortReason?: string; shortReasonCode?: string; expiryDate?: string; unitPrice?: string; priceReason?: string }[],
   ) {
     if (!inScope(a, branchId)) throw new ForbiddenException('هذا الفرع خارج نطاق صلاحيتك');
     const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { supplyFlow: true } });
@@ -220,7 +221,9 @@ export class PurchaseOrdersService {
         const got = g ? Fx.of(g.receivedQty) : ordered;
         if (got.isNeg()) throw new BadRequestException('الكمية المستلمة لا تكون سالبة');
         const diff = got.cmp(ordered) !== 0;
-        if (diff && !g?.shortReason?.trim()) throw new BadRequestException('اكتب سبب الفرق لكل صنف وصل بغير الكمية المطلوبة');
+        // السبب من قائمة الأسباب في الإعدادات (أو نص من عميل قديم يُطابق بالاسم)
+        const reason = diff ? await resolveReason(tx, a.companyId, 'RECEIPT_SHORT', g?.shortReasonCode, g?.shortReason) : null;
+        if (diff && !reason) throw new BadRequestException('اختر سبب الفرق لكل صنف وصل بغير الكمية المطلوبة');
         // سعر الاستلام: ما كتبه المستلم إن اختلف عن سعر الأمر
         const ordPrice = Fx.of(l.unitPrice);
         let newPrice: Fx | null = null;
@@ -256,7 +259,7 @@ export class PurchaseOrdersService {
           where: { id: l.id },
           data: {
             receivedQty: got.toFixed(4), receivedValue: value, receivedAt: now, receivedById: a.userId ?? null,
-            shortReason: diff ? g!.shortReason!.trim() : null,
+            shortReason: reason?.text ?? null, shortReasonCode: reason?.code ?? null,
             expiryDate: expiry,
             receivedUnitPrice: newPrice ? newPrice.toFixed(6) : null,
             priceStatus,

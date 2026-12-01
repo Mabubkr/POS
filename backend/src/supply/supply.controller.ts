@@ -63,6 +63,7 @@ export class ReceivedLineDto {
   @IsUUID() lineId: string;
   @IsNumberString() receivedQty: string;
   @IsOptional() @IsString() shortReason?: string;
+  @IsOptional() @IsString() @MaxLength(30) shortReasonCode?: string;
   @IsOptional() @IsDateString() expiryDate?: string;
   /** فرع امتياز: سعر الوحدة الأساسية (هللة) كما في الفاتورة بعد الخصم، إن اختلف عن سعر الفاتورة */
   @IsOptional() @IsNumberString() unitPrice?: string;

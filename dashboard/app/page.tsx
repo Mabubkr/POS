@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Shell, { ErrorBox } from '../components/Shell';
 import SetupGuide from '../components/SetupGuide';
 import Digest from '../components/Digest';
+import SearchSelect, { BranchPicker } from '../components/SearchSelect';
 import {
   ColumnChart, Delta, KpiTile, RankBars, Segment, StackBar, TrendChart, TrendPoint,
 } from '../components/charts';
@@ -211,22 +212,19 @@ export default function DashboardPage() {
           </select>
         )}
         {franchiseOpts.length > 0 && (
-          <select value={franchiseeId ? `F:${franchiseeId}` : ownership} aria-label="الملكية"
-            onChange={(e) => {
-              const v = e.target.value;
+          <SearchSelect value={franchiseeId ? `F:${franchiseeId}` : ownership} ariaLabel="الملكية" minWidth={170} allLabel="المملوكة والامتياز"
+            options={[
+              { value: 'OWNED', label: 'المملوكة فقط' },
+              { value: 'FRANCHISE', label: 'الامتياز فقط' },
+              ...franchiseOpts.map(([id, name]) => ({ value: `F:${id}`, label: `امتياز: ${name}`, group: 'شركات الامتياز' })),
+            ]}
+            onChange={(v) => {
               setBranchId('');
               if (v.startsWith('F:')) { setOwnership('FRANCHISE'); setFranchiseeId(v.slice(2)); } else { setOwnership(v); setFranchiseeId(''); }
-            }}>
-            <option value="">المملوكة والامتياز</option>
-            <option value="OWNED">المملوكة فقط</option>
-            <option value="FRANCHISE">الامتياز فقط</option>
-            {franchiseOpts.map(([id, name]) => <option key={id} value={`F:${id}`}>امتياز: {name}</option>)}
-          </select>
+            }} />
         )}
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label="الفرع">
-          <option value="">{scopeName ? `كل فروع النطاق (${branchOpts.length})` : 'كل الفروع'}</option>
-          {branchOpts.map((b) => <option key={b.id} value={b.id}>{b.code ? `${b.code} · ` : ''}{b.name}</option>)}
-        </select>
+        <BranchPicker branches={branchOpts} value={branchId} onChange={setBranchId} minWidth={180}
+          allLabel={scopeName ? `كل فروع النطاق (${branchOpts.length})` : 'كل الفروع'} />
         <span className="compare-note">مقارنة بـ {prevText}{cur?.dayStart && cur.dayStart !== '12:00 ص' ? ` · يوم العمل يبدأ ${cur.dayStart}` : ''}{loading ? ' · جارٍ التحميل…' : ''}</span>
       </div>
       <ErrorBox error={error} />

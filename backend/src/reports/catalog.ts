@@ -29,6 +29,8 @@ export interface ReportDef {
   /** الفلاتر التي تظهر في الواجهة */
   filters: string[];
   groupBy?: { key: string; label: string }[];
+  /** صلاحية إضافية فوق «عرض التقارير» (يكفي أيٌّ منها): بيانات حساسة كمستحقات الامتياز وحسابات الموردين */
+  perm?: string[];
   run: (c: Ctx) => Promise<Result>;
 }
 
@@ -199,10 +201,11 @@ async function compare(c: Ctx, by: string[]): Promise<Result> {
 
 // ───────────────────── الكتالوج ─────────────────────
 
-const G = {
-  summary: 'ملخص المبيعات', details: 'تفاصيل المبيعات', items: 'الأصناف والتصنيفات', pay: 'المدفوعات والكاشير',
+export const G = {
+  summary: 'ملخص المبيعات', details: 'تفاصيل المبيعات', items: 'الأصناف والتصنيفات', pay: 'المدفوعات وأيام العمل',
+  cashier: 'الكاشير والورديات',
   promo: 'العروض والخصومات', cost: 'التكلفة والربحية', compare: 'مقارنات المبيعات', customers: 'العملاء', close: 'الإقفال والمراجعة',
-  purchases: 'المشتريات والوارد',
+  purchases: 'المشتريات والوارد', suppliers: 'الموردون', zatca: 'الفوترة الإلكترونية', franchise: 'الامتياز',
 };
 
 export const REPORTS: ReportDef[] = [
@@ -364,12 +367,12 @@ export const REPORTS: ReportDef[] = [
     run: (c) => agg(c, { fact: 'line', dims: ['hour', ...wh(c), 'category'], measures: ['qty', 'net', 'vat', 'total'] }),
   },
   {
-    id: '17', group: G.items, title: 'مبيعات الأصناف للكاشير', desc: 'مبيعات الأصناف لكل كاشير: الكمية والسعر والضريبة والتكلفة.',
+    id: '17', group: G.cashier, title: 'مبيعات الأصناف للكاشير', desc: 'مبيعات الأصناف لكل كاشير: الكمية والسعر والضريبة والتكلفة.',
     filters: [...SCOPE, 'product', 'category', 'type', 'cashier', 'showWarehouse'],
     run: (c) => agg(c, { fact: 'line', dims: [...wh(c), 'cashier', 'category', 'productCode', 'product'], measures: ['qty', 'net', 'vat', 'total', 'cost'] }),
   },
   {
-    id: '18', group: G.items, title: 'فئات المبيعات حسب الكاشير', desc: 'مبيعات كل فئة لكل كاشير في كل متجر.',
+    id: '18', group: G.cashier, title: 'فئات المبيعات حسب الكاشير', desc: 'مبيعات كل فئة لكل كاشير في كل متجر.',
     filters: [...SCOPE, 'cashier', 'category', 'type'],
     run: (c) => agg(c, { fact: 'line', dims: ['branchCode', 'branch', 'category', 'cashier'], measures: ['qty', 'net', 'vat', 'total'] }),
   },
@@ -439,12 +442,12 @@ export const REPORTS: ReportDef[] = [
     run: (c) => agg(c, { fact: 'payment', dims: ['date', 'hour', ...wh(c), 'tenderCode', 'tender'], measures: ['count', 'amount'] }),
   },
   {
-    id: '27', group: G.pay, title: 'طرق الدفع حسب الكاشير', desc: 'المبيعات حسب طريقة الدفع لكل كاشير.',
+    id: '27', group: G.cashier, title: 'طرق الدفع حسب الكاشير', desc: 'المبيعات حسب طريقة الدفع لكل كاشير.',
     filters: [...SCOPE, 'cashier', 'tender', 'showWarehouse'],
     run: (c) => agg(c, { fact: 'payment', dims: ['date', ...wh(c), 'cashier', 'tenderCode', 'tender'], measures: ['count', 'amount'] }),
   },
   {
-    id: '28', group: G.pay, title: 'إجمالي مبيعات الكاشير', desc: 'لكل كاشير: قبل الضريبة والضريبة وبعد الضريبة.',
+    id: '28', group: G.cashier, title: 'إجمالي مبيعات الكاشير', desc: 'لكل كاشير: قبل الضريبة والضريبة وبعد الضريبة.',
     filters: [...SCOPE, 'cashier'],
     run: (c) => agg(c, { fact: 'order', dims: ['cashier'], measures: ['invoices', 'refunds', 'discount', 'net', 'vat', 'total', 'avg'], orderBy: 'total', desc: true }),
   },
@@ -478,17 +481,17 @@ export const REPORTS: ReportDef[] = [
     },
   },
   {
-    id: '30', group: G.pay, title: 'ورديات الكاشير', desc: 'كل وردية: من فتحها وأغلقها، والوقت، والمبيعات، والعهدة، والنقد المتوقع والمعدود.',
+    id: '30', group: G.cashier, title: 'ورديات الكاشير', desc: 'كل وردية: من فتحها وأغلقها، والوقت، والمبيعات، والعهدة، والنقد المتوقع والمعدود.',
     filters: [...SCOPE, 'cashier', 'shiftStatus'],
     run: (c) => shifts(c),
   },
   {
-    id: '31', group: G.pay, title: 'العجز والزيادة', desc: 'العجز أو الزيادة لكل وردية، مع قيمة المرتجع والملغي وتفاصيل كل طريقة دفع.',
+    id: '31', group: G.cashier, title: 'العجز والزيادة', desc: 'العجز أو الزيادة لكل وردية، مع قيمة المرتجع والملغي وتفاصيل كل طريقة دفع.',
     filters: [...SCOPE, 'cashier', 'showWarehouse'],
     run: (c) => shifts({ ...c, q: { ...c.q, shiftStatus: 'CLOSED' } }, true),
   },
   {
-    id: '32', group: G.pay, title: 'العهدة وحركات النقد', desc: 'العهدة الافتتاحية لكل وردية وكل إدخال أو إخراج نقد من الدرج (إيداع، مصروف نثري، فكة).',
+    id: '32', group: G.cashier, title: 'العهدة وحركات النقد', desc: 'العهدة الافتتاحية لكل وردية وكل إدخال أو إخراج نقد من الدرج (إيداع، مصروف نثري، فكة).',
     filters: [...SCOPE, 'cashier'],
     run: async (c) => {
       const f = c.f;
@@ -524,7 +527,7 @@ export const REPORTS: ReportDef[] = [
     run: (c) => discounts(c, ['date']),
   },
   {
-    id: '34', group: G.promo, title: 'الخصومات للموظف', desc: 'الخصومات لكل كاشير: عدد مرات الاستخدام وإجمالي الخصم.',
+    id: '34', group: G.cashier, title: 'الخصومات للموظف', desc: 'الخصومات لكل كاشير: عدد مرات الاستخدام وإجمالي الخصم.',
     filters: [...SCOPE, 'cashier', 'showWarehouse'],
     run: (c) => discounts(c, [...wh(c), 'cashier']),
   },
@@ -784,7 +787,7 @@ function purchaseQuery(f: F, cols: Prisma.Sql, tail: Prisma.Sql) {
   }
   return Prisma.sql`
     WITH m AS (
-      SELECT mv.id, mv."branchId", mv."itemId", mv."refId", mv.quantity AS q, mv.value AS v,
+      SELECT mv.id, mv."branchId", mv."itemId", mv."refId", mv."refType" AS rt, sup.id AS "supplierId", mv.quantity AS q, mv.value AS v,
         COALESCE(pp."businessDate", ((COALESCE(pi.date, pr.date, mv."createdAt") AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date) AS d,
         CASE mv."refType" WHEN 'PURCHASE_INVOICE' THEN 'فاتورة مورد' WHEN 'PO_RECEIPT' THEN 'أمر شراء'
           WHEN 'PURCHASE_RETURN' THEN 'مرتجع لمورد' WHEN 'SUPPLY' THEN 'توريد من المستودع' WHEN 'PETTY_PURCHASE' THEN 'مشتريات نقدية من الفرع' WHEN 'SUPPLY_CREDIT' THEN 'إشعار دائن توريد' ELSE mv."refType" END AS src,
@@ -896,5 +899,665 @@ async function customers(c: Ctx, points: boolean): Promise<Result> {
   return { columns, rows: out, totals: totalsOf(out, columns) };
 }
 
+// ═════════════════════ تقارير الكاشير والورديات ═════════════════════
+
+const branchCond = (f: F, colName: string) => (f.branchIds ? Prisma.sql`AND ${Prisma.raw(colName)} = ANY(${f.branchIds}::uuid[])` : Prisma.empty);
+const userCond = (f: F, colName: string) => (f.userId ? Prisma.sql`AND ${Prisma.raw(colName)} = ${f.userId}::uuid` : Prisma.empty);
+const ratio = (a: unknown, b: unknown) => (Number(b) ? Number(a ?? 0) / Number(b) : null);
+
+/** أداء كل كاشير: المبيعات ومتوسط الفاتورة والمبيعات في الساعة، والإلغاء والمرتجع والخصم والحذف من السلة، والعجز */
+async function cashierPerformance(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    WITH o AS (
+      SELECT o."userId",
+        COUNT(*) FILTER (WHERE o.status = 'PAID') AS invoices,
+        COALESCE(SUM(o.subtotal) FILTER (WHERE o.status = 'PAID'), 0) AS sales,
+        COUNT(*) FILTER (WHERE o.status = 'REFUNDED') AS "refundCount",
+        COALESCE(SUM(o.subtotal) FILTER (WHERE o.status = 'REFUNDED'), 0) AS refunds,
+        COUNT(*) FILTER (WHERE o.status = 'VOIDED') AS "voidCount",
+        COALESCE(SUM(o.total) FILTER (WHERE o.status = 'VOIDED'), 0) AS voided,
+        COUNT(*) FILTER (WHERE o.status = 'PAID' AND o.discount > 0) AS "discountCount",
+        COALESCE(SUM(o.discount) FILTER (WHERE o.status = 'PAID'), 0) AS discount
+      FROM "Order" o WHERE ${orderWhere({ ...f, includeRefunds: true, includeVoided: true })}
+      GROUP BY 1
+    ), s AS (
+      SELECT s."userId", COUNT(*) AS shifts,
+        SUM(EXTRACT(EPOCH FROM (COALESCE(s."closedAt", now()) - s."openedAt")) / 3600.0) AS hours,
+        SUM(s."closingCash" - s."expectedCash") AS diff,
+        SUM(LEAST(s."closingCash" - s."expectedCash", 0)) AS short
+      FROM "Shift" s JOIN "Branch" b ON b.id = s."branchId"
+      WHERE b."companyId" = ${f.companyId}::uuid AND s."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
+        ${branchCond(f, 's."branchId"')} ${userCond(f, 's."userId"')}
+      GROUP BY 1
+    ), r AS (
+      SELECT cr."userId", COUNT(*) AS removed, SUM(cr."unitPrice" * cr.quantity) AS "removedValue"
+      FROM "CartRemoval" cr
+      WHERE cr."companyId" = ${f.companyId}::uuid AND cr."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
+        ${branchCond(f, 'cr."branchId"')} ${userCond(f, 'cr."userId"')}
+      GROUP BY 1
+    )
+    SELECT u.code AS "cashierCode", u.name AS cashier, COALESCE(s.shifts, 0) AS shifts, COALESCE(s.hours, 0) AS hours,
+      COALESCE(o.invoices, 0) AS invoices, COALESCE(o.sales, 0) - COALESCE(o.refunds, 0) AS net, COALESCE(o.sales, 0) AS sales,
+      COALESCE(o."discountCount", 0) AS "discountCount", COALESCE(o.discount, 0) AS discount,
+      COALESCE(o."refundCount", 0) AS "refundCount", COALESCE(o.refunds, 0) AS refunds,
+      COALESCE(o."voidCount", 0) AS "voidCount", COALESCE(o.voided, 0) AS voided,
+      COALESCE(r.removed, 0) AS removed, COALESCE(r."removedValue", 0) AS "removedValue",
+      s.diff, COALESCE(s.short, 0) AS short
+    FROM "User" u
+    LEFT JOIN o ON o."userId" = u.id LEFT JOIN s ON s."userId" = u.id LEFT JOIN r ON r."userId" = u.id
+    WHERE u."companyId" = ${f.companyId}::uuid AND (o."userId" IS NOT NULL OR s."userId" IS NOT NULL OR r."userId" IS NOT NULL)
+    ORDER BY net DESC LIMIT ${LIMIT}`;
+  const columns: Col[] = [
+    col('cashierCode', 'الكود', 'text'), col('cashier', 'الكاشير', 'text'), col('shifts', 'الورديات', 'int', true), col('hours', 'ساعات العمل', 'qty', true),
+    col('invoices', 'الفواتير', 'int', true), col('net', 'صافي المبيعات', 'money', true), col('avg', 'متوسط الفاتورة', 'money'), col('perHour', 'المبيعات في الساعة', 'money'),
+    col('discountCount', 'فواتير بخصم', 'int', true), col('discount', 'الخصم', 'money', true), col('discountPct', 'نسبة الخصم', 'pct'),
+    col('refundCount', 'المرتجعات', 'int', true), col('refunds', 'قيمة المرتجع', 'money', true), col('refundPct', 'نسبة المرتجع', 'pct'),
+    col('voidCount', 'الإلغاءات', 'int', true), col('voided', 'قيمة الملغي', 'money', true),
+    col('removed', 'حذف من سلة غير مدفوعة', 'int', true), col('removedValue', 'قيمة المحذوف', 'money', true),
+    col('diff', 'صافي العجز/الزيادة', 'money', true), col('short', 'مجموع العجز', 'money', true),
+  ];
+  const out = normalize(rows.map((x) => ({
+    ...x, hours: Math.round(Number(x.hours ?? 0) * 10) / 10,
+    avg: ratio(x.net, x.invoices), perHour: ratio(x.net, x.hours),
+    discountPct: ratio(x.discount, Number(x.sales ?? 0) + Number(x.discount ?? 0)), refundPct: ratio(x.refunds, x.sales),
+  })), columns);
+  const t = totalsOf(out, columns);
+  return {
+    columns, rows: out, totals: t, truncated: rows.length >= LIMIT, chart: { x: 'cashier', y: 'net', kind: 'bar' },
+    kpis: [
+      { label: 'صافي المبيعات', value: t.net ?? 0, type: 'money' }, { label: 'الكاشيرية', value: out.length, type: 'int' },
+      { label: 'الإلغاءات', value: t.voidCount ?? 0, type: 'int' }, { label: 'مجموع العجز', value: t.short ?? 0, type: 'money' },
+    ],
+    note: 'الساعات من فتح الوردية لإغلاقها (المفتوحة حتى الآن). نسبة الخصم من المبيعات قبل الخصم، ونسبة المرتجع من المبيعات. «حذف من سلة غير مدفوعة» أصناف أُزيلت قبل الدفع.',
+  };
+}
+
+/** ملخص ورديات كل فرع: العدد والمفتوح والمتأخر في الإغلاق والعجز والزيادة */
+async function branchShifts(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    WITH s AS (
+      SELECT s.*, s."closingCash" - s."expectedCash" AS diff, EXTRACT(EPOCH FROM (s."closedAt" - s."openedAt")) / 3600.0 AS hrs
+      FROM "Shift" s JOIN "Branch" b ON b.id = s."branchId"
+      WHERE b."companyId" = ${f.companyId}::uuid AND s."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
+        ${branchCond(f, 's."branchId"')} ${userCond(f, 's."userId"')}
+    )
+    SELECT b.code AS "branchCode", b.name AS branch, COUNT(*) AS shifts, COUNT(DISTINCT s."userId") AS cashiers,
+      COUNT(*) FILTER (WHERE s."closedAt" IS NULL) AS open,
+      COUNT(*) FILTER (WHERE s."closedAt" IS NULL AND s."openedAt" < now() - interval '24 hours') AS stale,
+      COUNT(*) FILTER (WHERE s.hrs > 14) AS long,
+      AVG(s.hrs) AS "avgHours",
+      COUNT(*) FILTER (WHERE s.diff < 0) AS "shortCount", COALESCE(SUM(s.diff) FILTER (WHERE s.diff < 0), 0) AS short,
+      COUNT(*) FILTER (WHERE s.diff > 0) AS "overCount", COALESCE(SUM(s.diff) FILTER (WHERE s.diff > 0), 0) AS over,
+      COALESCE(SUM(s.diff), 0) AS diff, MIN(s.diff) AS "worst"
+    FROM s JOIN "Branch" b ON b.id = s."branchId"
+    GROUP BY b.id, b.code, b.name
+    ORDER BY short ASC, b.code LIMIT ${LIMIT}`;
+  const columns: Col[] = [
+    col('branchCode', 'رقم المتجر', 'text'), col('branch', 'المتجر', 'text'), col('shifts', 'الورديات', 'int', true), col('cashiers', 'الكاشيرية', 'int'),
+    col('open', 'مفتوحة الآن', 'int', true), col('stale', 'مفتوحة أكثر من 24 ساعة', 'int', true), col('long', 'أطول من 14 ساعة', 'int', true),
+    col('avgHours', 'متوسط مدة الوردية (ساعة)', 'qty'),
+    col('shortCount', 'ورديات بعجز', 'int', true), col('short', 'مجموع العجز', 'money', true),
+    col('overCount', 'ورديات بزيادة', 'int', true), col('over', 'مجموع الزيادة', 'money', true),
+    col('diff', 'الصافي', 'money', true), col('worst', 'أكبر عجز في وردية', 'money'),
+  ];
+  const out = normalize(rows.map((x) => ({ ...x, avgHours: x.avgHours == null ? null : Math.round(Number(x.avgHours) * 10) / 10 })), columns);
+  const t = totalsOf(out, columns);
+  return {
+    columns, rows: out, totals: t,
+    kpis: [
+      { label: 'الورديات', value: t.shifts ?? 0, type: 'int' }, { label: 'مفتوحة أكثر من 24 ساعة', value: t.stale ?? 0, type: 'int' },
+      { label: 'مجموع العجز', value: t.short ?? 0, type: 'money' }, { label: 'مجموع الزيادة', value: t.over ?? 0, type: 'money' },
+    ],
+    note: 'الفروع مرتبة بالأكبر عجزًا أولًا. «مفتوحة أكثر من 24 ساعة» ورديات نُسي إغلاقها فتبقى مبيعاتها خارج إقفال اليوم.',
+  };
+}
+
+/** كل فاتورة ملغاة وكل صنف حُذف من سلة غير مدفوعة: من ومتى وكم */
+async function voidsAndRemovals(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    SELECT * FROM (
+      SELECT COALESCE(o."voidedAt", o."createdAt") AS at, 'إلغاء فاتورة' AS kind, b.name AS branch, COALESCE(vu.name, u.name) AS cashier, d.name AS device,
+        COALESCE(o."invoiceNumber", o."orderNumber"::text) AS ref, NULL::text AS item, NULL::int AS qty, o.total AS amount, o."voidReason" AS reason
+      FROM "Order" o JOIN "Branch" b ON b.id = o."branchId" JOIN "User" u ON u.id = o."userId" LEFT JOIN "User" vu ON vu.id = o."voidedById"
+      LEFT JOIN "Device" d ON d.id = o."deviceId"
+      WHERE o."companyId" = ${f.companyId}::uuid AND o.status = 'VOIDED' AND o."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
+        ${branchCond(f, 'o."branchId"')} ${userCond(f, 'o."userId"')}
+      UNION ALL
+      SELECT cr."removedAt", 'حذف من سلة غير مدفوعة', b.name, u.name, d.name, NULL, cr.name, cr.quantity, cr."unitPrice" * cr.quantity, NULL
+      FROM "CartRemoval" cr JOIN "Branch" b ON b.id = cr."branchId" LEFT JOIN "User" u ON u.id = cr."userId" LEFT JOIN "Device" d ON d.id = cr."deviceId"
+      WHERE cr."companyId" = ${f.companyId}::uuid AND cr."businessDate" BETWEEN ${day(f.from)} AND ${day(f.to)}
+        ${branchCond(f, 'cr."branchId"')} ${userCond(f, 'cr."userId"')}
+    ) z ORDER BY at DESC LIMIT ${LIMIT + 1}`;
+  const columns: Col[] = [
+    col('at', 'الوقت', 'datetime'), col('kind', 'الحركة', 'text'), col('branch', 'المتجر', 'text'), col('cashier', 'الكاشير', 'text'), col('device', 'الجهاز', 'text'),
+    col('ref', 'الفاتورة', 'text'), col('item', 'الصنف', 'text'), col('qty', 'الكمية', 'int', true), col('amount', 'القيمة', 'money', true), col('reason', 'السبب', 'text'),
+  ];
+  const out = normalize(rows.slice(0, LIMIT), columns);
+  const voids = out.filter((x) => x.kind === 'إلغاء فاتورة');
+  return {
+    columns, rows: out, totals: totalsOf(out, columns), truncated: rows.length > LIMIT,
+    kpis: [
+      { label: 'فواتير ملغاة', value: voids.length, type: 'int' }, { label: 'قيمة الملغي', value: voids.reduce((s, x) => s + Number(x.amount ?? 0), 0), type: 'money' },
+      { label: 'أصناف حُذفت قبل الدفع', value: out.length - voids.length, type: 'int' },
+    ],
+    note: 'المرتجعات بعد الدفع في تقرير «المبيعات المرتجعة». لملخص كل كاشير راجع «أداء الكاشير».',
+  };
+}
+
+// ═════════════════════ الموردون ═════════════════════
+
+const supplierOnly = (c: Ctx) => Prisma.sql`AND m."supplierId" IS NOT NULL ${c.q.supplierId ? Prisma.sql`AND m."supplierId" = ${c.q.supplierId}::uuid` : Prisma.empty}`;
+
+/** ترتيب الموردين: إجمالي التوريد والمرتجع والصافي وحصة كل مورد */
+async function supplierRanking(c: Ctx): Promise<Result> {
+  const cols = Prisma.sql`m."supplierId", MAX(m.party) AS supplier,
+    COUNT(DISTINCT m."refId") FILTER (WHERE m.rt <> 'PURCHASE_RETURN') AS docs,
+    COUNT(DISTINCT m."itemId") AS items, COUNT(DISTINCT m."branchId") AS branches,
+    COALESCE(SUM(m.v) FILTER (WHERE m.rt <> 'PURCHASE_RETURN'), 0) AS purchases,
+    COALESCE(-SUM(m.v) FILTER (WHERE m.rt = 'PURCHASE_RETURN'), 0) AS returns,
+    SUM(m.v) AS net, MIN(m.d) AS first, MAX(m.d) AS last`;
+  const raw = await c.prisma.$queryRaw<Record<string, unknown>[]>(purchaseQuery(c.f, cols, Prisma.sql`${supplierOnly(c)} GROUP BY m."supplierId" ORDER BY net DESC LIMIT ${LIMIT}`));
+  const total = raw.reduce((s, x) => s + Number(x.net ?? 0), 0);
+  let cum = 0;
+  const columns: Col[] = [
+    col('rank', 'الترتيب', 'int'), col('supplier', 'المورد', 'text'), col('docs', 'المستندات', 'int', true), col('items', 'الأصناف', 'int'), col('branches', 'الفروع', 'int'),
+    col('purchases', 'التوريد', 'money', true), col('returns', 'المرتجع', 'money', true), col('net', 'الصافي قبل الضريبة', 'money', true),
+    col('share', 'الحصة', 'pct'), col('cumShare', 'الحصة التراكمية', 'pct'), col('returnPct', 'نسبة المرتجع', 'pct'), col('first', 'أول توريد', 'date'), col('last', 'آخر توريد', 'date'),
+  ];
+  const rows = normalize(raw.map((x, i) => {
+    cum += Number(x.net ?? 0);
+    return { ...x, rank: i + 1, share: total ? Number(x.net ?? 0) / total : 0, cumShare: total ? cum / total : 0, returnPct: ratio(x.returns, x.purchases) };
+  }), columns);
+  const top = rows[0];
+  return {
+    columns, rows, totals: totalsOf(rows, columns), chart: { x: 'supplier', y: 'net', kind: 'bar' },
+    kpis: [
+      { label: 'صافي التوريد', value: total, type: 'money' }, { label: 'عدد الموردين', value: rows.length, type: 'int' },
+      ...(top ? [{ label: `الأعلى: ${String(top.supplier)}`, value: Number(top.net ?? 0), type: 'money' as const }] : []),
+      ...(rows.length > 1 ? [{ label: `الأقل: ${String(rows[rows.length - 1].supplier)}`, value: Number(rows[rows.length - 1].net ?? 0), type: 'money' as const }] : []),
+    ],
+    note: 'من حركات المخزون المرحّلة لفواتير الموردين واستلام أوامر الشراء ومرتجعاتها وفروق أسعارها، قبل الضريبة. التوريد من المستودع ليس موردًا فلا يظهر هنا.',
+  };
+}
+
+/** حركة الموردين شهريًا أو سنويًا: مورد في كل صف وفترة في كل عمود */
+async function supplierTrend(c: Ctx): Promise<Result> {
+  const yearly = c.q.groupBy === 'year';
+  const per = yearly ? Prisma.sql`to_char(m.d, 'YYYY')` : Prisma.sql`to_char(m.d, 'YYYY-MM')`;
+  const cols = Prisma.sql`m."supplierId", MAX(m.party) AS supplier, ${per} AS per, SUM(m.v) AS net`;
+  const raw = await c.prisma.$queryRaw<{ supplierId: string; supplier: string; per: string; net: bigint | number }[]>(
+    purchaseQuery(c.f, cols, Prisma.sql`${supplierOnly(c)} GROUP BY m."supplierId", 3 LIMIT ${LIMIT * 4}`));
+  const pers = [...new Set(raw.map((r) => r.per))].sort();
+  const map = new Map<string, Record<string, unknown>>();
+  for (const r of raw) {
+    const row = map.get(r.supplierId) ?? { supplier: r.supplier, total: 0 };
+    row[`p_${r.per}`] = Number(r.net ?? 0);
+    row.total = Number(row.total) + Number(r.net ?? 0);
+    map.set(r.supplierId, row);
+  }
+  const rows = [...map.values()].sort((a, b) => Number(b.total) - Number(a.total)).map((r) => {
+    const vals = pers.map((p) => Number(r[`p_${p}`] ?? 0));
+    const active = vals.filter((v) => v !== 0).length;
+    return { ...r, avg: active ? Number(r.total) / active : 0 };
+  });
+  const columns: Col[] = [
+    col('supplier', 'المورد', 'text'), ...pers.map((p) => col(`p_${p}`, p, 'money', true)),
+    col('total', 'الإجمالي', 'money', true), col('avg', yearly ? 'متوسط السنة' : 'متوسط الشهر', 'money'),
+  ];
+  return { columns, rows, totals: totalsOf(rows, columns), note: 'الصافي قبل الضريبة بعد المرتجع. المتوسط على الفترات التي فيها توريد.' };
+}
+
+/** أسعار الموردين لكل صنف: أقل وأعلى ومتوسط وآخر سعر، والتغيّر، ومقارنة بأرخص مورد لنفس الصنف */
+async function supplierPrices(c: Ctx): Promise<Result> {
+  const cols = Prisma.sql`m."itemId", i.name AS item, m."supplierId", MAX(m.party) AS supplier,
+    COUNT(DISTINCT m."refId") FILTER (WHERE m.q > 0) AS docs,
+    SUM(m.q) / NULLIF(MAX(i."purchaseFactor"), 0) AS qty, ${P_UNIT} AS unit, SUM(m.v) AS value,
+    MIN(m.v / NULLIF(m.q, 0)) FILTER (WHERE m.q > 0 AND m.rt <> 'PURCHASE_RETURN') * MAX(i."purchaseFactor") AS "minCost",
+    MAX(m.v / NULLIF(m.q, 0)) FILTER (WHERE m.q > 0 AND m.rt <> 'PURCHASE_RETURN') * MAX(i."purchaseFactor") AS "maxCost",
+    (ARRAY_AGG(m.v / NULLIF(m.q, 0) ORDER BY m.d ASC, m.id) FILTER (WHERE m.q > 0 AND m.rt <> 'PURCHASE_RETURN'))[1] * MAX(i."purchaseFactor") AS "firstCost",
+    (ARRAY_AGG(m.v / NULLIF(m.q, 0) ORDER BY m.d DESC, m.id DESC) FILTER (WHERE m.q > 0 AND m.rt <> 'PURCHASE_RETURN'))[1] * MAX(i."purchaseFactor") AS "lastCost",
+    MAX(m.d) AS last`;
+  const raw = await c.prisma.$queryRaw<Record<string, unknown>[]>(
+    purchaseQuery(c.f, cols, Prisma.sql`${supplierOnly(c)} GROUP BY m."itemId", i.name, m."supplierId" ORDER BY i.name, value DESC LIMIT ${LIMIT}`));
+  const rows0: (Record<string, unknown> & { avgCost: number | null })[] = raw.map((x) => {
+    const q = Number(x.qty ?? 0);
+    return { ...x, qty: Math.round(q * 1000) / 1000, avgCost: q ? Number(x.value ?? 0) / q : null };
+  });
+  // أرخص متوسط لكل صنف بين موردينه
+  const best = new Map<string, number>();
+  for (const r of rows0) if (r.avgCost != null && r.avgCost > 0) best.set(String(r.itemId), Math.min(best.get(String(r.itemId)) ?? Infinity, r.avgCost));
+  const counts = new Map<string, number>();
+  for (const r of rows0) counts.set(String(r.itemId), (counts.get(String(r.itemId)) ?? 0) + 1);
+  const columns: Col[] = [
+    col('item', 'الصنف', 'text'), col('supplier', 'المورد', 'text'), col('docs', 'مرات التوريد', 'int'), col('qty', 'الكمية', 'qty'), col('unit', 'الوحدة', 'text'),
+    col('value', 'القيمة قبل الضريبة', 'money', true), col('avgCost', 'متوسط سعر الوحدة', 'money'), col('minCost', 'أقل سعر', 'money'), col('maxCost', 'أعلى سعر', 'money'),
+    col('firstCost', 'أول سعر في الفترة', 'money'), col('lastCost', 'آخر سعر', 'money'), col('change', 'تغيّر السعر', 'pct'),
+    col('suppliers', 'موردو الصنف', 'int'), col('vsBest', 'أغلى من أرخص مورد بـ', 'pct'), col('last', 'آخر توريد', 'date'),
+  ];
+  const rows = normalize(rows0.map((r) => {
+    const b = best.get(String(r.itemId));
+    const n = counts.get(String(r.itemId)) ?? 1;
+    return {
+      ...r, change: r.firstCost && r.lastCost ? Number(r.lastCost) / Number(r.firstCost) - 1 : null,
+      suppliers: n, vsBest: n > 1 && b && r.avgCost ? r.avgCost / b - 1 : null,
+    };
+  }), columns);
+  return {
+    columns, rows, totals: totalsOf(rows, columns), truncated: raw.length >= LIMIT,
+    note: 'الأسعار بوحدة الشراء وقبل الضريبة. «آخر سعر» من آخر استلام في الفترة، والمتوسط يشمل فروق سعر الفاتورة عن الاستلام. «أغلى من أرخص مورد» يظهر للأصناف التي لها أكثر من مورد.',
+  };
+}
+
+/** كشف حساب المورد للفترة: رصيد أول المدة، والفواتير والمرتجعات والدفعات، ورصيد آخر المدة */
+async function supplierStatement(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const sid = c.q.supplierId;
+  const bf = (col0: string) => (f.branchIds ? Prisma.sql`AND ${Prisma.raw(col0)} = ANY(${f.branchIds}::uuid[])` : Prisma.empty);
+  const from = day(f.from), to = day(f.to);
+  const docs = Prisma.sql`
+    SELECT pi."supplierId", ((pi.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date AS d, 'فاتورة' AS kind, pi.number, pi."supplierInvoiceNo" AS ref, 0 AS debit, pi.total AS credit
+      FROM "PurchaseInvoice" pi WHERE pi."companyId" = ${f.companyId}::uuid AND pi.status = 'POSTED' ${bf('pi."branchId"')}
+    UNION ALL
+    SELECT pr."supplierId", ((pr.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date, 'مرتجع', pr.number, pr.reason, pr.total, 0
+      FROM "PurchaseReturn" pr WHERE pr."companyId" = ${f.companyId}::uuid AND pr.status = 'POSTED' ${bf('pr."branchId"')}
+    ${f.branchIds ? Prisma.empty : Prisma.sql`UNION ALL
+    SELECT sp."supplierId", ((sp.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date, 'دفعة', sp.number, sp.reference, sp.amount, 0
+      FROM "SupplierPayment" sp WHERE sp."companyId" = ${f.companyId}::uuid`}`;
+  if (!sid) {
+    const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+      WITH t AS (${docs})
+      SELECT s.name AS supplier,
+        COALESCE(SUM(t.credit - t.debit) FILTER (WHERE t.d < ${from}), 0) AS opening,
+        COALESCE(SUM(t.credit) FILTER (WHERE t.d BETWEEN ${from} AND ${to} AND t.kind = 'فاتورة'), 0) AS invoices,
+        COALESCE(SUM(t.debit) FILTER (WHERE t.d BETWEEN ${from} AND ${to} AND t.kind = 'مرتجع'), 0) AS returns,
+        COALESCE(SUM(t.debit) FILTER (WHERE t.d BETWEEN ${from} AND ${to} AND t.kind = 'دفعة'), 0) AS payments,
+        COALESCE(SUM(t.credit - t.debit) FILTER (WHERE t.d <= ${to}), 0) AS closing
+      FROM "Supplier" s JOIN t ON t."supplierId" = s.id
+      WHERE s."companyId" = ${f.companyId}::uuid
+      GROUP BY s.id, s.name HAVING COUNT(*) FILTER (WHERE t.d <= ${to}) > 0
+      ORDER BY closing DESC`;
+    const columns: Col[] = [
+      col('supplier', 'المورد', 'text'), col('opening', 'رصيد أول المدة', 'money', true), col('invoices', 'فواتير الفترة', 'money', true),
+      col('returns', 'مرتجعات الفترة', 'money', true), col('payments', 'دفعات الفترة', 'money', true), col('closing', 'رصيد آخر المدة', 'money', true),
+    ];
+    const out = normalize(rows, columns);
+    return {
+      columns, rows: out, totals: totalsOf(out, columns),
+      note: `المبالغ شاملة الضريبة؛ الرصيد الموجب مستحق للمورد. اختر موردًا لعرض كشف حسابه سطرًا بسطر.${f.branchIds ? ' مع تحديد فروع تظهر فواتيرها ومرتجعاتها فقط، فالدفعات على مستوى المنشأة لا تُنسب لفرع.' : ''}`,
+    };
+  }
+  const [open] = await c.prisma.$queryRaw<{ b: bigint | null }[]>`WITH t AS (${docs}) SELECT SUM(credit - debit) AS b FROM t WHERE "supplierId" = ${sid}::uuid AND d < ${from}`;
+  const lines = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    WITH t AS (${docs}) SELECT d AS date, kind, number, ref, debit, credit FROM t
+    WHERE "supplierId" = ${sid}::uuid AND d BETWEEN ${from} AND ${to} ORDER BY d, kind, number LIMIT ${LIMIT}`;
+  let bal = Number(open?.b ?? 0);
+  const rows = [
+    { date: null, kind: 'رصيد أول المدة', number: null, ref: null, debit: null, credit: null, balance: bal },
+    ...lines.map((l) => ({ ...l, balance: (bal += Number(l.credit ?? 0) - Number(l.debit ?? 0)) })),
+  ];
+  const columns: Col[] = [
+    col('date', 'التاريخ', 'date'), col('kind', 'البيان', 'text'), col('number', 'المستند', 'text'), col('ref', 'المرجع', 'text'),
+    col('debit', 'مدين (مرتجع/دفعة)', 'money', true), col('credit', 'دائن (فاتورة)', 'money', true), col('balance', 'الرصيد', 'money'),
+  ];
+  const out = normalize(rows, columns);
+  return {
+    columns, rows: out, totals: totalsOf(out, columns),
+    kpis: [{ label: 'رصيد أول المدة', value: Number(open?.b ?? 0), type: 'money' }, { label: 'رصيد آخر المدة', value: bal, type: 'money' }],
+    note: 'المبالغ شاملة الضريبة؛ الرصيد الموجب مستحق للمورد.',
+  };
+}
+
+// ═════════════════════ الفوترة الإلكترونية ═════════════════════
+
+/** حالة المستندات الإلكترونية لكل فرع (أو جهاز) في الفترة، مع الأجهزة غير المربوطة والشهادات القريبة من الانتهاء */
+async function zatcaByBranch(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const byDevice = c.q.groupBy === 'device';
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    WITH z AS (
+      SELECT z."branchId", z."deviceId", z.status, z.type, z."issuedAt"
+      FROM "ZatcaDocument" z
+      WHERE z."companyId" = ${f.companyId}::uuid
+        AND ((z."issuedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date BETWEEN ${day(f.from)} AND ${day(f.to)}
+        ${branchCond(f, 'z."branchId"')}
+    ), dv AS (
+      SELECT d."branchId", ${byDevice ? Prisma.sql`d.id` : Prisma.sql`NULL::uuid`} AS "deviceId",
+        COUNT(*) FILTER (WHERE d."zatcaStatus" <> 'ACTIVE') AS unlinked,
+        COUNT(*) FILTER (WHERE d."zatcaStatus" = 'ACTIVE' AND d."zatcaCsidExpires" < now() + interval '30 days') AS expiring
+      FROM "Device" d JOIN "Branch" b ON b.id = d."branchId"
+      WHERE b."companyId" = ${f.companyId}::uuid AND d.type = 'CASHIER' AND d."apiTokenHash" IS NOT NULL ${branchCond(f, 'd."branchId"')}
+      GROUP BY 1, 2
+    ), agg AS (
+      SELECT z."branchId", ${byDevice ? Prisma.sql`z."deviceId"` : Prisma.sql`NULL::uuid`} AS "deviceId",
+        COUNT(*) AS docs, COUNT(*) FILTER (WHERE z.type = 'INVOICE') AS invoices, COUNT(*) FILTER (WHERE z.type = 'CREDIT_NOTE') AS credits,
+        COUNT(*) FILTER (WHERE z.status = 'REPORTED') AS reported, COUNT(*) FILTER (WHERE z.status = 'WARNING') AS warning,
+        COUNT(*) FILTER (WHERE z.status = 'PENDING') AS pending, COUNT(*) FILTER (WHERE z.status = 'REJECTED') AS rejected,
+        COUNT(*) FILTER (WHERE z.status = 'FAILED') AS failed, MIN(z."issuedAt") FILTER (WHERE z.status = 'PENDING') AS "oldestPending"
+      FROM z GROUP BY 1, 2
+    )
+    SELECT b.code AS "branchCode", b.name AS branch, d.name AS device,
+      COALESCE(a.docs, 0) AS docs, COALESCE(a.invoices, 0) AS invoices, COALESCE(a.credits, 0) AS credits,
+      COALESCE(a.reported, 0) AS reported, COALESCE(a.warning, 0) AS warning, COALESCE(a.pending, 0) AS pending,
+      COALESCE(a.rejected, 0) AS rejected, COALESCE(a.failed, 0) AS failed, a."oldestPending",
+      COALESCE(dv.unlinked, 0) AS unlinked, COALESCE(dv.expiring, 0) AS expiring
+    FROM agg a FULL JOIN dv ON dv."branchId" = a."branchId" AND dv."deviceId" IS NOT DISTINCT FROM a."deviceId"
+    JOIN "Branch" b ON b.id = COALESCE(a."branchId", dv."branchId")
+    LEFT JOIN "Device" d ON d.id = COALESCE(a."deviceId", dv."deviceId")
+    ORDER BY (COALESCE(a.rejected, 0) + COALESCE(a.failed, 0) + COALESCE(dv.unlinked, 0)) DESC, COALESCE(a.pending, 0) DESC, b.code LIMIT ${LIMIT}`;
+  const columns: Col[] = [
+    col('branchCode', 'رقم المتجر', 'text'), col('branch', 'المتجر', 'text'), ...(byDevice ? [col('device', 'الجهاز', 'text')] : []),
+    col('docs', 'المستندات', 'int', true), col('invoices', 'فواتير', 'int', true), col('credits', 'إشعارات دائنة', 'int', true),
+    col('reported', 'مقبولة', 'int', true), col('warning', 'مقبولة بتحذير', 'int', true), col('pending', 'بانتظار الإرسال', 'int', true),
+    col('rejected', 'مرفوضة', 'int', true), col('failed', 'فشل الإرسال', 'int', true), col('acceptPct', 'نسبة القبول', 'pct'),
+    col('oldestPending', 'أقدم معلّق', 'datetime'), col('unlinked', 'أجهزة غير مربوطة', 'int', true), col('expiring', 'شهادات تنتهي خلال 30 يومًا', 'int', true),
+  ];
+  const out = normalize(rows.map((x) => ({ ...x, acceptPct: ratio(Number(x.reported ?? 0) + Number(x.warning ?? 0), x.docs) })), columns);
+  const t = totalsOf(out, columns);
+  return {
+    columns, rows: out, totals: t,
+    kpis: [
+      { label: 'المستندات', value: t.docs ?? 0, type: 'int' }, { label: 'بانتظار الإرسال', value: t.pending ?? 0, type: 'int' },
+      { label: 'مرفوضة / فشل', value: (t.rejected ?? 0) + (t.failed ?? 0), type: 'int' }, { label: 'أجهزة غير مربوطة', value: t.unlinked ?? 0, type: 'int' },
+    ],
+    note: 'مستندات أجهزة الكاشير (الفواتير المبسطة وإشعاراتها) بتاريخ إصدارها. الفروع ذات المشكلات أولًا. فواتير التوريد لشركات الامتياز تظهر في صفحة الفوترة الإلكترونية.',
+  };
+}
+
+/** المستندات المرفوضة والفاشلة والمعلّقة: الرقم والفرع والجهاز وسبب الرفض */
+async function zatcaProblems(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const st = ['REJECTED', 'FAILED', 'PENDING', 'WARNING'].includes(c.q.zatcaStatus ?? '') ? [c.q.zatcaStatus!] : ['REJECTED', 'FAILED'];
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    SELECT z."issuedAt", z.number, CASE z.type WHEN 'INVOICE' THEN 'فاتورة' ELSE 'إشعار دائن' END AS type,
+      CASE z.status WHEN 'REJECTED' THEN 'مرفوضة' WHEN 'FAILED' THEN 'فشل الإرسال' WHEN 'PENDING' THEN 'بانتظار الإرسال' WHEN 'WARNING' THEN 'مقبولة بتحذير' ELSE z.status::text END AS status,
+      b.name AS branch, d.name AS device, z.total, z.attempts,
+      COALESCE(z."lastError", (SELECT string_agg(e, ' · ') FROM jsonb_array_elements_text(COALESCE(z.response->'errors', z.response->'warnings', '[]'::jsonb)) e)) AS error
+    FROM "ZatcaDocument" z JOIN "Branch" b ON b.id = z."branchId" LEFT JOIN "Device" d ON d.id = z."deviceId"
+    WHERE z."companyId" = ${f.companyId}::uuid AND z.status::text = ANY(${st})
+      AND ((z."issuedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date BETWEEN ${day(f.from)} AND ${day(f.to)}
+      ${branchCond(f, 'z."branchId"')}
+    ORDER BY z."issuedAt" DESC LIMIT ${LIMIT + 1}`;
+  const columns: Col[] = [
+    col('issuedAt', 'الإصدار', 'datetime'), col('number', 'الرقم', 'text'), col('type', 'النوع', 'text'), col('status', 'الحالة', 'text'),
+    col('branch', 'المتجر', 'text'), col('device', 'الجهاز', 'text'), col('total', 'الإجمالي', 'money', true), col('attempts', 'المحاولات', 'int'), col('error', 'السبب', 'text'),
+  ];
+  const out = normalize(rows.slice(0, LIMIT), columns);
+  return { columns, rows: out, totals: totalsOf(out, columns), truncated: rows.length > LIMIT, note: 'لإعادة إرسال مستند افتح صفحة الفوترة الإلكترونية. الافتراضي: المرفوضة والفاشلة.' };
+}
+
+// ═════════════════════ الامتياز ═════════════════════
+
+/** شركات الامتياز ضمن نطاق الفلتر (المنطقة/الملكية/شركة امتياز/فرع) */
+const franchiseScope = (f: F, colName: string) => (f.branchIds
+  ? Prisma.sql`AND ${Prisma.raw(colName)} IN (SELECT DISTINCT bo."franchiseeId" FROM "BranchOwnership" bo WHERE bo."branchId" = ANY(${f.branchIds}::uuid[]) AND bo."franchiseeId" IS NOT NULL
+      UNION SELECT DISTINCT b."franchiseeId" FROM "Branch" b WHERE b.id = ANY(${f.branchIds}::uuid[]) AND b."franchiseeId" IS NOT NULL)`
+  : Prisma.empty);
+
+/** كشوف المستحقات الصادرة لفترة: لكل كشف أو مجمّعة لكل شركة امتياز */
+async function franchiseIssued(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const byCo = c.q.groupBy === 'franchisee';
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    SELECT fr.code, fr.name AS franchisee, fs.number, fs.period, fs."periodStart", fs."periodEnd", fs."issuedAt", fs."sapInvoiceNo" AS sap,
+      fs."netSales", fs.royalty, fs.marketing, fs.vat, fs.total, jsonb_array_length(COALESCE(fs.snapshot->'branches', '[]'::jsonb)) AS branches
+    FROM "FranchiseStatement" fs JOIN "Franchisee" fr ON fr.id = fs."franchiseeId"
+    WHERE fs."companyId" = ${f.companyId}::uuid AND fs."voidedAt" IS NULL
+      AND fs."periodStart" <= ${day(f.to)} AND fs."periodEnd" >= ${day(f.from)}
+      ${franchiseScope(f, 'fs."franchiseeId"')}
+    ORDER BY fs."periodStart" DESC, fr.code LIMIT ${LIMIT}`;
+  if (byCo) {
+    const m = new Map<string, Record<string, unknown>>();
+    for (const r of rows) {
+      const k = String(r.code);
+      const x = m.get(k) ?? { code: r.code, franchisee: r.franchisee, statements: 0, netSales: 0, royalty: 0, marketing: 0, vat: 0, total: 0, sapMissing: 0 };
+      x.statements = Number(x.statements) + 1;
+      for (const key of ['netSales', 'royalty', 'marketing', 'vat', 'total']) x[key] = Number(x[key]) + Number(r[key] ?? 0);
+      if (!r.sap) x.sapMissing = Number(x.sapMissing) + 1;
+      m.set(k, x);
+    }
+    const columns: Col[] = [
+      col('code', 'الكود', 'text'), col('franchisee', 'شركة الامتياز', 'text'), col('statements', 'الكشوف', 'int', true),
+      col('netSales', 'صافي المبيعات', 'money', true), col('royalty', 'الإتاوة', 'money', true), col('marketing', 'الدعاية والإعلان', 'money', true),
+      col('vat', 'الضريبة', 'money', true), col('total', 'المستحق', 'money', true), col('sapMissing', 'بلا فاتورة SAP', 'int', true),
+    ];
+    const out = normalize([...m.values()].sort((a, b) => Number(b.total) - Number(a.total)), columns);
+    return { columns, rows: out, totals: totalsOf(out, columns), chart: { x: 'franchisee', y: 'total', kind: 'bar' }, note: 'من الكشوف الصادرة غير الملغاة التي تقع فترتها ضمن المدة المختارة.' };
+  }
+  const columns: Col[] = [
+    col('code', 'الكود', 'text'), col('franchisee', 'شركة الامتياز', 'text'), col('number', 'رقم الكشف', 'text'), col('period', 'الفترة', 'text'),
+    col('issuedAt', 'تاريخ الإصدار', 'datetime'), col('branches', 'الفروع', 'int'), col('netSales', 'صافي المبيعات', 'money', true),
+    col('royalty', 'الإتاوة', 'money', true), col('marketing', 'الدعاية والإعلان', 'money', true), col('vat', 'الضريبة', 'money', true),
+    col('total', 'المستحق', 'money', true), col('sap', 'فاتورة SAP', 'text'),
+  ];
+  const out = normalize(rows, columns);
+  return { columns, rows: out, totals: totalsOf(out, columns), note: 'الكشوف الصادرة غير الملغاة التي تقع فترتها ضمن المدة المختارة. الفترات غير الصادرة تظهر في صفحة مستحقات الامتياز.' };
+}
+
+/** مبيعات فروع الامتياز لأي مدة مع الإتاوة التقديرية بنسبة كل شركة */
+async function franchiseSalesRoyalty(c: Ctx): Promise<Result> {
+  const g = c.q.groupBy ?? '';
+  const dims = g === 'branch' ? ['tenant', 'branchCode', 'branch'] : g === 'month' ? ['tenant', 'date'] : ['tenant'];
+  const r = await agg(c, { fact: 'order', dims, measures: ['invoices', 'net'] });
+  const frs = await c.prisma.franchisee.findMany({ where: { companyId: c.f.companyId }, select: { code: true, name: true, royaltyBp: true, marketingBp: true } });
+  const byName = new Map(frs.map((x) => [x.name, x]));
+  let rows = r.rows.filter((x) => byName.has(String(x.tenant)));
+  if (g === 'month') {
+    const m = new Map<string, Record<string, unknown>>();
+    for (const x of rows) {
+      const month = String(x.date).slice(0, 7);
+      const k = `${x.tenant}|${month}`;
+      const y = m.get(k) ?? { tenant: x.tenant, month, invoices: 0, net: 0 };
+      y.invoices = Number(y.invoices) + Number(x.invoices ?? 0);
+      y.net = Number(y.net) + Number(x.net ?? 0);
+      m.set(k, y);
+    }
+    rows = [...m.values()].sort((a, b) => String(a.tenant).localeCompare(String(b.tenant), 'ar') || String(a.month).localeCompare(String(b.month)));
+  }
+  const columns: Col[] = [
+    col('code', 'الكود', 'text'), col('tenant', 'شركة الامتياز', 'text'),
+    ...(g === 'branch' ? [col('branchCode', 'رقم المتجر', 'text'), col('branch', 'المتجر', 'text')] : g === 'month' ? [col('month', 'الشهر', 'text')] : []),
+    col('invoices', 'الفواتير', 'int', true), col('net', 'صافي المبيعات قبل الضريبة', 'money', true),
+    col('royaltyPct', 'نسبة الإتاوة', 'pct'), col('royalty', 'الإتاوة التقديرية', 'money', true), col('marketingPct', 'نسبة الدعاية', 'pct'),
+    col('marketingMax', 'الدعاية إن بلغ الحد', 'money', true),
+  ];
+  const out = normalize(rows.map((x) => {
+    const fr = byName.get(String(x.tenant))!;
+    const net = Math.max(Number(x.net ?? 0), 0);
+    return {
+      ...x, code: fr.code, royaltyPct: fr.royaltyBp / 10000, royalty: Math.round((net * fr.royaltyBp) / 10000),
+      marketingPct: fr.marketingBp / 10000, marketingMax: Math.round((net * fr.marketingBp) / 10000),
+    };
+  }), columns);
+  const t = totalsOf(out, columns);
+  return {
+    columns, rows: out, totals: t, chart: g ? undefined : { x: 'tenant', y: 'net', kind: 'bar' },
+    kpis: [{ label: 'صافي مبيعات فروع الامتياز', value: t.net ?? 0, type: 'money' }, { label: 'الإتاوة التقديرية', value: t.royalty ?? 0, type: 'money' }],
+    note: 'لأي مدة تختارها، بنسب شركة الامتياز الحالية. الإتاوة تقديرية؛ والدعاية تُستحق فقط للفرع الذي بلغ حد فترة الكشف (شهر أو ربع)، فالعمود الأخير حدّها الأعلى. المستحق المعتمد في الكشوف الصادرة.',
+  };
+}
+
+export const EXTRA_REPORTS: ReportDef[] = [
+  {
+    id: '50', group: G.cashier, title: 'أداء الكاشير',
+    desc: 'لكل كاشير: الورديات والساعات، والمبيعات ومتوسط الفاتورة والمبيعات في الساعة، والخصم والمرتجع والإلغاء والحذف من السلة ونسبها، والعجز.',
+    filters: [...SCOPE, 'cashier'], run: cashierPerformance,
+  },
+  {
+    id: '51', group: G.cashier, title: 'ملخص ورديات الفروع',
+    desc: 'لكل فرع: عدد الورديات والكاشيرية، والمفتوح منها وما نُسي إغلاقه، ومتوسط المدة، وعدد ومجموع العجز والزيادة.',
+    filters: [...SCOPE, 'cashier'], run: branchShifts,
+  },
+  {
+    id: '52', group: G.cashier, title: 'الإلغاءات والحذف من السلة',
+    desc: 'كل فاتورة ملغاة بسببها، وكل صنف حُذف من سلة قبل الدفع: الوقت والفرع والكاشير والجهاز والقيمة.',
+    filters: [...SCOPE, 'cashier'], run: voidsAndRemovals,
+  },
+  {
+    id: '53', group: G.suppliers, perm: ['inventory.suppliers', 'inventory.payments', 'inventory.reports', 'inventory.purchases'],  title: 'ترتيب الموردين',
+    desc: 'كل مورد: التوريد والمرتجع والصافي وعدد المستندات والأصناف والفروع، وحصته من الإجمالي والحصة التراكمية؛ الأعلى والأقل.',
+    filters: [...SCOPE, 'supplier'], run: supplierRanking,
+  },
+  {
+    id: '54', group: G.suppliers, perm: ['inventory.suppliers', 'inventory.payments', 'inventory.reports', 'inventory.purchases'],  title: 'توريدات الموردين شهريًا وسنويًا',
+    desc: 'صافي توريد كل مورد في كل شهر (أو سنة) في أعمدة، مع الإجمالي والمتوسط.',
+    filters: [...SCOPE, 'supplier', 'groupBy'],
+    groupBy: [{ key: 'month', label: 'شهريًا' }, { key: 'year', label: 'سنويًا' }],
+    run: supplierTrend,
+  },
+  {
+    id: '55', group: G.suppliers, perm: ['inventory.suppliers', 'inventory.payments', 'inventory.reports', 'inventory.purchases'],  title: 'أسعار الموردين للأصناف',
+    desc: 'لكل صنف ومورد: الكمية والقيمة ومتوسط وأقل وأعلى وآخر سعر، وتغيّر السعر خلال الفترة، ومقارنة بأرخص مورد لنفس الصنف.',
+    filters: [...SCOPE, 'supplier', 'product'], run: supplierPrices,
+  },
+  {
+    id: '56', group: G.suppliers, perm: ['inventory.suppliers', 'inventory.payments'],  title: 'كشف حساب المورد',
+    desc: 'بلا مورد: رصيد كل مورد أول المدة وفواتيره ومرتجعاته ودفعاته ورصيده آخرها. مع اختيار مورد: كشف حسابه سطرًا بسطر برصيد جارٍ.',
+    filters: [...SCOPE, 'supplier'], run: supplierStatement,
+  },
+  {
+    id: '58', group: G.zatca, perm: ['zatca.view', 'zatca.manage'],  title: 'حالة الفوترة الإلكترونية حسب الفرع',
+    desc: 'لكل فرع (أو جهاز): المستندات المقبولة والمعلّقة والمرفوضة ونسبة القبول وأقدم معلّق، والأجهزة غير المربوطة والشهادات القريبة من الانتهاء.',
+    filters: [...SCOPE, 'groupBy'],
+    groupBy: [{ key: '', label: 'حسب الفرع' }, { key: 'device', label: 'حسب الجهاز' }],
+    run: zatcaByBranch,
+  },
+  {
+    id: '59', group: G.zatca, perm: ['zatca.view', 'zatca.manage'],  title: 'المستندات المرفوضة والمعلّقة',
+    desc: 'كل مستند مرفوض أو فشل إرساله (أو معلّق أو بتحذير): الرقم والفرع والجهاز والمحاولات وسبب الهيئة.',
+    filters: [...SCOPE, 'zatcaStatus'], run: zatcaProblems,
+  },
+  {
+    id: '60', group: G.franchise, perm: ['franchise.fees'],  title: 'كشوف مستحقات الامتياز الصادرة',
+    desc: 'الكشوف الصادرة لأي مدة (مثل سنة): صافي المبيعات والإتاوة والدعاية والضريبة والمستحق ورقم SAP، لكل كشف أو مجمّعة لكل شركة.',
+    filters: [...SCOPE, 'groupBy'],
+    groupBy: [{ key: '', label: 'كل كشف' }, { key: 'franchisee', label: 'مجمّعة لكل شركة امتياز' }],
+    run: franchiseIssued,
+  },
+  {
+    id: '61', group: G.franchise, perm: ['franchise.fees'],  title: 'مبيعات الامتياز والإتاوة التقديرية',
+    desc: 'صافي مبيعات فروع كل شركة امتياز لأي مدة، مع الإتاوة التقديرية بنسبتها، حسب الشركة أو الفرع أو الشهر.',
+    filters: [...SCOPE, 'groupBy'],
+    groupBy: [{ key: '', label: 'حسب شركة الامتياز' }, { key: 'branch', label: 'حسب الفرع' }, { key: 'month', label: 'حسب الشهر' }],
+    run: franchiseSalesRoyalty,
+  },
+];
+REPORTS.push(...EXTRA_REPORTS);
+
+// ═════════════════════ المرفوض والناقص عند الاستلام ═════════════════════
+
+/**
+ * كل سطر استُلم بأقل (أو بغير) الكمية: من المستودع (طلبات التوريد) ومن المورد (أوامر الشراء)،
+ * بسببه من قائمة الأسباب في الإعدادات. القيمة: نصيب الكمية الناقصة من قيمة السطر (تكلفة المصروف، أو سعر الامتياز، أو سعر الأمر).
+ */
+function receiptGapQuery(c: Ctx) {
+  const f = c.f;
+  const parts: Prisma.Sql[] = [Prisma.sql`g.d BETWEEN ${day(f.from)} AND ${day(f.to)}`];
+  if (f.branchIds) parts.push(Prisma.sql`g."branchId" = ANY(${f.branchIds}::uuid[])`);
+  if (c.q.reasonCode) parts.push(Prisma.sql`g.code = ${c.q.reasonCode}`);
+  if (c.q.supplierId) parts.push(Prisma.sql`g."supplierId" = ${c.q.supplierId}::uuid`);
+  if (f.product) parts.push(Prisma.sql`(i.name ILIKE ${`%${f.product}%`} OR i.sku ILIKE ${`%${f.product}%`})`);
+  return Prisma.sql`
+    WITH g AS (
+      SELECT r."branchId", l."itemId", ((r."receivedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date AS d, r."receivedAt" AS at,
+        'من المستودع' AS src, r.number AS doc, 'المستودع: ' || sb.name AS party, NULL::uuid AS "supplierId",
+        l."issuedQty" AS expected, l."receivedQty" AS received, l."issuedQty" - l."receivedQty" AS short,
+        ROUND((l."issuedQty" - l."receivedQty") / NULLIF(l."issuedQty", 0) * CASE WHEN r."franchiseeId" IS NOT NULL THEN l."lineAmount" ELSE l."issuedValue" END) AS value,
+        COALESCE(l."shortReasonCode", 'OTHER') AS code, l."shortReason" AS note
+      FROM "SupplyRequestLine" l JOIN "SupplyRequest" r ON r.id = l."requestId" JOIN "Branch" sb ON sb.id = r."sourceId"
+      WHERE r."companyId" = ${f.companyId}::uuid AND r."receivedAt" IS NOT NULL AND l."receivedQty" < l."issuedQty"
+      UNION ALL
+      SELECT l."branchId", l."itemId", ((l."receivedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date, l."receivedAt",
+        'من المورّد', po.number, s.name, po."supplierId",
+        l.quantity, l."receivedQty", l.quantity - l."receivedQty",
+        ROUND((l.quantity - l."receivedQty") * l."unitPrice"),
+        COALESCE(l."shortReasonCode", 'OTHER'), l."shortReason"
+      FROM "PurchaseOrderLine" l JOIN "PurchaseOrder" po ON po.id = l."orderId" JOIN "Supplier" s ON s.id = po."supplierId"
+      WHERE po."companyId" = ${f.companyId}::uuid AND l."receivedAt" IS NOT NULL AND l."receivedQty" IS NOT NULL AND l."receivedQty" <> l.quantity
+    )
+    SELECT g.*, b.name AS branch, b.code AS "branchCode", i.name AS item, COALESCE(NULLIF(i."purchaseUnit", ''), i."baseUnit") AS unit,
+      COALESCE(NULLIF(i."purchaseFactor", 0), 1) AS factor, COALESCE(rc.label, g.note, 'بدون سبب') AS reason
+    FROM g JOIN "Branch" b ON b.id = g."branchId" JOIN "InventoryItem" i ON i.id = g."itemId"
+    LEFT JOIN "ReasonCode" rc ON rc."companyId" = ${f.companyId}::uuid AND rc.kind = 'RECEIPT_SHORT' AND rc.code = g.code
+    WHERE ${Prisma.join(parts, ' AND ')}`;
+}
+
+async function receiptGaps(c: Ctx): Promise<Result> {
+  const g = c.q.groupBy || 'reason';
+  const raw = await c.prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${receiptGapQuery(c)} ORDER BY g.at DESC LIMIT ${LIMIT * 4}`);
+  // الكميات بوحدة الشراء إن وُجدت؛ الزيادة (وصل أكثر من المطلوب من المورد) تظهر بالسالب
+  type GapRow = Record<string, unknown> & { short: number; value: number; doc?: unknown };
+  const rows0: GapRow[] = raw.map((x) => {
+    const fct = Number(x.factor ?? 1) || 1;
+    return {
+      ...x, expected: Number(x.expected ?? 0) / fct, received: Number(x.received ?? 0) / fct, short: Number(x.short ?? 0) / fct,
+      value: Number(x.value ?? 0), month: String(x.d instanceof Date ? x.d.toISOString() : x.d).slice(0, 7),
+    };
+  });
+  if (g === 'detail') {
+    const columns: Col[] = [
+      col('d', 'التاريخ', 'date'), col('src', 'المصدر', 'text'), col('doc', 'المستند', 'text'), col('party', 'المورد / المستودع', 'text'),
+      col('branch', 'الفرع', 'text'), col('item', 'الصنف', 'text'), col('unit', 'الوحدة', 'text'), col('expected', 'المطلوب/المصروف', 'qty'),
+      col('received', 'المستلم', 'qty'), col('short', 'الناقص/المرفوض', 'qty', true), col('value', 'القيمة', 'money', true),
+      col('reason', 'السبب', 'text'), col('note', 'ملاحظة المستلم', 'text'),
+    ];
+    const out = normalize(rows0.slice(0, LIMIT), columns);
+    return { columns, rows: out, totals: totalsOf(out, columns), truncated: rows0.length > LIMIT };
+  }
+  const keyCols: Record<string, Col[]> = {
+    reason: [col('reason', 'السبب', 'text')],
+    party: [col('party', 'المورد / المستودع', 'text')],
+    item: [col('item', 'الصنف', 'text'), col('unit', 'الوحدة', 'text')],
+    branch: [col('branchCode', 'رقم المتجر', 'text'), col('branch', 'الفرع', 'text')],
+    month: [col('month', 'الشهر', 'text')],
+    'party,reason': [col('party', 'المورد / المستودع', 'text'), col('reason', 'السبب', 'text')],
+    'item,reason': [col('item', 'الصنف', 'text'), col('unit', 'الوحدة', 'text'), col('reason', 'السبب', 'text')],
+  };
+  const kc = keyCols[g] ?? keyCols.reason;
+  const m = new Map<string, Record<string, unknown>>();
+  for (const r of rows0) {
+    const k = kc.map((x) => String((r as Record<string, unknown>)[x.key] ?? '')).join('|');
+    const y = m.get(k) ?? { ...Object.fromEntries(kc.map((x) => [x.key, (r as Record<string, unknown>)[x.key]])), lines: 0, docs: new Set<string>(), short: 0, value: 0 };
+    y.lines = Number(y.lines) + 1;
+    (y.docs as Set<string>).add(String(r.doc));
+    y.short = Number(y.short) + r.short;
+    y.value = Number(y.value) + r.value;
+    m.set(k, y);
+  }
+  const total = rows0.reduce((s, r) => s + r.value, 0);
+  const columns: Col[] = [
+    ...kc, col('lines', 'أسطر', 'int', true), col('docs', 'مستندات', 'int', true),
+    ...(kc.some((x) => x.key === 'item') ? [col('short', 'الكمية الناقصة/المرفوضة', 'qty', true)] : []),
+    col('value', 'القيمة', 'money', true), col('share', 'الحصة من القيمة', 'pct'),
+  ];
+  const out = normalize([...m.values()].map((y): Record<string, unknown> => ({ ...y, docs: (y.docs as Set<string>).size, share: total ? Number(y.value) / total : 0 }))
+    .sort((a, b) => Number(b.value) - Number(a.value)), columns);
+  return {
+    columns, rows: out, totals: totalsOf(out, columns), truncated: raw.length >= LIMIT * 4,
+    chart: kc.length === 1 ? { x: kc[0].key, y: 'value', kind: g === 'month' ? 'line' : 'bar' } : undefined,
+    kpis: [
+      { label: 'قيمة الناقص والمرفوض', value: total, type: 'money' }, { label: 'أسطر', value: rows0.length, type: 'int' },
+      { label: 'مستندات', value: new Set(rows0.map((r) => String(r.doc))).size, type: 'int' },
+    ],
+    note: 'من استلام طلبات التوريد (من المستودع) وأوامر الشراء (من المورد) بتاريخ الاستلام. الأسباب من «الإعدادات ← قوائم الأسباب»؛ السجلات قبل القائمة تظهر بنصها. وصول كمية أكثر من المطلوب من المورد يظهر بالسالب.',
+  };
+}
+
+EXTRA_REPORTS.push({
+  id: '57', group: G.purchases, title: 'المرفوض والناقص عند الاستلام',
+  desc: 'ما وصل أقل من المصروف أو المطلوب أو رُفض عند الاستلام، بسببه: الكمية والقيمة حسب السبب أو المورد أو الصنف أو الفرع أو الشهر، أو كل سطر.',
+  filters: [...SCOPE, 'reason', 'supplier', 'product', 'groupBy'],
+  groupBy: [
+    { key: 'reason', label: 'حسب السبب' }, { key: 'party', label: 'حسب المورد / المستودع' }, { key: 'item', label: 'حسب الصنف' },
+    { key: 'branch', label: 'حسب الفرع' }, { key: 'month', label: 'حسب الشهر' }, { key: 'party,reason', label: 'المورد والسبب' },
+    { key: 'item,reason', label: 'الصنف والسبب' }, { key: 'detail', label: 'كل سطر' },
+  ],
+  run: receiptGaps,
+});
+REPORTS.push(EXTRA_REPORTS[EXTRA_REPORTS.length - 1]);
+
 /** للعرض في الكتالوج (بدون دالة التشغيل) */
 export const CATALOG = REPORTS.map(({ run: _r, ...d }) => d);
+export type CatalogEntry = (typeof CATALOG)[number];

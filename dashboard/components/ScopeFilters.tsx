@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, Branch, Region, regionTree } from '../lib/api';
+import SearchSelect, { BranchPicker } from './SearchSelect';
 
 /** نطاق التقرير: المنطقة (تشمل التابعة) والملكية وشركة الامتياز والفرع */
 export interface Scope { branchId: string; regionId: string; ownership: string; franchiseeId: string }
@@ -43,6 +44,8 @@ export default function ScopeFilters({ value, onChange, onBranches }: {
   const branchOpts = branches.filter((b) => (!regionIds || (b.regionId && regionIds.has(b.regionId)))
     && (!value.ownership || b.ownership === value.ownership) && (!value.franchiseeId || b.franchiseeId === value.franchiseeId));
   const narrowed = !!(value.regionId || value.ownership || value.franchiseeId);
+  const regionName = useMemo(() => new Map(regions.map((r) => [r.id, r.name])), [regions]);
+  const groupOf = useCallback((b: Partial<Branch>) => (regions.length && b.regionId ? regionName.get(b.regionId) : undefined), [regions, regionName]);
 
   return (
     <>
@@ -53,23 +56,19 @@ export default function ScopeFilters({ value, onChange, onBranches }: {
         </select>
       )}
       {franchiseOpts.length > 0 && (
-        <select value={value.franchiseeId ? `F:${value.franchiseeId}` : value.ownership} aria-label="الملكية"
-          onChange={(e) => {
-            const v = e.target.value;
-            onChange(v.startsWith('F:')
-              ? { ...value, ownership: 'FRANCHISE', franchiseeId: v.slice(2), branchId: '' }
-              : { ...value, ownership: v, franchiseeId: '', branchId: '' });
-          }}>
-          <option value="">المملوكة والامتياز</option>
-          <option value="OWNED">المملوكة فقط</option>
-          <option value="FRANCHISE">الامتياز فقط</option>
-          {franchiseOpts.map(([id, name]) => <option key={id} value={`F:${id}`}>امتياز: {name}</option>)}
-        </select>
+        <SearchSelect value={value.franchiseeId ? `F:${value.franchiseeId}` : value.ownership} ariaLabel="الملكية" minWidth={170}
+          allLabel="المملوكة والامتياز"
+          options={[
+            { value: 'OWNED', label: 'المملوكة فقط' },
+            { value: 'FRANCHISE', label: 'الامتياز فقط' },
+            ...franchiseOpts.map(([id, name]) => ({ value: `F:${id}`, label: `امتياز: ${name}`, group: 'شركات الامتياز' })),
+          ]}
+          onChange={(v) => onChange(v.startsWith('F:')
+            ? { ...value, ownership: 'FRANCHISE', franchiseeId: v.slice(2), branchId: '' }
+            : { ...value, ownership: v, franchiseeId: '', branchId: '' })} />
       )}
-      <select value={value.branchId} onChange={(e) => onChange({ ...value, branchId: e.target.value })} aria-label="الفرع">
-        <option value="">{narrowed ? `كل فروع النطاق (${branchOpts.length})` : 'كل الفروع'}</option>
-        {branchOpts.map((b) => <option key={b.id} value={b.id}>{b.code ? `${b.code} · ` : ''}{b.name}</option>)}
-      </select>
+      <BranchPicker branches={branchOpts} value={value.branchId} onChange={(v) => onChange({ ...value, branchId: v })}
+        allLabel={narrowed ? `كل فروع النطاق (${branchOpts.length})` : 'كل الفروع'} groupOf={groupOf} minWidth={180} />
     </>
   );
 }
