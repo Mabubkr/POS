@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { Fx } from '../inventory/fx';
 import { journal, nextNumber, revalue } from '../inventory/ledger';
 import { PrismaService } from '../prisma/prisma.service';
+import { clearSupplyDocument, supplyLines } from '../zatca/supply-egs';
 import { flowOf, shortDecision, SupplyFlow } from './flow';
 import type { Actor } from './supply.service';
 
@@ -66,6 +67,21 @@ async function postCreditNote(tx: Tx, noteId: string, r: Req) {
       { account: '1200', amount: -n.totalAmount, branchId: r.branchId, franchiseeId: r.franchiseeId! },
     ],
   });
+  // الإشعار على فاتورة مصدّقة يُصدَّق هو أيضًا (قياسي 381 يشير للفاتورة الأصلية)؛ فواتير ما قبل التفعيل لا مرجع مصدّقًا لها
+  const original = await tx.supplyZatcaDoc.findFirst({ where: { requestId: r.id, creditNoteId: null }, select: { id: true } });
+  if (original && r.invoiceNumber) {
+    const names = await tx.inventoryItem.findMany({ where: { id: { in: n.lines.map((l) => l.itemId) } }, select: { id: true, name: true } });
+    await clearSupplyDocument(tx, {
+      companyId: r.companyId, requestId: r.id, creditNoteId: n.id, type: 'CREDIT_NOTE', number: n.number,
+      sourceId: r.sourceId, franchiseeId: r.franchiseeId!,
+      lines: supplyLines(
+        n.lines.map((l) => ({ name: names.find((i) => i.id === l.itemId)?.name ?? 'صنف', quantity: Number(l.quantity), net: l.netAmount })),
+        n.taxRateBp, n.vatAmount,
+      ),
+      subtotal: n.netAmount, vatAmount: n.vatAmount, total: n.totalAmount,
+      billingReference: r.invoiceNumber, creditReason: n.reason,
+    });
+  }
 }
 
 const reqSelect = { id: true, companyId: true, branchId: true, sourceId: true, franchiseeId: true, number: true, netAmount: true, taxRateBp: true, invoiceNumber: true, status: true } as const;

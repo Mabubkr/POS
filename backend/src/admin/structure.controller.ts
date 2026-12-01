@@ -25,6 +25,11 @@ class FranchiseeDto {
   @IsOptional() @IsString() nameEn?: string;
   @IsOptional() @Matches(/^3\d{13}3$/, { message: 'الرقم الضريبي 15 رقمًا يبدأ وينتهي بـ 3' }) vatNumber?: string;
   @IsOptional() @IsString() crNumber?: string;
+  @IsOptional() @IsString() street?: string;
+  @IsOptional() @Matches(/^\d{4}$/, { message: 'رقم المبنى 4 أرقام' }) buildingNumber?: string;
+  @IsOptional() @IsString() district?: string;
+  @IsOptional() @IsString() city?: string;
+  @IsOptional() @Matches(/^\d{5}$/, { message: 'الرمز البريدي 5 أرقام' }) postalCode?: string;
   @IsOptional() @IsString() contactName?: string;
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsEmail() email?: string;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { useFrame } from '../../components/AppFrame';
-import { api, Branch, canAny, post, sar } from '../../lib/api';
+import { API_ORIGIN, api, Branch, canAny, getToken, post, sar } from '../../lib/api';
 import {
   BOXES, CREDIT_STATUS, CreditNote, DELIVERY_MODE, packLabel, STATUS, Suggestion, SupplyLine, SupplyRequest, SupplyRow, Waiting,
 } from '../../lib/supply';
@@ -346,6 +346,7 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
         </div>
       )}
       {r.costValue > 0 && <p className="muted small">تكلفة المصروف من المستودع: {sar(r.costValue)}</p>}
+      {franchise && r.invoiceNumber && <EInvoices requestId={r.id} refreshKey={`${r.status}-${(r.creditNotes ?? []).map((n) => n.status).join('')}`} />}
       {franchise && r.invoiceNumber && (
         <CreditNotes r={r} can={can} onChanged={async () => { fill(await api<SupplyRequest>(`/admin/supply/requests/${id}`)); onChanged(); }} />
       )}
@@ -365,6 +366,36 @@ function RequestView({ id, can, onClose, onChanged }: { id: string; can: (p: str
 
 
 const SOURCE: Record<string, string> = { SHORTAGE: 'نقص في الاستلام', MANUAL: 'تخفيض سعر / تسوية', PRICE: 'خصم سعر عند الاستلام' };
+
+interface EDoc { id: string; type: 'INVOICE' | 'CREDIT_NOTE'; number: string; status: string; createdAt: string }
+
+/** المستندات الإلكترونية المصدّقة من هيئة الزكاة للطلب (الفاتورة وإشعاراتها): تنزيل النسخة المختومة */
+function EInvoices({ requestId, refreshKey }: { requestId: string; refreshKey: string }) {
+  const [docs, setDocs] = useState<EDoc[]>([]);
+  useEffect(() => {
+    // بدون صلاحية الفوترة الإلكترونية أو خارج الربط المباشر: لا قائمة، ولا خطأ
+    api<EDoc[]>(`/admin/zatca/supply-documents?requestId=${requestId}`).then(setDocs).catch(() => setDocs([]));
+  }, [requestId, refreshKey]);
+  if (!docs.length) return null;
+  async function download(d: EDoc) {
+    const res = await fetch(`${API_ORIGIN}/api/v1/admin/zatca/supply-documents/${d.id}/xml`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    const url = URL.createObjectURL(await res.blob());
+    Object.assign(document.createElement('a'), { href: url, download: `${d.number}.xml` }).click();
+    URL.revokeObjectURL(url);
+  }
+  return (
+    <div className="totals small">
+      <strong>الفوترة الإلكترونية (مصدّقة من هيئة الزكاة)</strong>
+      {docs.map((d) => (
+        <div key={d.id}>
+          {d.type === 'INVOICE' ? 'فاتورة ضريبية' : 'إشعار دائن'} <code dir="ltr">{d.number}</code>{' '}
+          <span className="ok-text">{d.status === 'CLEARED' ? '✔ مصدّقة' : '✔ مصدّقة (بملاحظات)'}</span>{' '}
+          <button className="btn small" onClick={() => download(d)}>تنزيل XML</button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** الإشعارات الدائنة على فاتورة التوريد: ما خُصم أو ينتظر، وإشعار يدوي جديد */
 function CreditNotes({ r, can, onChanged }: { r: SupplyRequest; can: (p: string) => boolean; onChanged: () => Promise<void> }) {

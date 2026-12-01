@@ -297,6 +297,7 @@ export const REGION_LEVEL: Record<RegionLevel, string> = { REGION: 'منطقة',
 
 export interface Franchisee {
   id: string; code: string; name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null;
+  street: string | null; buildingNumber: string | null; district: string | null; city: string | null; postalCode: string | null;
   contactName: string | null; phone: string | null; email: string | null;
   royaltyBp: number; marketingBp: number; marketingThreshold: number | null; feePeriod: 'MONTHLY' | 'QUARTERLY';
   notes: string | null; isActive: boolean;

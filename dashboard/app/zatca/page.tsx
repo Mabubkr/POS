@@ -82,12 +82,17 @@ export default function ZatcaPage() {
   const [providerKey, setProviderKey] = useState('');
   const [devices, setDevices] = useState<ZDevice[]>([]);
   const [onboarding, setOnboarding] = useState<ZDevice | null>(null);
+  const [supplyUnit, setSupplyUnit] = useState<SupplyUnit | null>(null);
+  const [onboardingUnit, setOnboardingUnit] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
-      const [s, d] = await Promise.all([api<Settings>('/admin/zatca/settings'), api<ZDevice[]>('/admin/zatca/devices')]);
+      const [s, d, u] = await Promise.all([
+        api<Settings>('/admin/zatca/settings'), api<ZDevice[]>('/admin/zatca/devices'), api<SupplyUnit>('/admin/zatca/supply-unit'),
+      ]);
       setSettings(s);
       setDevices(d);
+      setSupplyUnit(u);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -208,6 +213,36 @@ export default function ZatcaPage() {
 
               {!summary.vatNumber && (
                 <div className="warn-box">لا يوجد رقم ضريبي للمنشأة — أضفه من صفحة بيانات المنشأة، وإلا ستُرفض كل الفواتير.</div>
+              )}
+            </div>
+          )}
+
+          {settings?.mode === 'DIRECT' && supplyUnit && (
+            <div className="card mt">
+              <h2>فواتير التوريد لشركات الامتياز (ضريبية قياسية)</h2>
+              <p className="muted small">
+                فاتورة التوريد وإشعاراتها الدائنة تُصدَّق من هيئة الزكاة قبل خروج البضاعة، ولا تُصرف الطلبات إن تعذّر التصديق.
+                تحتاج وحدة إصدار واحدة للمنشأة (OTP من بوابة فاتورة ← تسجيل وحدة جديدة، نوع الفواتير: ضريبية قياسية).
+                تتطلب أيضًا العنوان الوطني لكل شركة امتياز وللمستودع المورّد.
+              </p>
+              <div className="row">
+                <span className={supplyUnit.status === 'ACTIVE' ? 'badge ok' : 'badge warn'}>
+                  {{ NONE: 'غير مربوطة', COMPLIANCE: 'قيد الربط', ACTIVE: 'مفعّلة', FAILED: 'فشل الربط' }[supplyUnit.status] ?? supplyUnit.status}
+                </span>
+                {supplyUnit.status === 'ACTIVE' && supplyUnit.csidExpires && (
+                  <span className="muted small">الشهادة صالحة حتى {new Date(supplyUnit.csidExpires).toLocaleDateString('en-GB')} · عدد المستندات: {supplyUnit.icv.toLocaleString('en-US')}</span>
+                )}
+                <button className="btn small" onClick={() => setOnboardingUnit(true)}>{supplyUnit.status === 'ACTIVE' ? 'إعادة الربط' : 'ربط الوحدة'}</button>
+              </div>
+              {supplyUnit.status !== 'ACTIVE' && (
+                <div className="warn-box mt">وحدة التوريد غير مفعّلة: صرف طلبات الامتياز سيُرفض حتى يكتمل الربط.</div>
+              )}
+              {supplyUnit.status === 'FAILED' && supplyUnit.log.length > 0 && (
+                <ul className="steps-log">
+                  {supplyUnit.log.map((s, i) => (
+                    <li key={i} className={s.ok ? 'ok' : 'bad'}><span>{s.ok ? '✔' : '✘'}</span> {s.step}{s.detail && <div className="muted small">{s.detail}</div>}</li>
+                  ))}
+                </ul>
               )}
             </div>
           )}
@@ -340,16 +375,32 @@ export default function ZatcaPage() {
       </div>
       {onboarding && settings && (
         <OnboardModal
-          device={onboarding}
+          title={`ربط ${onboarding.name}`}
+          endpoint={`/admin/zatca/devices/${onboarding.id}/onboard`}
+          intro="سيُنشأ مفتاح وطلب شهادة للجهاز، ثم تُجرى فحوصات المطابقة الثلاثة (فاتورة، إشعار دائن، إشعار مدين)، ثم تُطلب شهادة الإنتاج. بعدها تُوقَّع فواتير هذا الجهاز وتُرسل تلقائيًا."
           envLabel={ENVS.find((e) => e.v === settings.env)?.label ?? settings.env}
           onClose={() => { setOnboarding(null); loadSettings(); load(); }}
+        />
+      )}
+      {onboardingUnit && settings && (
+        <OnboardModal
+          title="ربط وحدة فواتير التوريد"
+          endpoint="/admin/zatca/supply-unit/onboard"
+          intro="سيُنشأ مفتاح الوحدة على الخادم وتُطلب شهادتها، ثم تُجرى فحوصات المطابقة (فاتورة، إشعار دائن، إشعار مدين قياسية)، ثم تُطلب شهادة الإنتاج. بعدها تُصدَّق فواتير التوريد من الهيئة تلقائيًا عند الصرف."
+          envLabel={ENVS.find((e) => e.v === settings.env)?.label ?? settings.env}
+          onClose={() => { setOnboardingUnit(false); loadSettings(); }}
         />
       )}
     </Shell>
   );
 }
 
-function OnboardModal({ device, envLabel, onClose }: { device: ZDevice; envLabel: string; onClose: () => void }) {
+interface SupplyUnit {
+  mode: string; env: string; status: 'NONE' | 'COMPLIANCE' | 'ACTIVE' | 'FAILED'; csidExpires: string | null; onboardedAt: string | null;
+  icv: number; log: { step: string; ok: boolean; detail?: string }[]; enforced: boolean;
+}
+
+function OnboardModal({ title, endpoint, intro, envLabel, onClose }: { title: string; endpoint: string; intro: string; envLabel: string; onClose: () => void }) {
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ status: string; log: { step: string; ok: boolean; detail?: string }[] } | null>(null);
@@ -359,7 +410,7 @@ function OnboardModal({ device, envLabel, onClose }: { device: ZDevice; envLabel
     setBusy(true);
     setError(null);
     try {
-      setResult(await post<{ status: string; log: { step: string; ok: boolean; detail?: string }[] }>(`/admin/zatca/devices/${device.id}/onboard`, { otp }));
+      setResult(await post<{ status: string; log: { step: string; ok: boolean; detail?: string }[] }>(endpoint, { otp }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -368,7 +419,7 @@ function OnboardModal({ device, envLabel, onClose }: { device: ZDevice; envLabel
   }
 
   return (
-    <Modal title={`ربط ${device.name} — ${envLabel}`} onClose={onClose}
+    <Modal title={`${title} — ${envLabel}`} onClose={onClose}
       footer={result
         ? <button className="btn primary" onClick={onClose}>إغلاق</button>
         : <>
@@ -378,10 +429,7 @@ function OnboardModal({ device, envLabel, onClose }: { device: ZDevice; envLabel
           </>}>
       {!result ? (
         <div className="fields">
-          <p className="muted small">
-            سيُنشأ مفتاح وطلب شهادة للجهاز، ثم تُجرى فحوصات المطابقة الثلاثة (فاتورة، إشعار دائن، إشعار مدين)،
-            ثم تُطلب شهادة الإنتاج. بعدها تُوقَّع فواتير هذا الجهاز وتُرسل تلقائيًا.
-          </p>
+          <p className="muted small">{intro}</p>
           <label>رمز OTP (6 أرقام)
             <input dir="ltr" inputMode="numeric" maxLength={6} value={otp} autoFocus
               onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
@@ -390,7 +438,7 @@ function OnboardModal({ device, envLabel, onClose }: { device: ZDevice; envLabel
       ) : (
         <>
           <div className={result.status === 'ACTIVE' ? 'ok-box' : 'error-box'}>
-            {result.status === 'ACTIVE' ? 'تم ربط الجهاز بنجاح — الفواتير المعلّقة تُرسل الآن' : 'لم يكتمل الربط'}
+            {result.status === 'ACTIVE' ? 'تم الربط بنجاح' : 'لم يكتمل الربط'}
           </div>
           <ul className="steps-log">
             {result.log.map((s, i) => (

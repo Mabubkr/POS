@@ -41,11 +41,13 @@ interface RegionForm { id?: string; code: string; name: string; nameEn: string; 
 
 interface FranchiseeForm {
   id?: string; code: string; name: string; nameEn: string; vatNumber: string; crNumber: string;
+  street: string; buildingNumber: string; district: string; city: string; postalCode: string;
   contactName: string; phone: string; email: string;
   royalty: string; marketing: string; threshold: string; feePeriod: 'MONTHLY' | 'QUARTERLY'; notes: string; isActive: boolean;
 }
 const emptyFranchisee: FranchiseeForm = {
-  code: '', name: '', nameEn: '', vatNumber: '', crNumber: '', contactName: '', phone: '', email: '',
+  code: '', name: '', nameEn: '', vatNumber: '', crNumber: '', street: '', buildingNumber: '', district: '', city: '', postalCode: '',
+  contactName: '', phone: '', email: '',
   royalty: '', marketing: '', threshold: '', feePeriod: 'MONTHLY', notes: '', isActive: true,
 };
 
@@ -211,6 +213,7 @@ export default function BranchesPage() {
     if (!frForm) return;
     const body = {
       code: frForm.code.trim(), name: frForm.name.trim(), nameEn: t(frForm.nameEn), vatNumber: t(frForm.vatNumber), crNumber: t(frForm.crNumber),
+      street: t(frForm.street), buildingNumber: t(frForm.buildingNumber), district: t(frForm.district), city: t(frForm.city), postalCode: t(frForm.postalCode),
       contactName: t(frForm.contactName), phone: t(frForm.phone), email: t(frForm.email),
       royaltyBp: toBp(frForm.royalty), marketingBp: toBp(frForm.marketing),
       marketingThreshold: frForm.threshold.trim() ? Math.round(parseFloat(frForm.threshold) * 100) : null,
@@ -379,6 +382,7 @@ export default function BranchesPage() {
                     setError(null);
                     setFrForm({
                       id: f.id, code: f.code, name: f.name, nameEn: f.nameEn ?? '', vatNumber: f.vatNumber ?? '', crNumber: f.crNumber ?? '',
+                      street: f.street ?? '', buildingNumber: f.buildingNumber ?? '', district: f.district ?? '', city: f.city ?? '', postalCode: f.postalCode ?? '',
                       contactName: f.contactName ?? '', phone: f.phone ?? '', email: f.email ?? '',
                       royalty: f.royaltyBp ? String(f.royaltyBp / 100) : '', marketing: f.marketingBp ? String(f.marketingBp / 100) : '',
                       threshold: f.marketingThreshold != null ? String(f.marketingThreshold / 100) : '', feePeriod: f.feePeriod, notes: f.notes ?? '', isActive: f.isActive,
@@ -601,6 +605,21 @@ export default function BranchesPage() {
               <label>الرقم الضريبي (15 رقمًا)<input dir="ltr" inputMode="numeric" maxLength={15} value={frForm.vatNumber}
                 onChange={(e) => setFrForm({ ...frForm, vatNumber: e.target.value.replace(/\D/g, '') })} /></label>
               <label>السجل التجاري<input dir="ltr" value={frForm.crNumber} onChange={(e) => setFrForm({ ...frForm, crNumber: e.target.value })} /></label>
+            </div>
+            <div className="muted small">العنوان الوطني (مطلوب لإصدار فواتير التوريد الضريبية المعتمدة من هيئة الزكاة)</div>
+            <div className="row-2">
+              <label>الشارع<input value={frForm.street} onChange={(e) => setFrForm({ ...frForm, street: e.target.value })} /></label>
+              <label>الحي<input value={frForm.district} onChange={(e) => setFrForm({ ...frForm, district: e.target.value })} /></label>
+            </div>
+            <div className="row-2">
+              <label>المدينة<input value={frForm.city} onChange={(e) => setFrForm({ ...frForm, city: e.target.value })} /></label>
+              <label>رقم المبنى (4 أرقام)<input dir="ltr" inputMode="numeric" maxLength={4} value={frForm.buildingNumber}
+                onChange={(e) => setFrForm({ ...frForm, buildingNumber: e.target.value.replace(/\D/g, '') })} /></label>
+            </div>
+            <div className="row-2">
+              <label>الرمز البريدي (5 أرقام)<input dir="ltr" inputMode="numeric" maxLength={5} value={frForm.postalCode}
+                onChange={(e) => setFrForm({ ...frForm, postalCode: e.target.value.replace(/\D/g, '') })} /></label>
+              <span />
             </div>
             <div className="row-2">
               <label>المسؤول<input value={frForm.contactName} onChange={(e) => setFrForm({ ...frForm, contactName: e.target.value })} /></label>

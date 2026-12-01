@@ -24,6 +24,15 @@ export interface UblSeller {
   postalCode?: string | null;
 }
 
+/** المشتري في الفاتورة الضريبية القياسية (B2B): بياناته إلزامية */
+export type UblBuyer = UblSeller;
+
+/** فاتورة/إشعار قياسي (يُصدَّق من الهيئة قبل التسليم): المشتري وتاريخ التوريد الفعلي */
+export interface UblStandard {
+  buyer: UblBuyer;
+  deliveryDate: string; // YYYY-MM-DD
+}
+
 export interface UblLine {
   name: string;
   quantity: number;
@@ -48,6 +57,8 @@ export interface UblDocument {
   paymentMeansCode: string; // 10 نقدًا، 48 بطاقة، 30 تحويل، 1 أخرى
   billingReference?: string; // للإشعار الدائن/المدين: رقم الفاتورة الأصلية
   creditReason?: string; // سبب الإشعار (إلزامي)
+  /** موجود = مستند قياسي B2B (0100000) بدل المبسّط (0200000) */
+  standard?: UblStandard;
 }
 
 const NS = [
@@ -78,6 +89,23 @@ function taxCategory(tag: 'cac:TaxCategory' | 'cac:ClassifiedTaxCategory', rateB
     el('cbc:ID', rateBp > 0 ? 'S' : 'Z'),
     el('cbc:Percent', pct(rateBp)),
     el('cac:TaxScheme', [el('cbc:ID', 'VAT')]),
+  ]);
+}
+
+function buyerParty(b: UblBuyer) {
+  const cr = b.crNumber?.replace(/[^A-Za-z0-9]/g, '');
+  return el('cac:Party', [
+    cr ? el('cac:PartyIdentification', [el('cbc:ID', cr, { schemeID: 'CRN' })]) : '',
+    el('cac:PostalAddress', [
+      el('cbc:StreetName', b.street ?? ''),
+      el('cbc:BuildingNumber', b.buildingNumber ?? ''),
+      el('cbc:CitySubdivisionName', b.district ?? ''),
+      el('cbc:CityName', b.city ?? ''),
+      el('cbc:PostalZone', b.postalCode ?? ''),
+      el('cac:Country', [el('cbc:IdentificationCode', 'SA')]),
+    ]),
+    el('cac:PartyTaxScheme', [el('cbc:CompanyID', b.vatNumber), el('cac:TaxScheme', [el('cbc:ID', 'VAT')])]),
+    el('cac:PartyLegalEntity', [el('cbc:RegistrationName', b.name)]),
   ]);
 }
 
@@ -126,8 +154,8 @@ export function buildCanonicalXml(d: UblDocument, sig?: SignatureParts): string 
     el('cbc:UUID', d.uuid),
     el('cbc:IssueDate', date),
     el('cbc:IssueTime', time),
-    // 02 = فاتورة مبسّطة (B2C)
-    el('cbc:InvoiceTypeCode', TYPE_CODE[d.type], { name: '0200000' }),
+    // 01 = ضريبية قياسية (B2B، تُصدَّق قبل التسليم)، 02 = مبسّطة (B2C)
+    el('cbc:InvoiceTypeCode', TYPE_CODE[d.type], { name: d.standard ? '0100000' : '0200000' }),
     el('cbc:DocumentCurrencyCode', 'SAR'),
     el('cbc:TaxCurrencyCode', 'SAR'),
   ];
@@ -164,8 +192,9 @@ export function buildCanonicalXml(d: UblDocument, sig?: SignatureParts): string 
         el('cac:PartyLegalEntity', [el('cbc:RegistrationName', s.name)]),
       ]),
     ]),
-    // فاتورة مبسّطة: بيانات المشتري اختيارية
-    el('cac:AccountingCustomerParty', [el('cac:Party', [])]),
+    // مبسّطة: بيانات المشتري اختيارية؛ قياسية: إلزامية (الرقم الضريبي والعنوان الوطني)
+    el('cac:AccountingCustomerParty', [d.standard ? buyerParty(d.standard.buyer) : el('cac:Party', [])]),
+    d.standard ? el('cac:Delivery', [el('cbc:ActualDeliveryDate', d.standard.deliveryDate)]) : '',
     el('cac:PaymentMeans', [
       el('cbc:PaymentMeansCode', d.paymentMeansCode),
       d.type !== 'INVOICE' ? el('cbc:InstructionNote', d.creditReason || 'إلغاء الطلب') : '',
@@ -264,5 +293,20 @@ export function localChecks(d: UblDocument): { errors: string[]; warnings: strin
     warnings.push(`الضريبة ${amt(d.vatAmount)} تختلف عن 15% من الوعاء (${amt(expectedVat)})`);
   }
   if (d.type !== 'INVOICE' && !d.billingReference) errors.push('الإشعار بدون مرجع الفاتورة الأصلية');
+  if (d.standard) {
+    // المستند القياسي يُرفض عند الهيئة بدون هذه البيانات: نمنع الإرسال مبكرًا برسالة واضحة
+    const b = d.standard.buyer;
+    if (!/^3\d{13}3$/.test(b.vatNumber ?? '')) errors.push(`الرقم الضريبي للمشتري «${b.name}» غير صحيح أو مفقود`);
+    if (!b.street) errors.push(`الشارع مفقود في العنوان الوطني للمشتري «${b.name}»`);
+    if (!/^\d{4}$/.test(b.buildingNumber ?? '')) errors.push(`رقم المبنى (4 أرقام) مفقود في عنوان المشتري «${b.name}»`);
+    if (!/^\d{5}$/.test(b.postalCode ?? '')) errors.push(`الرمز البريدي (5 أرقام) مفقود في عنوان المشتري «${b.name}»`);
+    if (!b.district) errors.push(`الحي مفقود في عنوان المشتري «${b.name}»`);
+    if (!b.city) errors.push(`المدينة مفقودة في عنوان المشتري «${b.name}»`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.standard.deliveryDate)) errors.push('تاريخ التوريد الفعلي مفقود');
+    // البائع كذلك: عنوانه الوطني إلزامي في القياسية (كان تحذيرًا في المبسّطة)
+    if (!s.street || !/^\d{4}$/.test(s.buildingNumber ?? '') || !/^\d{5}$/.test(s.postalCode ?? '') || !s.district || !s.city) {
+      errors.push('العنوان الوطني للبائع (مستودع التوريد) ناقص — أكمله من بيانات المستودع');
+    }
+  }
   return { errors, warnings };
 }

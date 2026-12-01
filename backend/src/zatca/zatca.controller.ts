@@ -12,6 +12,7 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '.
 import { ZatcaService } from './zatca.service';
 import { documentXml } from './document-xml';
 import { certExpiry } from './cert-expiry';
+import { egsStatus, onboardSupplyEgs } from './supply-egs';
 
 class SettingsDto {
   @IsIn(['OFF', 'SIMULATION', 'DIRECT', 'PROVIDER']) mode: string;
@@ -94,6 +95,40 @@ export class ZatcaController {
   @RequirePermission('zatca.manage')
   onboard(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: OnboardDto) {
     return this.zatca.onboard(a.companyId, id, dto.otp);
+  }
+
+  /** وحدة فوترة التوريد (فواتير الامتياز القياسية المصدّقة): الحالة بلا أسرار */
+  @Get('supply-unit')
+  supplyUnit(@CurrentAdmin() a: AdminContext) {
+    return egsStatus(this.prisma, a.companyId);
+  }
+
+  @Post('supply-unit/onboard')
+  @RequirePermission('zatca.manage')
+  onboardSupplyUnit(@CurrentAdmin() a: AdminContext, @Body() dto: OnboardDto) {
+    return onboardSupplyEgs(this.prisma, a.companyId, dto.otp);
+  }
+
+  /** مستندات التوريد المصدّقة لطلب (فاتورة + إشعاراتها) ضمن نطاق المستخدم */
+  @Get('supply-documents')
+  async supplyDocuments(@CurrentAdmin() a: AdminContext, @Query('requestId', ParseUUIDPipe) requestId: string) {
+    const req = await this.prisma.supplyRequest.findFirst({ where: { id: requestId, companyId: a.companyId }, select: { branchId: true, sourceId: true } });
+    if (!req || (a.branchIds && !a.branchIds.includes(req.branchId) && !a.branchIds.includes(req.sourceId))) throw new NotFoundException();
+    return this.prisma.supplyZatcaDoc.findMany({
+      where: { requestId, companyId: a.companyId }, orderBy: { createdAt: 'asc' },
+      select: { id: true, type: true, number: true, icv: true, status: true, qrCode: true, createdAt: true, creditNoteId: true },
+    });
+  }
+
+  @Get('supply-documents/:id/xml')
+  async supplyDocumentXml(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const doc = await this.prisma.supplyZatcaDoc.findFirst({ where: { id, companyId: a.companyId } });
+    if (!doc) throw new NotFoundException();
+    const req = await this.prisma.supplyRequest.findUniqueOrThrow({ where: { id: doc.requestId }, select: { branchId: true, sourceId: true } });
+    if (a.branchIds && !a.branchIds.includes(req.branchId) && !a.branchIds.includes(req.sourceId)) throw new NotFoundException();
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${doc.number}.xml"`);
+    res.send(doc.xml);
   }
 
   @Get('documents')

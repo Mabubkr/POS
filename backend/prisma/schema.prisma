@@ -112,6 +112,12 @@ model Franchisee {
   nameEn      String?
   vatNumber   String?
   crNumber    String?
+  // العنوان الوطني: يلزم المشتري في الفاتورة الضريبية القياسية (B2B) لدى هيئة الزكاة
+  street         String?
+  buildingNumber String? // 4 أرقام
+  district       String?
+  city           String?
+  postalCode     String? // 5 أرقام
   contactName String?
   phone       String?
   email       String?
@@ -2246,4 +2252,44 @@ model SupplierItem {
 
   @@id([supplierId, itemId])
   @@index([itemId])
+}
+
+/// وحدة إصدار (EGS) على الخادم لفواتير التوريد القياسية: واحدة لكل منشأة، مفتاحها وسلسلتها (ICV/PIH) عند الخادم
+model SupplyEgs {
+  id                  String    @id @default(uuid()) @db.Uuid
+  companyId           String    @unique @db.Uuid
+  status              String    @default("NONE") // NONE | COMPLIANCE | ACTIVE | FAILED
+  env                 String?
+  privateKey          String?   // مشفّر
+  complianceToken     String?
+  complianceSecret    String?   // مشفّر
+  complianceRequestId String?
+  token               String?
+  secret              String?   // مشفّر
+  csidExpires         DateTime?
+  onboardedAt         DateTime?
+  log                 Json?
+  icv                 Int       @default(0)
+  lastHash            String    @default("NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==")
+  updatedAt           DateTime  @updatedAt
+}
+
+/// فاتورة/إشعار توريد قياسي صُدِّق من الهيئة (المستند المختوم هو ما يُسلَّم لشركة الامتياز)
+model SupplyZatcaDoc {
+  id           String       @id @db.Uuid // = UUID المستند في الملف
+  companyId    String       @db.Uuid
+  requestId    String       @db.Uuid
+  creditNoteId String?      @db.Uuid
+  type         ZatcaDocType
+  number       String
+  icv          Int
+  hash         String
+  status       String       // CLEARED | WARNING
+  xml          String       // بعد ختم الهيئة
+  qrCode       String?
+  response     Json?
+  createdAt    DateTime     @default(now())
+
+  @@index([companyId])
+  @@index([requestId])
 }

@@ -5,6 +5,7 @@ import { Fx } from '../inventory/fx';
 import { JLine, journal, move, nextNumber } from '../inventory/ledger';
 import { lotsOnHand, pickFefo } from '../inventory/lots';
 import { countryOf } from '../org/countries';
+import { clearSupplyDocument, supplyLines } from '../zatca/supply-egs';
 import { stopDeliveredByReceipt } from './trip-stops';
 import { createCreditNote } from './credit-notes';
 import { afterReview, afterSubmit, flowOf, OPEN, receivePriceDecision, SupplyFlow, waitingFor } from './flow';
@@ -484,6 +485,20 @@ export class SupplyService {
         memo: `${franchise ? `فاتورة توريد ${invoice!.invoiceNumber} — طلب` : 'صرف طلب توريد'} ${r.number}`,
         lines: jl,
       });
+      // فاتورة الامتياز ضريبية قياسية: تُصدَّق من هيئة الزكاة قبل خروج البضاعة، وفشل التصديق يلغي الصرف كله
+      if (franchise && invoice) {
+        const issuedLines = await tx.supplyRequestLine.findMany({ where: { requestId: id, issuedQty: { gt: 0 } } });
+        const names = await tx.inventoryItem.findMany({ where: { id: { in: issuedLines.map((l) => l.itemId) } }, select: { id: true, name: true } });
+        await clearSupplyDocument(tx, {
+          companyId: r.companyId, requestId: r.id, type: 'INVOICE', number: invoice.invoiceNumber,
+          sourceId: r.sourceId, franchiseeId: r.franchiseeId!,
+          lines: supplyLines(
+            issuedLines.map((l) => ({ name: names.find((n) => n.id === l.itemId)?.name ?? 'صنف', quantity: Number(l.issuedQty), net: l.lineAmount })),
+            invoice.taxRateBp, invoice.vatAmount,
+          ),
+          subtotal: invoice.netAmount, vatAmount: invoice.vatAmount, total: invoice.totalAmount,
+        });
+      }
       await tx.supplyRequest.update({
         where: { id },
         data: { status: 'ISSUED', issuedAt: new Date(), issuedById: a.userId ?? null, handedTo: v.handedTo?.trim() || null, costValue: cost, ...(invoice ?? {}) },

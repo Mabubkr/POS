@@ -31,7 +31,9 @@ export interface ValidationResults {
 
 export interface SubmitResponse {
   reportingStatus?: string; // REPORTED | NOT_REPORTED
-  clearanceStatus?: string;
+  clearanceStatus?: string; // CLEARED | NOT_CLEARED
+  /** الفاتورة القياسية بعد ختم الهيئة (Base64 XML) — تُسلَّم للمشتري كما هي */
+  clearedInvoice?: string;
   validationResults?: ValidationResults;
 }
 
@@ -119,6 +121,15 @@ export class FatooraApi {
     return this.call<CsidResponse>('/production/csids', {
       auth,
       body: { compliance_request_id: String(complianceRequestId) },
+    });
+  }
+
+  /** تصديق فاتورة ضريبية قياسية (B2B) قبل تسليمها للمشتري — متزامن، وردّه يحمل الفاتورة المختومة */
+  clear(auth: Credentials, doc: { invoiceHash: string; uuid: string; xml: string }) {
+    return this.call<SubmitResponse>('/invoices/clearance/single', {
+      auth,
+      headers: { 'Clearance-Status': '1' },
+      body: { invoiceHash: doc.invoiceHash, uuid: doc.uuid, invoice: Buffer.from(doc.xml, 'utf8').toString('base64') },
     });
   }
 
