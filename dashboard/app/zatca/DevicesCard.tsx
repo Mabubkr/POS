@@ -95,7 +95,7 @@ export default function DevicesCard({ devices, env, envs, onOnboard }: {
         <span className="muted small">{rows.length} جهاز</span>
       </ListToolbar>
       <div className="table-scroll">
-        <table>
+        <table className="no-sort">
           <thead><tr><th>الجهاز</th><th>الفرع</th><th>الحالة</th><th>البيئة</th><th>الشهادة حتى</th><th>آخر فاتورة</th><th>معلّقة</th><th>مرفوضة</th><th></th></tr></thead>
           <tbody>
             {p.slice.map(({ d, grp }, i) => {

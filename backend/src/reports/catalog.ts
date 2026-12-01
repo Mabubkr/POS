@@ -1320,7 +1320,7 @@ async function franchiseIssued(c: Ctx): Promise<Result> {
     }
     const columns: Col[] = [
       col('code', 'الكود', 'text'), col('franchisee', 'شركة الامتياز', 'text'), col('statements', 'الكشوف', 'int', true),
-      col('netSales', 'صافي المبيعات', 'money', true), col('royalty', 'الإتاوة', 'money', true), col('marketing', 'الدعاية والإعلان', 'money', true),
+      col('netSales', 'صافي المبيعات', 'money', true), col('royalty', 'رسوم الامتياز', 'money', true), col('marketing', 'الدعاية والإعلان', 'money', true),
       col('vat', 'الضريبة', 'money', true), col('total', 'المستحق', 'money', true), col('sapMissing', 'بلا فاتورة SAP', 'int', true),
     ];
     const out = normalize([...m.values()].sort((a, b) => Number(b.total) - Number(a.total)), columns);
@@ -1329,14 +1329,14 @@ async function franchiseIssued(c: Ctx): Promise<Result> {
   const columns: Col[] = [
     col('code', 'الكود', 'text'), col('franchisee', 'شركة الامتياز', 'text'), col('number', 'رقم الكشف', 'text'), col('period', 'الفترة', 'text'),
     col('issuedAt', 'تاريخ الإصدار', 'datetime'), col('branches', 'الفروع', 'int'), col('netSales', 'صافي المبيعات', 'money', true),
-    col('royalty', 'الإتاوة', 'money', true), col('marketing', 'الدعاية والإعلان', 'money', true), col('vat', 'الضريبة', 'money', true),
+    col('royalty', 'رسوم الامتياز', 'money', true), col('marketing', 'الدعاية والإعلان', 'money', true), col('vat', 'الضريبة', 'money', true),
     col('total', 'المستحق', 'money', true), col('sap', 'فاتورة SAP', 'text'),
   ];
   const out = normalize(rows, columns);
   return { columns, rows: out, totals: totalsOf(out, columns), note: 'الكشوف الصادرة غير الملغاة التي تقع فترتها ضمن المدة المختارة. الفترات غير الصادرة تظهر في صفحة مستحقات الامتياز.' };
 }
 
-/** مبيعات فروع الامتياز لأي مدة مع الإتاوة التقديرية بنسبة كل شركة */
+/** مبيعات فروع الامتياز لأي مدة مع رسوم الامتياز التقديرية بنسبة كل شركة */
 async function franchiseSalesRoyalty(c: Ctx): Promise<Result> {
   const g = c.q.groupBy ?? '';
   const dims = g === 'branch' ? ['tenant', 'branchCode', 'branch'] : g === 'month' ? ['tenant', 'date'] : ['tenant'];
@@ -1360,7 +1360,7 @@ async function franchiseSalesRoyalty(c: Ctx): Promise<Result> {
     col('code', 'الكود', 'text'), col('tenant', 'شركة الامتياز', 'text'),
     ...(g === 'branch' ? [col('branchCode', 'رقم المتجر', 'text'), col('branch', 'المتجر', 'text')] : g === 'month' ? [col('month', 'الشهر', 'text')] : []),
     col('invoices', 'الفواتير', 'int', true), col('net', 'صافي المبيعات قبل الضريبة', 'money', true),
-    col('royaltyPct', 'نسبة الإتاوة', 'pct'), col('royalty', 'الإتاوة التقديرية', 'money', true), col('marketingPct', 'نسبة الدعاية', 'pct'),
+    col('royaltyPct', 'نسبة رسوم الامتياز', 'pct'), col('royalty', 'رسوم الامتياز التقديرية', 'money', true), col('marketingPct', 'نسبة الدعاية', 'pct'),
     col('marketingMax', 'الدعاية إن بلغ الحد', 'money', true),
   ];
   const out = normalize(rows.map((x) => {
@@ -1374,8 +1374,8 @@ async function franchiseSalesRoyalty(c: Ctx): Promise<Result> {
   const t = totalsOf(out, columns);
   return {
     columns, rows: out, totals: t, chart: g ? undefined : { x: 'tenant', y: 'net', kind: 'bar' },
-    kpis: [{ label: 'صافي مبيعات فروع الامتياز', value: t.net ?? 0, type: 'money' }, { label: 'الإتاوة التقديرية', value: t.royalty ?? 0, type: 'money' }],
-    note: 'لأي مدة تختارها، بنسب شركة الامتياز الحالية. الإتاوة تقديرية؛ والدعاية تُستحق فقط للفرع الذي بلغ حد فترة الكشف (شهر أو ربع)، فالعمود الأخير حدّها الأعلى. المستحق المعتمد في الكشوف الصادرة.',
+    kpis: [{ label: 'صافي مبيعات فروع الامتياز', value: t.net ?? 0, type: 'money' }, { label: 'رسوم الامتياز التقديرية', value: t.royalty ?? 0, type: 'money' }],
+    note: 'لأي مدة تختارها، بنسب شركة الامتياز الحالية. رسوم الامتياز تقديرية؛ والدعاية تُستحق فقط للفرع الذي بلغ حد فترة الكشف (شهر أو ربع)، فالعمود الأخير حدّها الأعلى. المستحق المعتمد في الكشوف الصادرة.',
   };
 }
 
@@ -1431,14 +1431,14 @@ export const EXTRA_REPORTS: ReportDef[] = [
   },
   {
     id: '60', group: G.franchise, perm: ['franchise.fees'],  title: 'كشوف مستحقات الامتياز الصادرة',
-    desc: 'الكشوف الصادرة لأي مدة (مثل سنة): صافي المبيعات والإتاوة والدعاية والضريبة والمستحق ورقم SAP، لكل كشف أو مجمّعة لكل شركة.',
+    desc: 'الكشوف الصادرة لأي مدة (مثل سنة): صافي المبيعات ورسوم الامتياز والدعاية والضريبة والمستحق ورقم SAP، لكل كشف أو مجمّعة لكل شركة.',
     filters: [...SCOPE, 'groupBy'],
     groupBy: [{ key: '', label: 'كل كشف' }, { key: 'franchisee', label: 'مجمّعة لكل شركة امتياز' }],
     run: franchiseIssued,
   },
   {
-    id: '61', group: G.franchise, perm: ['franchise.fees'],  title: 'مبيعات الامتياز والإتاوة التقديرية',
-    desc: 'صافي مبيعات فروع كل شركة امتياز لأي مدة، مع الإتاوة التقديرية بنسبتها، حسب الشركة أو الفرع أو الشهر.',
+    id: '61', group: G.franchise, perm: ['franchise.fees'],  title: 'مبيعات فروع الامتياز ورسومها التقديرية',
+    desc: 'صافي مبيعات فروع كل شركة امتياز لأي مدة، مع رسوم الامتياز التقديرية بنسبتها، حسب الشركة أو الفرع أو الشهر.',
     filters: [...SCOPE, 'groupBy'],
     groupBy: [{ key: '', label: 'حسب شركة الامتياز' }, { key: 'branch', label: 'حسب الفرع' }, { key: 'month', label: 'حسب الشهر' }],
     run: franchiseSalesRoyalty,
@@ -1541,7 +1541,7 @@ async function receiptGaps(c: Ctx): Promise<Result> {
       { label: 'قيمة الناقص والمرفوض', value: total, type: 'money' }, { label: 'أسطر', value: rows0.length, type: 'int' },
       { label: 'مستندات', value: new Set(rows0.map((r) => String(r.doc))).size, type: 'int' },
     ],
-    note: 'من استلام طلبات التوريد (من المستودع) وأوامر الشراء (من المورد) بتاريخ الاستلام. الأسباب من «الإعدادات ← قوائم الأسباب»؛ السجلات قبل القائمة تظهر بنصها. وصول كمية أكثر من المطلوب من المورد يظهر بالسالب.',
+    note: 'من استلام طلبات التوريد (من المستودع) وأوامر الشراء (من المورد) بتاريخ الاستلام. الأسباب من «التوريد للفروع ← أسباب النقص والرفض»؛ السجلات قبل القائمة تظهر بنصها. وصول كمية أكثر من المطلوب من المورد يظهر بالسالب.',
   };
 }
 

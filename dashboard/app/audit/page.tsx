@@ -23,7 +23,7 @@ const FIELDS: Record<string, string> = {
   zatcaEnv: 'بيئة الفوترة', menuNote: 'ملاحظة المنيو', kind_: 'التصنيف', glAccount: 'حساب SAP', requiresRef: 'يطلب رقم العملية',
   minSelect: 'الحد الأدنى', maxSelect: 'الحد الأقصى', baseUnit: 'وحدة الاستهلاك', purchaseUnit: 'وحدة الشراء', purchaseFactor: 'معامل الشراء',
   storageUnit: 'وحدة التخزين', storageFactor: 'معامل التخزين', reorderLevel: 'حد إعادة الطلب', type: 'النوع', costCenter: 'مركز التكلفة',
-  warehouseCode: 'كود المستودع', cashAccount: 'حساب الصندوق', royaltyBp: 'نسبة الإتاوة', marketingBp: 'نسبة التسويق', legalName: 'الاسم القانوني',
+  warehouseCode: 'كود المستودع', cashAccount: 'حساب الصندوق', royaltyBp: 'نسبة رسوم الامتياز', marketingBp: 'نسبة التسويق', legalName: 'الاسم القانوني',
 };
 const MONEY = /price$|Price$|^modifier:[^:]+$|amount/;
 const ACTIONS: [string, string][] = [

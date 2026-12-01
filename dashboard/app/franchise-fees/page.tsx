@@ -115,14 +115,14 @@ export default function FranchiseFeesPage() {
         <Link href="/reports?g=الامتياز" className="btn small">تقارير الامتياز لفترة</Link>
       </div>
       <p className="muted small" style={{ marginTop: 0 }}>
-        الإتاوة = نسبتها × صافي مبيعات الفرع قبل الضريبة (بعد المرتجع). الدعاية والإعلان = نسبتها × كامل صافي مبيعات الفرع إذا بلغ حد الفترة، وإلا لا شيء.
+        رسوم الامتياز = نسبتها × صافي مبيعات الفرع قبل الضريبة (بعد المرتجع). الدعاية والإعلان = نسبتها × كامل صافي مبيعات الفرع إذا بلغ حد الفترة، وإلا لا شيء.
         النسب والحد والفترة (شهرية أو ربعية) من إعدادات كل شركة امتياز في «الفروع ← شركات الامتياز». تُضاف ضريبة القيمة المضافة {data ? pct(data.feeVatBp) : ''} على المستحقات.
       </p>
       <ErrorBox error={open ? null : error} />
 
       <section className="kpis">
         <div className="kpi"><span className="kpi-label">صافي مبيعات فروع الامتياز</span><strong className="kpi-value">{sar(tot.net)}</strong><span className="muted small">{tot.branches} فرع</span></div>
-        <div className="kpi"><span className="kpi-label">الإتاوة</span><strong className="kpi-value">{sar(tot.royalty)}</strong></div>
+        <div className="kpi"><span className="kpi-label">رسوم الامتياز</span><strong className="kpi-value">{sar(tot.royalty)}</strong></div>
         <div className="kpi"><span className="kpi-label">الدعاية والإعلان</span><strong className="kpi-value">{sar(tot.marketing)}</strong></div>
         <div className="kpi"><span className="kpi-label">المستحق شامل الضريبة</span><strong className="kpi-value">{sar(tot.total)}</strong><span className="muted small">ضريبة {sar(tot.vat)}</span></div>
         <div className="kpi"><span className="kpi-label">الكشوف الصادرة</span><strong className="kpi-value">{tot.issued} من {all.length}</strong></div>
@@ -145,10 +145,10 @@ export default function FranchiseFeesPage() {
         )}
         {progress?.failed.length ? <div className="warn-box small">{progress.failed.map((x) => <div key={x.name}>{x.name}: {x.reason}</div>)}</div> : null}
         <div className="table-scroll">
-          <table>
+          <table className="no-sort">
             <thead>
               <tr>
-                <th style={{ width: 28 }}></th><th style={{ width: 28 }}></th><th>شركة الامتياز</th><th>الفترة</th><th>الفروع</th><th>صافي المبيعات</th><th>الإتاوة</th>
+                <th style={{ width: 28 }}></th><th style={{ width: 28 }}></th><th>شركة الامتياز</th><th>الفترة</th><th>الفروع</th><th>صافي المبيعات</th><th>رسوم الامتياز</th>
                 <th>حد الدعاية</th><th>الدعاية</th><th>الضريبة</th><th>المستحق</th><th>الكشف</th>
               </tr>
             </thead>
@@ -222,8 +222,8 @@ function BranchBreakdown({ s }: { s: Statement }) {
           {s.threshold != null && <label className="inline check"><input type="checkbox" checked={onlyMissed} onChange={(e) => setOnlyMissed(e.target.checked)} /> لم يبلغ حد الدعاية فقط</label>}
         </div>
       )}
-      <table>
-        <thead><tr><th>الفرع</th><th>الفواتير</th><th>صافي المبيعات</th><th>الإتاوة</th><th>بلغ الحد</th><th>الدعاية</th></tr></thead>
+      <table className="no-sort">
+        <thead><tr><th>الفرع</th><th>الفواتير</th><th>صافي المبيعات</th><th>رسوم الامتياز</th><th>بلغ الحد</th><th>الدعاية</th></tr></thead>
         <tbody>
           {p.slice.map((b) => (
             <tr key={b.branchId}>
@@ -325,7 +325,7 @@ function StatementModal({ row, company, feeVatBp, month, onClose, onChanged }: {
         <h2>المبيعات والمستحقات حسب الفرع</h2>
         <table>
           <thead>
-            <tr><th>الفرع</th><th>الفواتير</th><th>المبيعات</th><th>المرتجع</th><th>صافي المبيعات</th><th>الإتاوة {pct(s.royaltyBp)}</th><th>بلغ حد الدعاية</th><th>الدعاية {pct(s.marketingBp)}</th></tr>
+            <tr><th>الفرع</th><th>الفواتير</th><th>المبيعات</th><th>المرتجع</th><th>صافي المبيعات</th><th>رسوم الامتياز {pct(s.royaltyBp)}</th><th>بلغ حد الدعاية</th><th>الدعاية {pct(s.marketingBp)}</th></tr>
           </thead>
           <tbody>
             {s.branches.map((b) => (
@@ -360,7 +360,7 @@ function StatementModal({ row, company, feeVatBp, month, onClose, onChanged }: {
         <h2>ملخص المستحق</h2>
         <table style={{ maxWidth: 420 }}>
           <tbody>
-            <tr><th>الإتاوة</th><td className="num">{sar(s.royalty)}</td></tr>
+            <tr><th>رسوم الامتياز</th><td className="num">{sar(s.royalty)}</td></tr>
             <tr><th>الدعاية والإعلان</th><td className="num">{sar(s.marketing)}</td></tr>
             <tr><th>الإجمالي قبل الضريبة</th><td className="num">{sar(s.subtotal)}</td></tr>
             <tr><th>ضريبة القيمة المضافة {pct(feeVatBp)}</th><td className="num">{sar(s.vat)}</td></tr>

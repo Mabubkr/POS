@@ -316,7 +316,7 @@ function SyncChecksCard() {
           )}
           <ListToolbar q={scQ} onQ={setScQ} />
           <div className="table-scroll">
-            <table>
+            <table className="no-sort">
               <thead><tr><th>الفرع</th><th>الحالة</th><th>التفاصيل</th><th>طلبات اليوم</th><th>صافي اليوم</th><th>اكتمل</th></tr></thead>
               <tbody>
                 {scP.slice.map((b) => (
@@ -385,7 +385,7 @@ function SyncStatusCard({ devices }: { devices: DeviceStatus[] }) {
         <span className="muted small">{rows.length} جهاز في {branchCount} فرع</span>
       </ListToolbar>
       <div className="table-scroll">
-        <table>
+        <table className="no-sort">
           <thead><tr><th>الجهاز</th><th>الفرع</th><th>آخر مزامنة</th><th>طلبات لم تُرسل</th><th>أقدم طلب معلّق</th><th>الحالة</th></tr></thead>
           <tbody>
             {p.slice.map(({ d, grp }, i) => (
@@ -520,7 +520,7 @@ function MonthCloseCard({ branches, month, setMonth, onOpen, tick, onClosed }: {
             </div>
           )}
           <div className="table-scroll">
-            <table>
+            <table className="no-sort">
               <thead><tr><th style={{ width: 32 }}></th><th>الفرع</th><th>الحالة</th><th>السبب</th><th>طلبات الشهر</th><th>مبيعات الشهر</th><th></th></tr></thead>
               <tbody>
                 {p.slice.map(({ r, grp }, i) => (
@@ -595,7 +595,7 @@ function ClosedMonthsCard({ tick, branches, onLate, onReopen }: {
       </div>
       <ErrorBox error={error} />
       <div className="table-scroll">
-        <table>
+        <table className="no-sort">
           <thead><tr><th>الشهر</th><th>الفرع</th><th>الطلبات</th><th>المبيعات المقفلة</th><th>الضريبة</th><th>تسويات متأخرة</th><th>أُقفل في</th><th></th></tr></thead>
           <tbody>
             {p.slice.map((c) => (

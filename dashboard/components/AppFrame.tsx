@@ -52,6 +52,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/supply/expiry', label: 'الصلاحية والدفعات', perm: ['supply.issue', 'supply.receive', 'supply.request', 'supply.settings'], feature: 'inventory' },
     { href: '/supply/compliance', label: 'التزام الامتياز', perm: ['franchise.fees', 'supply.settings'], feature: 'inventory' },
     { href: '/supply/settings', label: 'إعدادات التوريد', perm: ['supply.settings'], feature: 'inventory' },
+    { href: '/reasons', label: 'أسباب النقص والرفض', perm: ['supply.settings', 'org.settings'], feature: 'inventory' },
   ] },
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [
     { href: '/days', label: 'نهاية اليوم', perm: ['reports.view', 'periods.close'] },
@@ -62,7 +63,6 @@ export const NAV_GROUPS: NavGroup[] = [
   { key: 'admin', label: 'الإعدادات', icon: 'settings', items: [
     { href: '/settings', label: 'بيانات المنشأة', perm: ['org.settings'] },
     { href: '/payment-methods', label: 'طرق الدفع', perm: ['org.settings'] },
-    { href: '/reasons', label: 'قوائم الأسباب', perm: ['org.settings', 'supply.settings'] },
     { href: '/audit', label: 'سجل التدقيق', perm: ['audit.view'] },
     { href: '/branches', label: 'الفروع والأجهزة', perm: ['org.branches'] },
     { href: '/users', label: 'الموظفون والصلاحيات', perm: ['org.users'] },

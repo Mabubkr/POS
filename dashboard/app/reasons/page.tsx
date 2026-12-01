@@ -40,7 +40,7 @@ export default function ReasonsPage() {
   });
 
   return (
-    <Shell title="قوائم الأسباب" actions={<button className="btn primary" onClick={() => setForm({ code: '', label: '', requiresNote: false, isActive: true })}>+ سبب</button>}>
+    <Shell title="أسباب النقص والرفض" actions={<button className="btn primary" onClick={() => setForm({ code: '', label: '', requiresNote: false, isActive: true })}>+ سبب</button>}>
       <p className="muted small" style={{ marginTop: 0 }}>
         يختار منها الكاشير ومستلم التوريد سبب النقص أو الرفض بلمسة بدل الكتابة، فتظهر مجمّعة في تقرير{' '}
         <Link href="/reports?id=57">«المرفوض والناقص عند الاستلام»</Link>. السبب الموقوف لا يظهر في الاختيار ويبقى في السجلات السابقة.

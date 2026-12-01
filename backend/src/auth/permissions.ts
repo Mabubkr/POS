@@ -22,7 +22,7 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
     items: [
       ['reports.view', 'التقارير'],
       ['insights.view', 'التحليلات الذكية'],
-      ['franchise.fees', 'مستحقات الامتياز (الإتاوة والدعاية)'],
+      ['franchise.fees', 'مستحقات الامتياز (رسوم الامتياز والدعاية)'],
       ['periods.close', 'إقفال الأشهر ومتابعة مزامنة الفروع'],
       ['shifts.recount', 'تصحيح النقد المعدود لوردية مغلقة'],
       ['menu.products', 'المنتجات (الأسعار والصور)'],
