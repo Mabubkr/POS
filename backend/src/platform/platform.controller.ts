@@ -27,14 +27,15 @@ import { beginSetup, checkLoginCode, finishSetup, readTicket, TFA_OFF, tfaTicket
 import { TwoFactorCodeDto, TwoFactorLoginDto } from '../auth/auth.controller';
 import { AuditService } from '../audit/audit.service';
 import { forgetCompany } from '../auth/access';
-import { hashPassword, signJwt, verifyPassword } from '../auth/crypto';
+import { hashPassword, verifyPassword } from '../auth/crypto';
 import {
   CurrentPlatform, PLATFORM_ROLES, PlatformCtx, PlatformGuard, PlatformRole, PlatformRoles, ROLE_ABILITIES, ROLE_LABELS, forgetPlatformAdmin,
 } from './platform.guard';
+import { platformMe, platformToken } from './platform-session';
 
 /**
  * لوحة المنصة: فريق مالك النظام يدير الشركات (العملاء) — إنشاء، إيقاف، الباقة والحدود، كلمة مرور المدير، الفريق.
- * دخولها منفصل تمامًا عن دخول الشركات، ولا تفتح بيانات تشغيل أي شركة.
+ * حساباتها منفصلة عن حسابات الشركات (وتحقق ثنائي إلزامي)، وصفحة الدخول واحدة للجميع (/auth/login)، ولا تفتح بيانات تشغيل أي شركة.
  */
 
 /**
@@ -133,16 +134,6 @@ class MemberDto {
   @IsOptional() @IsBoolean() resetTwoFactor?: boolean;
 }
 
-/**
- * رمز دخول المنصة بقيود الحساب الحالية: كلمة مرور مؤقتة تُغيَّر أولًا (mcp)،
- * ثم التحقق الثنائي الإلزامي لكل الفريق (tfs) — قبلهما لا يُتاح إلا تغييرهما.
- */
-const platformToken = (a: { id: string; tokenVersion: number; totpEnabledAt: Date | null; mustChangePassword: boolean }) =>
-  signJwt({
-    sub: a.id, companyId: '', permissions: [], scope: 'platform', tv: a.tokenVersion,
-    ...(a.mustChangePassword ? { mcp: true } : {}), ...(a.totpEnabledAt ? {} : { tfs: true }),
-  }, 8);
-
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
 
 @Controller('platform')
@@ -164,7 +155,7 @@ export class PlatformController {
     loginSucceeded('platform', dto.email);
     if (a.totpEnabledAt) return { twoFactor: true, ticket: tfaTicket('platform', a.id, a.tokenVersion) };
     await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
-    return { token: platformToken(a), admin: this.meOf(a) };
+    return { token: platformToken(a), admin: platformMe(a) };
   }
 
   /** الخطوة الثانية: رمز التطبيق أو رمز استرداد */
@@ -184,16 +175,7 @@ export class PlatformController {
     }
     loginSucceeded('platform-2fa', t.sub);
     await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { ...update, lastLoginAt: new Date() } });
-    return { token: platformToken(a), admin: this.meOf(a) };
-  }
-
-  private meOf(a: { name: string; email: string; role: string; mustChangePassword?: boolean; totpEnabledAt?: Date | null; totpRecovery?: string[] }) {
-    const role = a.role as PlatformRole;
-    return {
-      name: a.name, email: a.email, role, roleLabel: ROLE_LABELS[role], abilities: ROLE_ABILITIES[role] ?? [],
-      mustChangePassword: !!a.mustChangePassword,
-      twoFactor: { enabled: !!a.totpEnabledAt, required: true, recoveryLeft: a.totpRecovery?.length ?? 0 },
-    };
+    return { token: platformToken(a), admin: platformMe(a) };
   }
 
   @UseGuards(PlatformGuard)
@@ -217,13 +199,13 @@ export class PlatformController {
     if (!done) throw new BadRequestException('الرمز غير صحيح — تأكد من وقت الجوال وأدخل الرمز الظاهر الآن');
     const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { ...done.data, tokenVersion: { increment: 1 } } });
     forgetPlatformAdmin(a.id);
-    return { token: platformToken(u), admin: this.meOf(u), recoveryCodes: done.recoveryCodes };
+    return { token: platformToken(u), admin: platformMe(u), recoveryCodes: done.recoveryCodes };
   }
 
   @UseGuards(PlatformGuard)
   @Get('me')
   async me(@CurrentPlatform() p: PlatformCtx) {
-    return this.meOf(await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } }));
+    return platformMe(await this.prisma.platformAdmin.findUniqueOrThrow({ where: { id: p.adminId } }));
   }
 
   @UseGuards(PlatformGuard)
@@ -234,7 +216,7 @@ export class PlatformController {
     if (dto.current === dto.next) throw new BadRequestException('اختر كلمة مرور جديدة غير الحالية');
     const u = await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { passwordHash: hashPassword(dto.next), mustChangePassword: false, tokenVersion: { increment: 1 } } });
     forgetPlatformAdmin(a.id);
-    return { token: platformToken(u), admin: this.meOf(u) };
+    return { token: platformToken(u), admin: platformMe(u) };
   }
 
   // ───────────── الشركات وملخص استخدامها ─────────────

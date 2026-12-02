@@ -41,7 +41,7 @@ function Console() {
   // العنوان يُعاد ضبطه عند كل تبديل تبويب (التنقل من جهة العميل يعيد عنوان الصفحة الافتراضي)
   useEffect(() => { document.title = 'إدارة المنصة'; }, [tab]);
   useEffect(() => {
-    if (!platformToken()) { router.replace('/platform/login'); return; }
+    if (!platformToken()) { router.replace('/login'); return; }
     papi<PMe>('/me').then(setMe).catch(() => undefined);
   }, [router]);
 

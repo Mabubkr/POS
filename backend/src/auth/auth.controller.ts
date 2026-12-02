@@ -26,6 +26,7 @@ import { hasLegacy, normalizePermissions } from './permissions';
 import { FEATURES, companyState, forgetUser } from './access';
 import { scopeOf } from './scope';
 import { beginSetup, checkLoginCode, finishSetup, readTicket, TFA_OFF, tfaRequired, tfaTicket } from './two-factor';
+import { platformMe, platformToken } from '../platform/platform-session';
 
 class ProfileDto {
   @IsOptional() @IsString() @MinLength(2) name?: string;
@@ -39,6 +40,8 @@ class PasswordDto {
 class LoginDto {
   @IsEmail() email: string;
   @IsString() @MinLength(1) password: string;
+  /** حين يطابق البريد وكلمة المرور حسابًا في منشأة وحسابًا في فريق المنصة: أيهما يُفتح */
+  @IsOptional() @IsIn(['company', 'platform']) as?: 'company' | 'platform';
 }
 /** الخطوة الثانية في الدخول: التذكرة من الخطوة الأولى ورمز التطبيق أو رمز استرداد */
 export class TwoFactorLoginDto {
@@ -125,11 +128,25 @@ export class AuthController {
     // العنوان الحقيقي للزائر (الخادم يثق بوكيل Render فقط: trust proxy في main.ts)
     const ip = req.ip ?? null;
     assertLoginAllowed('admin', dto.email, ip);
-    const user = await this.prisma.user.findFirst({
-      where: { email: dto.email.toLowerCase(), isActive: true },
-      include: { role: true, company: true },
-    });
-    if (!user || !verifyPassword(dto.password, user.passwordHash)) {
+    const email = dto.email.toLowerCase();
+    // صفحة دخول واحدة: حساب في منشأة أو في فريق المنصة (حسابان منفصلان قد يشتركان في البريد)
+    const [found, pa] = await Promise.all([
+      this.prisma.user.findFirst({ where: { email, isActive: true }, include: { role: true, company: true } }),
+      this.prisma.platformAdmin.findUnique({ where: { email } }),
+    ]);
+    const companyOk = !!found && verifyPassword(dto.password, found.passwordHash);
+    const platformOk = !!pa?.isActive && verifyPassword(dto.password, pa.passwordHash);
+    if (platformOk && (!companyOk || dto.as === 'platform')) {
+      loginSucceeded('admin', dto.email);
+      if (companyOk && !dto.as) return this.choice(found!.company.name);
+      return this.platformLogin(pa!);
+    }
+    if (companyOk && platformOk && !dto.as) {
+      loginSucceeded('admin', dto.email);
+      return this.choice(found!.company.name);
+    }
+    const user = found;
+    if (!user || !companyOk) {
       loginFailed('admin', dto.email, ip);
       // محاولة فاشلة لمستخدم معروف تُسجَّل في منشأته (تنبيه لمحاولات التخمين)
       if (user) await this.audit.record({ companyId: user.companyId, userId: user.id, userName: user.name, action: 'auth.login_failed', label: 'محاولة دخول فاشلة (كلمة مرور خاطئة)', entity: 'user', entityId: user.id, entityName: user.name, ip });
@@ -139,8 +156,20 @@ export class AuthController {
     const state = await companyState(this.prisma, user.companyId);
     if (state.suspended) throw new ForbiddenException(state.reason ?? 'حساب المنشأة موقوف');
     // التحقق الثنائي مفعّل: تذكرة للخطوة الثانية بدل رمز الدخول
-    if (user.totpEnabledAt) return { twoFactor: true, ticket: tfaTicket('admin', user.id, user.tokenVersion) };
-    return this.completeLogin(user, ip);
+    if (user.totpEnabledAt) return { kind: 'company', twoFactor: true, ticket: tfaTicket('admin', user.id, user.tokenVersion) };
+    return { kind: 'company', ...(await this.completeLogin(user, ip)) };
+  }
+
+  /** البريد وكلمة المرور يفتحان منشأة ولوحة المنصة: المستخدم يختار، ثم يُعاد الطلب مع as */
+  private choice(companyName: string) {
+    return { choose: true, options: [{ as: 'company', label: companyName }, { as: 'platform', label: 'إدارة المنصة' }] };
+  }
+
+  /** دخول عضو فريق المنصة من الصفحة الموحّدة: نفس قيود /platform/auth/login (التحقق الثنائي بتذكرة المنصة) */
+  private async platformLogin(a: { id: string; name: string; email: string; role: string; tokenVersion: number; totpEnabledAt: Date | null; totpRecovery: string[]; mustChangePassword: boolean }) {
+    if (a.totpEnabledAt) return { kind: 'platform', twoFactor: true, ticket: tfaTicket('platform', a.id, a.tokenVersion) };
+    await this.prisma.platformAdmin.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
+    return { kind: 'platform', token: platformToken(a), admin: platformMe(a) };
   }
 
   /** الخطوة الثانية: رمز التطبيق (أو رمز استرداد) بعد كلمة المرور الصحيحة */

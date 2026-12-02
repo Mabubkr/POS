@@ -176,5 +176,57 @@ describe('التحقق الثنائي', () => {
     const ok = await call('POST', '/platform/auth/login/2fa', { ticket: step1.j.ticket, code: totpAt(s.j.secret, stepOf() + 1) });
     assert.equal(ok.s, 200, JSON.stringify(ok.j));
     assert.equal((await call('GET', '/platform/companies', undefined, bearer(ok.j.token))).s, 200);
+
+    // صفحة الدخول الموحّدة: عضو المنصة يدخل من /auth/login بتذكرة المنصة نفسها (تحققه الثنائي باقٍ)
+    const u1 = await call('POST', '/auth/login', { email: pe, password: pp });
+    assert.equal(u1.s, 200, JSON.stringify(u1.j));
+    assert.equal(u1.j.kind, 'platform');
+    assert.equal(u1.j.twoFactor, true);
+    assert.equal(u1.j.token, undefined, 'لا رمز قبل الخطوة الثانية');
+    // الرمز الزمني استُعمل أعلاه، فنكمل برمز استرداد
+    const rc = en.j.recoveryCodes[0];
+    assert.equal((await call('POST', '/auth/login/2fa', { ticket: u1.j.ticket, code: rc })).s, 401);
+    const u2 = await call('POST', '/platform/auth/login/2fa', { ticket: u1.j.ticket, code: rc });
+    assert.equal(u2.s, 200, JSON.stringify(u2.j));
+    assert.equal((await call('GET', '/platform/companies', undefined, bearer(u2.j.token))).s, 200);
+    assert.equal((await call('POST', '/auth/login', { email: pe, password: 'Wrong#2026x' })).s, 401);
+  });
+
+  it('صفحة الدخول الموحّدة: حساب منشأة عادي يدخل كما كان، والبريد المشترك يُسأل أين يدخل', async () => {
+    const own = await c.prisma.user.findUniqueOrThrow({ where: { id: f.ownerId } });
+    const oe = `both.${f.tag}@test.local`;
+    const op = 'Both#Pass2026';
+    const u = await c.prisma.user.create({ data: { companyId: f.companyId, roleId: own.roleId, name: 'مدير ومنصة', email: oe, passwordHash: hashPassword(op) } });
+    try {
+      const only = await call('POST', '/auth/login', { email: oe, password: op });
+      assert.equal(only.s, 200, JSON.stringify(only.j));
+      assert.equal(only.j.kind, 'company');
+      assert.ok(only.j.token, JSON.stringify(only.j));
+    assert.equal(only.j.company.id, f.companyId);
+
+      // نفس البريد وكلمة المرور في فريق المنصة (بلا تحقق ثنائي بعد)
+      await c.prisma.platformAdmin.create({ data: { name: 'مشترك', email: oe, passwordHash: hashPassword(op), role: 'SUPPORT' } });
+      const ask = await call('POST', '/auth/login', { email: oe, password: op });
+      assert.equal(ask.s, 200);
+      assert.equal(ask.j.choose, true);
+      assert.equal(ask.j.token, undefined, 'لا رمز قبل الاختيار');
+      assert.deepEqual(ask.j.options.map((o: { as: string }) => o.as), ['company', 'platform']);
+      const asPlatform = await call('POST', '/auth/login', { email: oe, password: op, as: 'platform' });
+      assert.equal(asPlatform.j.kind, 'platform');
+      assert.equal((await call('GET', '/platform/me', undefined, bearer(asPlatform.j.token))).s, 200);
+      assert.equal((await call('GET', '/auth/me', undefined, bearer(asPlatform.j.token))).s, 401, 'رمز المنصة لا يفتح لوحة المنشأة');
+      const asCompany = await call('POST', '/auth/login', { email: oe, password: op, as: 'company' });
+      assert.equal(asCompany.j.kind, 'company');
+      assert.equal((await call('GET', '/auth/me', undefined, bearer(asCompany.j.token))).s, 200);
+
+      // كلمة مرور تطابق حساب المنصة وحده: يدخل المنصة مباشرة بلا سؤال
+      await c.prisma.platformAdmin.update({ where: { email: oe }, data: { passwordHash: hashPassword('Other#Pass2026') } });
+      const p = await call('POST', '/auth/login', { email: oe, password: 'Other#Pass2026' });
+      assert.equal(p.j.kind, 'platform');
+    } finally {
+      await c.prisma.platformAdmin.deleteMany({ where: { email: oe } });
+      await c.prisma.auditLog.deleteMany({ where: { userId: u.id } });
+      await c.prisma.user.delete({ where: { id: u.id } });
+    }
   });
 });

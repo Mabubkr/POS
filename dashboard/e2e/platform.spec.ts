@@ -23,7 +23,7 @@ test.describe('إدارة المنصة', () => {
   });
 
   test('أول دخول: كلمة المرور المؤقتة ثم التحقق الثنائي، ثم الدخول بخطوتين وكل التبويبات تعمل', async ({ page }) => {
-    await page.goto('/platform/login');
+    await page.goto('/login');
     await page.getByLabel('البريد الإلكتروني').fill(admin.email);
     await page.getByLabel('كلمة المرور').fill(admin.password);
     await page.getByRole('button', { name: 'دخول', exact: true }).click();
@@ -61,7 +61,7 @@ test.describe('إدارة المنصة', () => {
 
     // الدخول التالي بخطوتين
     await page.getByRole('button', { name: 'تسجيل الخروج' }).click();
-    await page.goto('/platform/login');
+    await page.goto('/login');
     await page.getByLabel('البريد الإلكتروني').fill(admin.email);
     await page.getByLabel('كلمة المرور').fill(admin.password);
     await page.getByRole('button', { name: 'دخول', exact: true }).click();

@@ -10,7 +10,7 @@ export const platformToken = () => { try { return localStorage.getItem(KEY); } c
 export const setPlatformToken = (t: string) => { try { localStorage.setItem(KEY, t); } catch { /* تجاهل */ } };
 export function platformLogout() {
   try { localStorage.removeItem(KEY); } catch { /* تجاهل */ }
-  window.location.href = '/platform/login';
+  window.location.href = '/login';
 }
 
 export async function papi<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
@@ -24,7 +24,8 @@ export async function papi<T = unknown>(path: string, init: RequestInit = {}): P
   } catch {
     throw new Error('تعذّر الاتصال بالخادم');
   }
-  if (res.status === 401 && path !== '/auth/login') {
+  // خطوات الدخول (كلمة مرور أو رمز خاطئ) تعرض الرسالة ولا تُخرج المستخدم من الصفحة
+  if (res.status === 401 && !path.startsWith('/auth/login')) {
     platformLogout();
     throw new Error('انتهت الجلسة');
   }

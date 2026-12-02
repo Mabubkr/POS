@@ -103,7 +103,7 @@ export default function Team({ me }: { me: PMe }) {
         <Modal title="بيانات دخول العضو" onClose={() => setShown(null)} footer={<button className="btn primary" onClick={() => setShown(null)}>تم</button>}>
           <p>أرسلها له بطريقة آمنة، واطلب منه تغيير كلمة المرور بعد الدخول:</p>
           <div className="secret">
-            <div><span className="muted small">رابط الدخول</span><code>{typeof window !== 'undefined' ? `${window.location.origin}/platform/login` : ''}</code></div>
+            <div><span className="muted small">رابط الدخول</span><code>{typeof window !== 'undefined' ? `${window.location.origin}/login` : ''}</code></div>
             <div><span className="muted small">البريد</span><code>{shown.email}</code></div>
             <div><span className="muted small">كلمة المرور</span><code>{shown.password}</code></div>
           </div>
