@@ -131,12 +131,12 @@ void main() {
     // السبب باختيار جاهز من القائمة بلا كتابة
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('تالف أو مكسور أثناء النقل').last);
+    await tester.tap(find.text('تالف أو مكسور').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('تأكيد الاستلام'));
     await tester.pumpAndSettle();
     expect(api.received.single['lines'], [
-      {'lineId': 'l1', 'receivedQty': '1500', 'shortReason': 'تالف أو مكسور أثناء النقل'},
+      {'lineId': 'l1', 'receivedQty': '1500', 'shortReasonCode': 'DAMAGED'},
     ]);
     expect(find.textContaining('مستلم'), findsWidgets);
   });
@@ -174,15 +174,15 @@ void main() {
     expect(find.textContaining('المطلوب'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'المستلم'), '230');
     await tester.pump();
-    // «سبب آخر…» تفتح حقل كتابة حرة
+    // «أخرى» تفتح حقل كتابة حرة، ويُرسل كودها مع النص
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('سبب آخر…').last);
+    await tester.tap(find.text('أخرى').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'اكتب السبب'), 'طبق ناقص');
     await tester.tap(find.text('تأكيد الاستلام'));
     await tester.pumpAndSettle();
-    expect(api.delivered.single['lines'], [{'lineId': 'pl1', 'receivedQty': '230', 'shortReason': 'طبق ناقص'}]);
+    expect(api.delivered.single['lines'], [{'lineId': 'pl1', 'receivedQty': '230', 'shortReasonCode': 'OTHER', 'shortReason': 'طبق ناقص'}]);
     expect(find.textContaining('بيض 7 طبق + 20 حبة'), findsOneWidget);
   });
 }

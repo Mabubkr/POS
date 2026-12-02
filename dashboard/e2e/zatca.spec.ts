@@ -26,9 +26,13 @@ test.describe('الفوترة الإلكترونية', () => {
 
     await login(page);
     await page.goto('/zatca');
+    // الصفحة تفتح على المستندات؛ الإعداد والأجهزة في تبويبين
+    await expect(page.getByRole('tab', { name: 'المستندات' })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('tab', { name: 'طريقة الإرسال ووحدة التوريد' }).click();
     await expect(page.getByRole('heading', { name: 'طريقة الإرسال' })).toBeVisible();
     await page.locator('label.mode').filter({ hasText: 'ربط مباشر' }).click();
     await expect(chosenMode(page)).toContainText('ربط مباشر');
+    await page.getByRole('tab', { name: /^ربط أجهزة الكاشير/ }).click();
 
     const devices = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'ربط أجهزة الكاشير بمنصة فاتورة' }) });
     const row = devices.getByRole('row').filter({ hasText: deviceName });
@@ -42,10 +46,14 @@ test.describe('الفوترة الإلكترونية', () => {
   test('الوضع يُحفظ: الرجوع إلى «متوقف» يبقى بعد إعادة التحميل', async ({ page }) => {
     await login(page);
     await page.goto('/zatca');
+    await page.getByRole('tab', { name: 'طريقة الإرسال ووحدة التوريد' }).click();
     await page.locator('label.mode').filter({ hasText: 'متوقف' }).click();
     await expect(chosenMode(page)).toContainText('متوقف');
+    // التبويب محفوظ في الرابط فيبقى بعد التحديث
     await page.reload();
     await expect(chosenMode(page)).toContainText('متوقف');
+    await page.getByRole('tab', { name: /^ربط أجهزة الكاشير/ }).click();
     await expect(page.getByRole('heading', { name: 'ربط أجهزة الكاشير بمنصة فاتورة' })).toBeHidden();
+    await expect(page.getByText('ربط الأجهزة مطلوب فقط في «الربط المباشر»')).toBeVisible();
   });
 });

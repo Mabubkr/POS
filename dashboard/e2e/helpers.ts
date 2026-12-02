@@ -1,10 +1,25 @@
-import { expect, Page } from '@playwright/test';
+import { expect, Locator, Page } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
 export interface Account { tag: string; email: string; password: string; company: string; token: string }
 
 export const account = (): Account => JSON.parse(readFileSync(join(__dirname, '.account.json'), 'utf8'));
+
+/** يفتح قائمة الاختيار بالبحث (SearchSelect) ويختار الخيار الذي يحوي النص */
+export async function pick(trigger: Locator, text: string) {
+  await trigger.click();
+  const page = trigger.page();
+  await page.getByRole('textbox', { name: 'بحث' }).fill(text);
+  await page.getByRole('option').filter({ hasText: text }).first().click();
+}
+
+/** يفتح قائمة الاختيار ويعيد خياراتها المطابقة للنص (ثم تُغلق بالضغط على الزر نفسه) */
+export async function expectOption(trigger: Locator, text: string, count = 1) {
+  await trigger.click();
+  await expect(trigger.page().getByRole('option').filter({ hasText: text })).toHaveCount(count);
+  await trigger.click();
+}
 
 /** دخول من صفحة الدخول كما يفعل المدير */
 export async function login(page: Page, a = account()) {

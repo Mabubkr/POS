@@ -79,6 +79,8 @@ export default function DevicesCard({ devices, env, envs, onOnboard }: {
       || a.d.branch.name.localeCompare(b.d.branch.name, 'ar')), // eslint-disable-next-line react-hooks/exhaustive-deps
   [withIssues, filt, q, g]);
   const p = usePaged(rows, 50, `${filt}|${q}|${g}`);
+  // الأقرب انتهاءً أولًا (المنتهية قبل غيرها)
+  const expiring = useMemo(() => devices.filter((d) => d.certExpiry).sort((x, y) => x.certExpiry!.days - y.certExpiry!.days), [devices]);
 
   return (
     <div className="card mt">
@@ -90,6 +92,17 @@ export default function DevicesCard({ devices, env, envs, onOnboard }: {
         كل جهاز كاشير وحدة إصدار مستقلة (EGS) لها شهادة خاصة. للحصول على OTP: بوابة فاتورة ← تسجيل وحدة جديدة.
         في بوابة المطورين استخدم 123345.
       </p>
+      {expiring.length > 0 && (
+        <div className="warn-box">
+          <strong>شهادات أجهزة تحتاج تجديدًا ({expiring.length}):</strong>
+          <ul className="cert-list">
+            {expiring.slice(0, 8).map((d) => (
+              <li key={d.id}><strong>{d.name}</strong> ({d.branch.name}): {d.certExpiry!.text}</li>
+            ))}
+          </ul>
+          {expiring.length > 8 && <span className="small">و{expiring.length - 8} غيرها — اختر بطاقة الشهادات أدناه لعرضها كلها.</span>}
+        </div>
+      )}
       <FilterTiles tiles={tiles} value={filt} onChange={setF} />
       <ListToolbar q={q} onQ={setQ} groupBy={g} onGroupBy={(x) => setG(x as GroupMode)} groupOptions={GROUPS}>
         <span className="muted small">{rows.length} جهاز</span>

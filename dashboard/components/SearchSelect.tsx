@@ -34,6 +34,9 @@ export default function SearchSelect({ value, onChange, options, allLabel, place
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  // داخل <label>: اسم الزر من نص الحقل (الموقع، يورّد له…) لا من الاسم الافتراضي
+  const [inLabel, setInLabel] = useState(false);
+  useEffect(() => { setInLabel(!!box.current?.closest('label')); }, []);
 
   const selected = options.find((o) => o.value === value);
   const label = selected ? selected.label : value === '' && allLabel ? allLabel : placeholder;
@@ -79,7 +82,7 @@ export default function SearchSelect({ value, onChange, options, allLabel, place
   return (
     <div className="ss" ref={box} style={{ minWidth }}>
       <button type="button" className={`ss-btn${selected || (value === '' && allLabel) ? '' : ' ss-ph'}`} disabled={disabled}
-        aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} aria-required={required}
+        aria-haspopup="listbox" aria-expanded={open} aria-label={inLabel ? undefined : ariaLabel} aria-required={required}
         onClick={() => setOpen((o) => !o)} onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } }}>
         <span className="ss-label">{label}</span>
         <span className="ss-caret" aria-hidden>▾</span>

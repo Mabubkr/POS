@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { login } from './helpers';
+import { expectOption, login, pick } from './helpers';
 
 /** التوريد للفروع: طلب الملقا (فرع امتياز في بيانات الشركة النموذجية) يمر بمراحله حتى الاستلام */
 test.describe('التوريد للفروع', () => {
@@ -36,12 +36,13 @@ test.describe('التوريد للفروع', () => {
     await first.fill(String(Math.max(0, issued - 1)));
     await dialog.getByRole('button', { name: 'تأكيد الاستلام' }).click();
     await expect(dialog.locator('.error-box')).toContainText('سبب النقص');
-    await dialog.getByRole('textbox', { name: /^سبب النقص / }).first().fill('عبوة تالفة');
+    // السبب من القائمة (تُعدَّل من «أسباب النقص والرفض»)
+    await dialog.getByRole('combobox', { name: /^سبب النقص / }).first().selectOption({ label: 'تالف أو مكسور' });
     await dialog.getByRole('button', { name: 'تأكيد الاستلام' }).click();
     await expect(dialog.locator('.badge').filter({ hasText: 'مستلم' })).toBeVisible();
     // سبب النقص على السطر نفسه (تطابق كامل)، ويُنشأ إشعار دائن لفاتورة الامتياز بنفس السبب
-    await expect(dialog.getByText('عبوة تالفة', { exact: true })).toBeVisible();
-    await expect(dialog.getByText('نقص في الاستلام: عبوة تالفة')).toBeVisible();
+    await expect(dialog.getByText('تالف أو مكسور', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('نقص في الاستلام: تالف أو مكسور')).toBeVisible();
   });
 
   test('طلب جديد بالكميات المقترحة، والإعدادات تعرض مستويات الفرع', async ({ page }) => {
@@ -53,7 +54,7 @@ test.describe('التوريد للفروع', () => {
     await page.goto('/supply');
     await page.getByRole('button', { name: '+ طلب توريد' }).click();
     const dialog = page.getByRole('dialog', { name: 'طلب توريد' });
-    await dialog.getByLabel('الفرع').selectOption({ label: 'فرع الملقا' });
+    await pick(dialog.getByLabel('الفرع'), 'فرع الملقا');
     // ننتظر اقتراح الفرع الجديد (الامتياز يغطي 30 يومًا) قبل الكتابة، حتى لا يمسح ما كتبناه
     await expect(dialog.getByText(/لتغطية 30 يوم/)).toBeVisible();
     await dialog.getByLabel('إظهار كل الأصناف').check();
@@ -91,12 +92,12 @@ test.describe('التوريد للفروع', () => {
     await page.getByRole('tab', { name: /^الفروع/ }).click();
     await expect(page.getByRole('row').filter({ hasText: 'مستودع جدة' })).toHaveCount(0);
     await page.getByRole('row').filter({ hasText: 'فرع الملقا' }).getByRole('button', { name: 'تعديل' }).click();
-    await expect(page.getByRole('dialog').getByLabel('يورّد له').locator('option', { hasText: 'مستودع جدة' })).toHaveCount(1);
+    await expectOption(page.getByRole('dialog').getByLabel('يورّد له'), 'مستودع جدة');
   });
 
   test('تقرير الصلاحية: يُفتح على المستودع أولًا ويعرض المؤشرات', async ({ page }) => {
     await page.goto('/supply/expiry');
-    await expect(page.getByLabel('الموقع')).toHaveValue(/.+/);
+    await expect(page.getByLabel('الموقع')).not.toContainText('اختر');
     await expect(page.locator('.kpi-label').filter({ hasText: 'منتهٍ في الرصيد' })).toBeVisible();
     await page.getByLabel('ينتهي خلال').selectOption('60');
     await expect(page.locator('.kpi-label').filter({ hasText: 'ينتهي خلال 60 يوم' })).toBeVisible();
@@ -116,7 +117,7 @@ test.describe('التوريد للفروع', () => {
     await expect(page.getByText('لا رحلات في هذا اليوم')).toBeVisible();
     await page.getByRole('button', { name: '+ رحلة' }).click();
     const plan = page.getByRole('dialog', { name: 'رحلة جديدة' });
-    await expect(plan.getByLabel('من (المستودع)').locator('option', { hasText: 'فرع العليا' })).toHaveCount(1);
+    await expectOption(plan.getByLabel('من (المستودع)'), 'فرع العليا');
     await expect(plan.getByLabel('السيارة').locator('option', { hasText: 'ناقل خارجي' })).toHaveCount(1);
     await expect(plan.getByRole('button', { name: 'حفظ الرحلة' })).toBeDisabled();
 
