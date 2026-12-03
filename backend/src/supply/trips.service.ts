@@ -69,7 +69,8 @@ export class TripsService {
       },
       orderBy: [{ urgent: 'desc' }, { submittedAt: 'asc' }],
       include: { _count: { select: { lines: true } } },
-      take: 300,
+      // طلبات الامتياز الشهرية لمئات الفروع قد تتجاوز المئات في يوم واحد
+      take: 2000,
     });
     const busy = await this.prisma.tripStop.findMany({
       where: { requestId: { in: rows.map((r) => r.id) }, ...ACTIVE_STOP, ...(exceptTripId ? { tripId: { not: exceptTripId } } : {}) },

@@ -14,7 +14,8 @@ type Tab = 'vehicles' | 'drivers' | 'alerts';
  */
 export default function FleetPage() {
   const { session } = useFrame();
-  const central = !session?.user.scope || session.user.scope.type === 'ALL';
+  // قبل تحميل الجلسة لا يُفترض أنه مركزي (حتى لا يُطلب ما لا يملكه مستخدم الامتياز)
+  const central = !!session && (!session.user.scope || session.user.scope.type === 'ALL');
   const [tab, setTab] = useState<Tab>('vehicles');
   const [alerts, setAlerts] = useState<FleetAlert[]>([]);
   const [franchisees, setFranchisees] = useState<Franchisee[]>([]);
