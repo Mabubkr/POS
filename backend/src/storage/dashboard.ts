@@ -16,7 +16,9 @@ export function dashboardMiddleware() {
 
   return (req: Request, res: Response, next: NextFunction) => {
     if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) return next();
-    const rel = normalize(decodeURIComponent(req.path)).replace(/^([/\\])+/, '');
+    let decoded: string;
+    try { decoded = decodeURIComponent(req.path); } catch { return res.status(400).end(); }
+    const rel = normalize(decoded).replace(/^([/\\])+/, '');
     if (rel.includes('..')) return res.status(400).end();
     const hit = file(join(root, rel)) ?? file(join(root, `${rel.replace(/[/\\]$/, '')}.html`)) ?? (rel === '' ? join(root, 'index.html') : null);
     // المسار تحقّقنا منه داخل مجلد اللوحة؛ dotfiles: Express 5 يرفض أي مسار فيه مجلد يبدأ بنقطة (مثل .next-e2e)

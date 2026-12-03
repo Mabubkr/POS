@@ -28,7 +28,10 @@ export async function deleteUpload(prisma: PrismaService, url?: string | null) {
 export function uploadsMiddleware(prisma: PrismaService) {
   return async (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-    const url = `/uploads${decodeURIComponent(req.path)}`;
+    // رابط مشوّه (%E0%A4%A…) يُرفض بـ400 بدل خطأ خادم يلوّث سجل الأخطاء
+    let path: string;
+    try { path = decodeURIComponent(req.path); } catch { return res.status(400).end(); }
+    const url = `/uploads${path}`;
     if (url.includes('..')) return res.status(400).end();
     const file = local(url);
     res.setHeader('Cache-Control', 'public, max-age=604800, immutable');

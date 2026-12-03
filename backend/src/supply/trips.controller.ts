@@ -1,8 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+﻿import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsNumber, IsOptional, IsString, IsUUID, MaxLength, MinLength,
-} from 'class-validator';
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsNumber, IsOptional, IsString, IsUUID, MaxLength, MinLength, Min, Max } from 'class-validator';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { Actor } from './supply.service';
 import { TripsService } from './trips.service';
@@ -28,8 +27,8 @@ class TripDto {
 class DeliverDto {
   @IsString() @MinLength(1) @MaxLength(80) receivedBy: string;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
-  @IsOptional() @IsNumber() lat?: number;
-  @IsOptional() @IsNumber() lng?: number;
+  @IsOptional() @IsNumber() @Min(-90) @Max(90) lat?: number;
+  @IsOptional() @IsNumber() @Min(-180) @Max(180) lng?: number;
 }
 
 class FailDto {

@@ -212,7 +212,9 @@ export class TripsService {
     const s = await this.prisma.tripStop.findFirst({ where: { id: stopId, tripId: t.id } });
     if (!s) throw new NotFoundException('المحطة غير موجودة');
     if (s.status !== 'PENDING') throw new ConflictException('سُجّلت هذه المحطة مسبقًا');
-    await this.prisma.tripStop.update({ where: { id: s.id }, data });
+    // تحديث ذرّي: ضغطتان متزامنتان (أو رابط مشارَك) لا تُسجّلان المحطة مرتين
+    const done = await this.prisma.tripStop.updateMany({ where: { id: s.id, status: 'PENDING' }, data: data as Prisma.TripStopUpdateManyMutationInput });
+    if (!done.count) throw new ConflictException('المحطة سُجّلت بالفعل');
     await completeIfDone(this.prisma, t.id);
     return this.forDriver(token);
   }
