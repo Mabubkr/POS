@@ -23,6 +23,8 @@ export interface InvItem {
   purchaseFactor: string;
   storageUnit: string | null;
   storageFactor: string;
+  /** وزن الوحدة الأساسية بالكيلو (للأصناف المعدودة) */
+  unitWeightKg?: string | null;
   sapCode: string | null;
   supplyMode?: 'WAREHOUSE' | 'SUPPLIER';
   franchisePolicy?: 'MANDATORY' | 'OPTIONAL' | 'EXEMPT';

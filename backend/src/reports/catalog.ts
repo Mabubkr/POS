@@ -205,7 +205,7 @@ export const G = {
   summary: 'ملخص المبيعات', details: 'تفاصيل المبيعات', items: 'الأصناف والتصنيفات', pay: 'المدفوعات وأيام العمل',
   cashier: 'الكاشير والورديات',
   promo: 'العروض والخصومات', cost: 'التكلفة والربحية', compare: 'مقارنات المبيعات', customers: 'العملاء', close: 'الإقفال والمراجعة',
-  purchases: 'المشتريات والوارد', suppliers: 'الموردون', zatca: 'الفوترة الإلكترونية', franchise: 'الامتياز',
+  purchases: 'المشتريات والوارد', suppliers: 'الموردون', zatca: 'الفوترة الإلكترونية', franchise: 'الامتياز', fleet: 'الأسطول والتوزيع',
 };
 
 export const REPORTS: ReportDef[] = [
@@ -1606,6 +1606,128 @@ EXTRA_REPORTS.push({
   filters: [...SCOPE, 'cashier', 'voidKind', 'groupBy'],
   groupBy: [{ key: '', label: 'حسب السبب' }, { key: 'cashier', label: 'السبب والكاشير الموافِق' }, { key: 'branch', label: 'السبب والفرع' }],
   run: voidReturnReasons,
+});
+REPORTS.push(EXTRA_REPORTS[EXTRA_REPORTS.length - 1]);
+
+// ═════════════════════ الأسطول والتوزيع ═════════════════════
+
+/** الرحلات المرئية: الامتياز رحلاته فقط، والمحصور رحلات مستودعاته ورحلات المنشأة لفروعه */
+function tripScope(f: F) {
+  if (f.viewerFranchiseeId) return Prisma.sql`AND t."franchiseeId" = ${f.viewerFranchiseeId}::uuid`;
+  if (!f.branchIds) return Prisma.empty;
+  return Prisma.sql`AND (t."sourceId" = ANY(${f.branchIds}::uuid[]) OR (t."franchiseeId" IS NULL AND EXISTS (
+    SELECT 1 FROM "TripStop" x WHERE x."tripId" = t.id AND x."branchId" = ANY(${f.branchIds}::uuid[]))))`;
+}
+
+/** أسماء المركبات والسائقين قد تتكرر بين المنشأة وشركات الامتياز: يُميَّز المالك لغير مستخدم الامتياز */
+const ownerTag = (f: F) => (f.viewerFranchiseeId ? Prisma.sql`''` : Prisma.sql`COALESCE(' · ' || fr.name, '')`);
+const TRIP_DIM: Record<string, { sql: (f: F) => Prisma.Sql; label: string }> = {
+  vehicle: { sql: (f) => Prisma.sql`COALESCE(v.name || COALESCE(' (' || v.plate || ')', '') || ${ownerTag(f)}, 'بلا سيارة مسجّلة')`, label: 'السيارة' },
+  driver: { sql: (f) => Prisma.sql`COALESCE(d.name, t."driverName", 'بلا سائق') || ${ownerTag(f)}`, label: 'السائق' },
+  source: { sql: () => Prisma.sql`b.name`, label: 'المستودع' },
+  owner: { sql: () => Prisma.sql`COALESCE(fr.name, 'المنشأة')`, label: 'المالك' },
+  month: { sql: () => Prisma.sql`to_char(t.date, 'YYYY-MM')`, label: 'الشهر' },
+  trip: { sql: () => Prisma.sql`t.number || ' · ' || to_char(t.date, 'YYYY-MM-DD')`, label: 'الرحلة' },
+};
+
+/** أداء الرحلات وتكاليفها: التسليم والتعذّر والالتزام بالموعد والمسافة والوقود والحمولة */
+async function tripPerformance(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const g = TRIP_DIM[c.q.groupBy ?? ''] ?? TRIP_DIM.vehicle;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    WITH s AS (
+      SELECT "tripId", COUNT(*) AS stops, COUNT(*) FILTER (WHERE status = 'DELIVERED') AS delivered,
+        COUNT(*) FILTER (WHERE status = 'FAILED') AS failed
+      FROM "TripStop" GROUP BY 1
+    )
+    SELECT ${g.sql(f)} AS dim, COUNT(*) AS trips, SUM(s.stops) AS stops, SUM(s.delivered) AS delivered, SUM(s.failed) AS failed,
+      COUNT(*) FILTER (WHERE t."plannedAt" IS NOT NULL) AS planned,
+      COUNT(*) FILTER (WHERE t."plannedAt" IS NOT NULL AND t."departedAt" <= t."plannedAt" + interval '15 minutes') AS ontime,
+      AVG(EXTRACT(EPOCH FROM (t."completedAt" - t."departedAt")) / 3600) FILTER (WHERE t."completedAt" IS NOT NULL) AS hours,
+      SUM(GREATEST(t."endOdometer" - t."startOdometer", 0)) AS km,
+      SUM(t."fuelCost") AS fuel, SUM(t."otherCost") AS other,
+      SUM(t."loadKg") AS load, SUM(v."capacityKg") FILTER (WHERE t."loadKg" IS NOT NULL) AS cap
+    FROM "Trip" t JOIN s ON s."tripId" = t.id JOIN "Branch" b ON b.id = t."sourceId"
+    LEFT JOIN "Vehicle" v ON v.id = t."vehicleId" LEFT JOIN "Driver" d ON d.id = t."driverId" LEFT JOIN "Franchisee" fr ON fr.id = t."franchiseeId"
+    WHERE t."companyId" = ${f.companyId}::uuid AND t.status IN ('DEPARTED', 'COMPLETED')
+      AND t.date BETWEEN ${day(f.from)} AND ${day(f.to)} ${tripScope(f)}
+    GROUP BY 1 ORDER BY trips DESC, 1 LIMIT ${LIMIT}`;
+  const columns: Col[] = [
+    col('dim', g.label, 'text'), col('trips', 'الرحلات', 'int', true), col('stops', 'المحطات', 'int', true),
+    col('delivered', 'سُلّمت', 'int', true), col('failed', 'تعذّرت', 'int', true), col('success', 'نسبة التسليم', 'pct'),
+    col('ontimeRate', 'الخروج في الموعد', 'pct'), col('hours', 'متوسط مدة الرحلة (ساعة)', 'qty'),
+    col('km', 'المسافة (كم)', 'int', true), col('fuel', 'الوقود', 'money', true), col('other', 'مصاريف أخرى', 'money', true),
+    col('cost', 'إجمالي التكلفة', 'money', true), col('perStop', 'التكلفة لكل محطة', 'money'), col('perKm', 'التكلفة لكل كم', 'money'),
+    col('load', 'الحمولة (كجم)', 'int', true), col('util', 'إشغال السعة', 'pct'),
+  ];
+  const out = normalize(rows.map((r) => {
+    const cost = Number(r.fuel ?? 0) + Number(r.other ?? 0);
+    return {
+      ...r, success: ratio(r.delivered, r.stops), ontimeRate: ratio(r.ontime, r.planned), cost,
+      perStop: Number(r.delivered) ? Math.round(cost / Number(r.delivered)) : null, perKm: Number(r.km) ? Math.round(cost / Number(r.km)) : null,
+      util: ratio(r.load, r.cap), hours: r.hours == null ? null : Number(r.hours).toFixed(1),
+    };
+  }), columns);
+  const sum = (k: string) => rows.reduce((t, r) => t + Number(r[k] ?? 0), 0);
+  return {
+    columns, rows: out, totals: totalsOf(out, columns),
+    chart: { x: 'dim', y: 'trips', kind: 'bar' },
+    kpis: [
+      { label: 'رحلات', value: sum('trips'), type: 'int' },
+      { label: 'محطات سُلّمت', value: sum('delivered'), type: 'int' },
+      { label: 'محطات تعذّرت', value: sum('failed'), type: 'int' },
+      { label: 'تكلفة التشغيل', value: sum('fuel') + sum('other'), type: 'money' },
+    ],
+    note: 'الرحلات التي خرجت. «الخروج في الموعد»: خرجت خلال 15 دقيقة من الموعد المخطط (للرحلات التي لها موعد). المسافة من عدّاد الخروج والعودة، والحمولة تقديرية من وزن الأصناف، والإشغال مقابل سعة السيارة المسجّلة.',
+  };
+}
+
+/** المحطات المتعذّرة حسب السبب: ما أُعيدت جدولته وما أُرجع للمستودع */
+async function failedStops(c: Ctx): Promise<Result> {
+  const f = c.f;
+  const g = c.q.groupBy ?? '';
+  const dim = g === 'branch' ? Prisma.sql`fb.name` : g === 'driver' || g === 'vehicle' ? TRIP_DIM[g].sql(f) : Prisma.sql`NULL::text`;
+  const rows = await c.prisma.$queryRaw<Record<string, unknown>[]>`
+    SELECT COALESCE(NULLIF(st."failReason", ''), 'بدون سبب') AS reason, ${dim} AS dim, COUNT(*) AS stops,
+      COUNT(*) FILTER (WHERE st."returnedAt" IS NOT NULL) AS returned,
+      COUNT(*) FILTER (WHERE st."returnedAt" IS NULL AND EXISTS (
+        SELECT 1 FROM "TripStop" n WHERE n."requestId" = st."requestId" AND n.id <> st.id AND n.status = 'DELIVERED')) AS redelivered
+    FROM "TripStop" st JOIN "Trip" t ON t.id = st."tripId" JOIN "Branch" fb ON fb.id = st."branchId"
+    LEFT JOIN "Vehicle" v ON v.id = t."vehicleId" LEFT JOIN "Driver" d ON d.id = t."driverId" LEFT JOIN "Franchisee" fr ON fr.id = t."franchiseeId"
+    WHERE t."companyId" = ${f.companyId}::uuid AND st.status = 'FAILED'
+      AND t.date BETWEEN ${day(f.from)} AND ${day(f.to)} ${tripScope(f)}
+    GROUP BY 1, 2 ORDER BY stops DESC LIMIT ${LIMIT}`;
+  const columns: Col[] = [
+    col('reason', 'السبب', 'text'),
+    ...(g ? [col('dim', g === 'branch' ? 'الفرع' : g === 'driver' ? 'السائق' : 'السيارة', 'text')] : []),
+    col('stops', 'محطات تعذّرت', 'int', true), col('redelivered', 'سُلّمت في رحلة لاحقة', 'int', true), col('returned', 'أُرجعت للمستودع', 'int', true),
+  ];
+  const out = normalize(rows, columns);
+  return {
+    columns, rows: out, totals: totalsOf(out, columns),
+    chart: g ? undefined : { x: 'reason', y: 'stops', kind: 'bar' },
+    note: 'السبب كما سجّله السائق أو عند إنهاء الرحلة. ما لم يُسلَّم بعد ولم يُرجع ما زال بانتظار رحلة.',
+  };
+}
+
+EXTRA_REPORTS.push({
+  id: '63', group: G.fleet, title: 'أداء الرحلات وتكاليفها',
+  desc: 'لكل سيارة أو سائق أو مستودع أو شهر: الرحلات والمحطات ونسبة التسليم، الخروج في الموعد، المسافة والوقود والتكلفة لكل محطة وكم، والحمولة مقابل السعة.',
+  filters: [...SCOPE, 'groupBy'],
+  groupBy: [
+    { key: 'vehicle', label: 'حسب السيارة' }, { key: 'driver', label: 'حسب السائق' }, { key: 'source', label: 'حسب المستودع' },
+    { key: 'owner', label: 'حسب المالك (المنشأة / الامتياز)' }, { key: 'month', label: 'حسب الشهر' }, { key: 'trip', label: 'كل رحلة' },
+  ],
+  run: tripPerformance,
+});
+REPORTS.push(EXTRA_REPORTS[EXTRA_REPORTS.length - 1]);
+
+EXTRA_REPORTS.push({
+  id: '64', group: G.fleet, title: 'المحطات المتعذّرة حسب السبب',
+  desc: 'عدد المحطات التي تعذّر تسليمها لكل سبب، وما سُلّم منها لاحقًا وما أُرجع للمستودع، مع تفصيل حسب الفرع أو السائق أو السيارة.',
+  filters: [...SCOPE, 'groupBy'],
+  groupBy: [{ key: '', label: 'حسب السبب' }, { key: 'branch', label: 'السبب والفرع' }, { key: 'driver', label: 'السبب والسائق' }, { key: 'vehicle', label: 'السبب والسيارة' }],
+  run: failedStops,
 });
 REPORTS.push(EXTRA_REPORTS[EXTRA_REPORTS.length - 1]);
 

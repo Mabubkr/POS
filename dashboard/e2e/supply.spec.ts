@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+﻿import { expect, test } from '@playwright/test';
 import { expectOption, login, pick } from './helpers';
 
 /** التوريد للفروع: طلب الملقا (فرع امتياز في بيانات الشركة النموذجية) يمر بمراحله حتى الاستلام */
@@ -103,22 +103,40 @@ test.describe('التوريد للفروع', () => {
     await expect(page.locator('.kpi-label').filter({ hasText: 'ينتهي خلال 60 يوم' })).toBeVisible();
   });
 
-  test('رحلات التوزيع: السيارة في الإعدادات، والمخطِّط يعرض المستودع والسيارة، ورابط سائق خاطئ يُرفض', async ({ page }) => {
-    await page.goto('/supply/settings');
-    await page.getByRole('button', { name: 'سيارات التوزيع' }).click();
-    await expect(page.getByRole('cell', { name: 'سيارة التوزيع 1' })).toBeVisible();
+  test('الأسطول والرحلات: سيارة بوثائقها، سائق برخصة منتهية يُنبَّه عنه، والمخطِّط يعرض السيارة، ورابط سائق خاطئ يُرفض', async ({ page }) => {
+    await page.goto('/supply/fleet');
+    await expect(page.getByRole('row').filter({ hasText: 'سيارة التوزيع 1' })).toContainText('مبرّدة');
     await page.getByRole('button', { name: '+ سيارة' }).click();
     const v = page.getByRole('dialog', { name: 'سيارة جديدة' });
     await v.getByLabel('الاسم *').fill('ناقل خارجي');
+    await v.getByLabel('النوع').selectOption({ label: 'شاحنة' });
+    await v.getByLabel('الحمولة القصوى (كجم)').fill('3000');
+    await v.getByLabel('انتهاء الاستمارة').fill('2030-01-31');
     await v.getByRole('button', { name: 'حفظ' }).click();
-    await expect(page.getByRole('cell', { name: 'ناقل خارجي' })).toBeVisible();
+    const row = page.getByRole('row').filter({ hasText: 'ناقل خارجي' });
+    await expect(row).toContainText('شاحنة');
+    await expect(row).toContainText('3,000 كجم');
+
+    await page.getByRole('tab', { name: 'السائقون' }).click();
+    await page.getByRole('button', { name: '+ سائق' }).click();
+    const d = page.getByRole('dialog', { name: 'سائق جديد' });
+    await d.getByLabel('الاسم *').fill('سائق الاختبار');
+    await d.getByLabel('انتهاء الرخصة').fill('2020-01-01');
+    await d.getByRole('button', { name: 'حفظ' }).click();
+    await expect(page.getByRole('row').filter({ hasText: 'سائق الاختبار' })).toContainText('منتهية');
+    await expect(page.locator('p.error-box')).toContainText('تمنع الخروج');
+    await page.getByRole('tab', { name: /^التنبيهات/ }).click();
+    await expect(page.getByRole('row').filter({ hasText: 'سائق الاختبار' })).toContainText('رخصة القيادة');
 
     await page.goto('/supply/trips');
     await expect(page.getByText('لا رحلات في هذا اليوم')).toBeVisible();
-    await page.getByRole('button', { name: '+ رحلة' }).click();
+    await page.getByRole('button', { name: '+ رحلة', exact: true }).click();
     const plan = page.getByRole('dialog', { name: 'رحلة جديدة' });
     await expectOption(plan.getByLabel('من (المستودع)'), 'فرع العليا');
     await expect(plan.getByLabel('السيارة').locator('option', { hasText: 'ناقل خارجي' })).toHaveCount(1);
+    // السائق برخصة منتهية: تنبيه في المخطِّط قبل الحفظ
+    await plan.getByRole('combobox', { name: /^السائق/ }).selectOption({ label: 'سائق الاختبار' });
+    await expect(plan.getByRole('alert')).toContainText('رخصة السائق منتهية');
     await expect(plan.getByRole('button', { name: 'حفظ الرحلة' })).toBeDisabled();
 
     await page.goto('/driver?t=not-a-real-token-at-all-xx');

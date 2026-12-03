@@ -134,6 +134,8 @@ model Franchisee {
   company     Company  @relation(fields: [companyId], references: [id])
   branches    Branch[]
   ownerships  BranchOwnership[]
+  vehicles    Vehicle[]
+  drivers     Driver[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -854,6 +856,8 @@ model InventoryItem {
   // التوريد للفروع
   supplyMode      String  @default("WAREHOUSE") // WAREHOUSE (من المستودع) | SUPPLIER (يورّده المورّد مباشرة للفروع)
   franchisePolicy String  @default("MANDATORY") // شراء الامتياز من المنشأة: MANDATORY | OPTIONAL | EXEMPT
+  /// وزن الوحدة الأساسية بالكيلو (للأصناف المعدودة: حبة، علبة…). الجرام والكيلو والمل واللتر تُحسب تلقائيًا
+  unitWeightKg    Decimal? @db.Decimal(12, 4)
   shelfLifeDays   Int?    // الصلاحية بالأيام من الاستلام (تُقترح عند الاستلام)
   reorderLevel   Decimal? @db.Decimal(18, 4)
   isActive       Boolean  @default(true)
@@ -2080,17 +2084,52 @@ enum StopStatus {
 
 /// سيارة توزيع للمنشأة (أو ناقل خارجي باسمه)
 model Vehicle {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  name      String
-  plate     String?
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  /// المالك: null = المنشأة، وإلا شركة الامتياز
+  franchiseeId String?   @db.Uuid
+  name         String
+  plate        String?
+  /// VAN | TRUCK | PICKUP | CAR | MOTORCYCLE
+  kind         String    @default("VAN")
+  refrigerated Boolean   @default(false)
+  capacityKg   Int?
+  /// الاستمارة والتأمين والفحص الدوري: منتهية = لا تخرج بها رحلة
+  registrationExpiry DateTime? @db.Date
+  insuranceExpiry    DateTime? @db.Date
+  inspectionExpiry   DateTime? @db.Date
+  nextServiceDate    DateTime? @db.Date
+  nextServiceKm      Int?
+  odometerKm         Int?
+  notes        String?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
 
-  trips Trip[]
+  franchisee Franchisee? @relation(fields: [franchiseeId], references: [id])
+  trips      Trip[]
 
-  @@unique([companyId, name])
+  @@index([companyId, franchiseeId])
 }
+
+/// سائق مسجّل: رخصته وتاريخ انتهائها، يتبع المنشأة أو شركة امتياز
+model Driver {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  franchiseeId  String?   @db.Uuid
+  name          String
+  phone         String?
+  licenseNumber String?
+  licenseExpiry DateTime? @db.Date
+  notes         String?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+
+  franchisee Franchisee? @relation(fields: [franchiseeId], references: [id])
+  trips      Trip[]
+
+  @@index([companyId, franchiseeId])
+}
+
 
 /// رحلة يومية من مستودع: محطات مرتبة، كل محطة طلب توريد لفرع
 model Trip {
@@ -2100,6 +2139,22 @@ model Trip {
   date        DateTime   @db.Date
   sourceId    String     @db.Uuid
   vehicleId   String?    @db.Uuid
+  /// DELIVERY: المستودع يوصّل بسيارته | PICKUP: الفرع (أو الامتياز) يستلم من المستودع بسيارته
+  kind        String     @default("DELIVERY")
+  /// مالك الرحلة وسيارتها: null = المنشأة، وإلا شركة الامتياز
+  franchiseeId String?   @db.Uuid
+  driverId    String?    @db.Uuid
+  /// موعد الخروج المخطط (للالتزام بالمواعيد)
+  plannedAt   DateTime?
+  /// الحمولة التقديرية بالكيلو عند الخروج
+  loadKg      Int?
+  startOdometer Int?
+  endOdometer   Int?
+  /// بالهللة
+  fuelCost    Int        @default(0)
+  otherCost   Int        @default(0)
+  costNote    String?
+  closeReason String?
   driverName  String?
   driverPhone String?
   status      TripStatus @default(PLANNED)
@@ -2112,10 +2167,12 @@ model Trip {
   createdAt   DateTime   @default(now())
 
   vehicle Vehicle?   @relation(fields: [vehicleId], references: [id])
+  driver  Driver?    @relation(fields: [driverId], references: [id])
   stops   TripStop[]
 
   @@unique([companyId, number])
   @@index([companyId, date])
+  @@index([companyId, franchiseeId])
 }
 
 model TripStop {
@@ -2132,6 +2189,8 @@ model TripStop {
   failReason  String?
   lat         Float?
   lng         Float?
+  /// تعذّرت فأُرجعت بضاعتها للمستودع وأُلغي الطلب
+  returnedAt  DateTime?
 
   trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
 

@@ -1,4 +1,4 @@
-import { oneBranch } from '../auth/scope';
+﻿import { oneBranch } from '../auth/scope';
 import {
   BadRequestException,
   ForbiddenException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards,
@@ -6,8 +6,7 @@ import {
 import { InventoryItemType, StockDocType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested,
-} from 'class-validator';
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested, ValidateIf } from 'class-validator';
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { businessDateOf, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
@@ -33,6 +32,8 @@ class ItemDto {
   @IsOptional() @IsString() storageUnit?: string;
   @IsOptional() @IsNumberString() storageFactor?: string;
   @IsOptional() @IsString() sapCode?: string;
+  /** وزن الوحدة الأساسية بالكيلو (للأصناف المعدودة) لتقدير حمولة الرحلات */
+  @IsOptional() @ValidateIf((_o, v) => v !== null && v !== '') @IsNumberString() unitWeightKg?: string | null;
   // التوريد للفروع
   @IsOptional() @IsIn(['WAREHOUSE', 'SUPPLIER']) supplyMode?: string;
   @IsOptional() @IsIn(['MANDATORY', 'OPTIONAL', 'EXEMPT']) franchisePolicy?: string;
@@ -373,6 +374,7 @@ export class InventoryController {
       storageUnit: dto.storageUnit?.trim() || null,
       storageFactor: dto.storageUnit ? Fx.of(dto.storageFactor!).toFixed(4) : '1',
       sapCode: dto.sapCode?.trim() || null,
+      ...(dto.unitWeightKg !== undefined ? { unitWeightKg: dto.unitWeightKg && Fx.of(dto.unitWeightKg).isPos() ? Fx.of(dto.unitWeightKg).toFixed(4) : null } : {}),
       supplyMode: dto.supplyMode,
       franchisePolicy: dto.franchisePolicy,
       ...(dto.shelfLifeDays !== undefined ? { shelfLifeDays: dto.shelfLifeDays || null } : {}),

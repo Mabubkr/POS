@@ -509,6 +509,48 @@ export class SupplyService {
   }
 
   /**
+   * إرجاع طلب مصروف لم يصل (تعذّر تسليمه) إلى المستودع المصدر، وإلغاؤه:
+   * الكميات تعود لرصيد المستودع بتكلفة صرفها. فرع مملوك: يُقفل «مخزون بالطريق».
+   * فرع امتياز: تُعكس تكلفة المبيعات، ويُصدر إشعار دائن بكامل الفاتورة (ويُصدَّق إن كانت الفاتورة مصدّقة).
+   */
+  async returnToSource(a: Actor, id: string, reason: string) {
+    const pre = await this.load(a, id, 'any');
+    if (!inScope(a, pre.sourceId)) throw new ForbiddenException('الإرجاع إلى مستودع خارج نطاقك');
+    if (pre.status !== 'ISSUED') throw new ConflictException('يُرجع الطلب المصروف الذي لم يُستلم فقط');
+    const why = reason.trim() || 'تعذّر التسليم';
+    await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "SupplyRequest" WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked?.status !== 'ISSUED') throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
+      const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const franchise = !!r.franchiseeId;
+      const base = { companyId: r.companyId, refType: 'SUPPLY_RETURN', refId: r.id, userId: a.userId ?? null };
+      const jl: JLine[] = [];
+      const back: { lineId: string; itemId: string; quantity: Fx; net: number }[] = [];
+      for (const l of r.lines) {
+        const issued = Fx.of(l.issuedQty ?? 0);
+        if (!issued.isPos()) continue;
+        const sentLot = ((l.issueLots as { expiryDate: string | null }[] | null) ?? []).map((x) => x.expiryDate).filter((x): x is string => !!x).sort()[0];
+        const p = (await move(
+          tx,
+          { ...base, branchId: r.sourceId, itemId: l.itemId, refLineId: l.id, type: 'TRANSFER_IN', expiryDate: sentLot ? new Date(`${sentLot}T00:00:00Z`) : null },
+          { kind: 'receive', qty: issued, unitCost: Fx.of(l.issuedValue).div(issued), exactCounterpart: l.issuedValue },
+        ))!;
+        jl.push({ account: '1300', amount: p.inventory, branchId: r.sourceId, itemId: l.itemId });
+        jl.push({ account: '5400', amount: p.variance, branchId: r.sourceId });
+        // مملوك: يُقفل المخزون بالطريق. امتياز: تُعكس تكلفة المبيعات
+        jl.push({ account: franchise ? '5100' : '1310', amount: -l.issuedValue, branchId: r.sourceId });
+        back.push({ lineId: l.id, itemId: l.itemId, quantity: issued, net: l.lineAmount });
+      }
+      await journal(tx, { companyId: r.companyId, branchId: r.sourceId, date: new Date(), refType: 'SUPPLY_RETURN', refId: r.id, memo: `إرجاع طلب توريد ${r.number} للمستودع: ${why}`, lines: jl });
+      if (franchise) {
+        await createCreditNote(tx, r, { source: 'SHORTAGE', status: 'APPROVED', reason: `مرتجع للمستودع (لم يُسلَّم): ${why}`, lines: back, userId: a.userId ?? null });
+      }
+      await tx.supplyRequest.update({ where: { id }, data: { status: 'CANCELLED', rejectReason: `أُرجع للمستودع: ${why}` } });
+    }, TX);
+    return this.get(a, id);
+  }
+
+  /**
    * الفرع: استلام ما وصل فعلًا. النقص يحتاج سببًا.
    * مملوك: يدخل رصيد الفرع بتكلفة الصرف، والنقص عجز نقل على المنشأة.
    * امتياز: يدخل رصيد الفرع بسعر الفاتورة (تكلفة شركة الامتياز). وإن سجّل الفرع سعرًا أقل (خصم على الفاتورة)

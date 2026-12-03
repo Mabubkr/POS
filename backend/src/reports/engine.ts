@@ -15,6 +15,8 @@ export interface F {
   from: Date;
   to: Date;
   branchIds: string[] | null;
+  /** مستخدم شركة امتياز: تقارير الأسطول تعرض رحلاتها فقط */
+  viewerFranchiseeId?: string | null;
   /** فروع مشتراة لمستخدم شركة امتياز: تُستبعد مبيعاتها قبل تاريخ الشراء */
   since?: Record<string, string> | null;
   userId?: string;

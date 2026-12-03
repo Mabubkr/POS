@@ -13,7 +13,7 @@ interface Form {
   name: string; nameEn: string; sku: string; sapCode: string; type: ItemType; categoryId: string;
   baseUnit: string; purchaseUnit: string; purchaseFactor: string; storageUnit: string; storageFactor: string;
   reorderLevel: string; isActive: boolean;
-  supplyMode: string; franchisePolicy: string; shelfLifeDays: string;
+  supplyMode: string; franchisePolicy: string; shelfLifeDays: string; unitWeightKg: string;
   recipeOutput: string; recipe: { itemId: string; quantity: string }[];
 }
 /** الوحدات الشائعة، وتحويلات وحدة الشراء المعروفة إلى الوحدة الأساسية */
@@ -23,6 +23,8 @@ const UNITS: { group: string; units: string[] }[] = [
   { group: 'عدد', units: ['حبة', 'شريحة', 'رغيف', 'علبة', 'كيس', 'باكيت', 'كرتون'] },
 ];
 const KNOWN_UNITS = UNITS.flatMap((g) => g.units);
+/** وحدات يُعرف وزنها (الحجم بكثافة الماء تقريبًا): لا تحتاج «وزن الوحدة» لحساب حمولة الرحلات */
+const WEIGHED = ['جم', 'كجم', 'مل', 'لتر'];
 const CONVERSIONS: Record<string, Record<string, number>> = {
   جم: { كجم: 1000 },
   مل: { لتر: 1000 },
@@ -54,7 +56,7 @@ const empty: Form = {
   name: '', nameEn: '', sku: '', sapCode: '', type: 'RAW', categoryId: '', baseUnit: 'جم', purchaseUnit: '', purchaseFactor: '',
   storageUnit: '', storageFactor: '',
   reorderLevel: '', isActive: true, recipeOutput: '', recipe: [],
-  supplyMode: 'WAREHOUSE', franchisePolicy: 'MANDATORY', shelfLifeDays: '',
+  supplyMode: 'WAREHOUSE', franchisePolicy: 'MANDATORY', shelfLifeDays: '', unitWeightKg: '',
 };
 
 export default function InventoryItemsPage() {
@@ -103,6 +105,7 @@ export default function InventoryItemsPage() {
     storageUnit: i.storageUnit ?? '', storageFactor: i.storageUnit ? i.storageFactor : '',
     reorderLevel: i.reorderLevel ?? '', isActive: i.isActive,
     supplyMode: i.supplyMode ?? 'WAREHOUSE', franchisePolicy: i.franchisePolicy ?? 'MANDATORY', shelfLifeDays: i.shelfLifeDays ? String(i.shelfLifeDays) : '',
+    unitWeightKg: i.unitWeightKg ? String(Number(i.unitWeightKg)) : '',
     recipeOutput: i.productionRecipe?.outputQty ?? '', recipe: i.productionRecipe?.lines ?? [],
   });
 
@@ -120,6 +123,7 @@ export default function InventoryItemsPage() {
         reorderLevel: form.reorderLevel || undefined, isActive: form.isActive,
         supplyMode: form.supplyMode, franchisePolicy: form.franchisePolicy,
         shelfLifeDays: form.shelfLifeDays ? Number(form.shelfLifeDays) : null,
+        unitWeightKg: WEIGHED.includes(form.baseUnit) ? null : form.unitWeightKg || null,
       };
       const saved = form.id ? await put<InvItem>(`/admin/inventory/items/${form.id}`, body) : await post<InvItem>('/admin/inventory/items', body);
       if (form.type === 'PREPARED' && form.recipeOutput && form.recipe.length) {
@@ -257,6 +261,11 @@ export default function InventoryItemsPage() {
                 <input dir="ltr" inputMode="numeric" value={form.shelfLifeDays} placeholder="اختياري" onChange={(e) => setForm({ ...form, shelfLifeDays: e.target.value.replace(/\D/g, '') })} />
               </label>
             </div>
+            {!WEIGHED.includes(form.baseUnit) && (
+              <label>وزن الوحدة ({form.baseUnit || 'الوحدة'}) بالكيلو — لتقدير حمولة الرحلات
+                <input dir="ltr" inputMode="decimal" value={form.unitWeightKg} placeholder="مثلًا: 0.25" onChange={(e) => setForm({ ...form, unitWeightKg: e.target.value })} />
+              </label>
+            )}
             <div className="row-2">
               <label>التوريد للفروع
                 <select value={form.supplyMode} onChange={(e) => setForm({ ...form, supplyMode: e.target.value })}>

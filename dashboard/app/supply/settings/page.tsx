@@ -2,6 +2,7 @@
 import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
 import { api, Branch, Franchisee, post, put } from '../../../lib/api';
 import { InvItem, today } from '../../../lib/inventory';
@@ -417,64 +418,12 @@ function PricesTab() {
   );
 }
 
-interface Vehicle { id: string; name: string; plate: string | null; isActive: boolean }
-
-/** سيارات التوزيع: سيارة المنشأة أو ناقل خارجي باسمه، تُختار عند تخطيط الرحلة */
+/** السيارات والسائقون انتقلوا إلى صفحة «الأسطول» (وثائقهم وتنبيهاتهم وملكية الامتياز) */
 function VehiclesTab() {
-  const [rows, setRows] = useState<Vehicle[]>([]);
-  const [edit, setEdit] = useState<{ id?: string; name: string; plate: string; isActive: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => api<Vehicle[]>('/admin/supply/vehicles').then(setRows).catch((e) => setError((e as Error).message)), []);
-  useEffect(() => { load(); }, [load]);
-
-  async function save() {
-    if (!edit) return;
-    setError(null);
-    try {
-      const body = { name: edit.name, plate: edit.plate || undefined, isActive: edit.isActive };
-      if (edit.id) await put(`/admin/supply/vehicles/${edit.id}`, body);
-      else await post('/admin/supply/vehicles', body);
-      setEdit(null);
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
   return (
     <div className="card">
-      <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-        <p className="muted small" style={{ margin: 0 }}>السيارة تُختار في الرحلة اليومية. شركة نقل خارجية تُضاف باسمها كسيارة.</p>
-        <button className="btn primary" onClick={() => { setError(null); setEdit({ name: '', plate: '', isActive: true }); }}>+ سيارة</button>
-      </div>
-      <ErrorBox error={edit ? null : error} />
-      <table>
-        <thead><tr><th>السيارة</th><th>اللوحة</th><th>الحالة</th><th></th></tr></thead>
-        <tbody>
-          {rows.map((v) => (
-            <tr key={v.id} className={v.isActive ? '' : 'dim'}>
-              <td>{v.name}</td>
-              <td className="mono">{v.plate ?? '—'}</td>
-              <td>{v.isActive ? <span className="badge b-ok">تعمل</span> : <span className="badge">موقوفة</span>}</td>
-              <td><button className="btn small" onClick={() => { setError(null); setEdit({ id: v.id, name: v.name, plate: v.plate ?? '', isActive: v.isActive }); }}>تعديل</button></td>
-            </tr>
-          ))}
-          {!rows.length && <tr><td colSpan={4} className="muted">لا سيارات بعد</td></tr>}
-        </tbody>
-      </table>
-      {edit && (
-        <Modal title={edit.id ? 'تعديل سيارة' : 'سيارة جديدة'} onClose={() => setEdit(null)} footer={<>
-          <button className="btn" onClick={() => setEdit(null)}>إلغاء</button>
-          <button className="btn primary" onClick={save}>حفظ</button>
-        </>}>
-          <div className="fields">
-            <label>الاسم *<input value={edit.name} placeholder="سيارة التوزيع 1" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
-            <label>اللوحة<input value={edit.plate} onChange={(e) => setEdit({ ...edit, plate: e.target.value })} /></label>
-            <label className="check"><input type="checkbox" checked={edit.isActive} onChange={(e) => setEdit({ ...edit, isActive: e.target.checked })} /> تعمل</label>
-            <ErrorBox error={error} />
-          </div>
-        </Modal>
-      )}
+      <p>سيارات التوزيع وسائقوها ووثائقهم صارت في صفحة مستقلة.</p>
+      <Link className="btn primary" href="/supply/fleet">فتح الأسطول</Link>
     </div>
   );
 }

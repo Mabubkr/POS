@@ -55,6 +55,7 @@ const ROLE_TEMPLATES: { name: string; permissions: string[] }[] = [
   { name: 'مشرف فرع', permissions: ['orders.create', 'orders.pay', 'orders.discount', 'orders.void', 'orders.refund', 'shift.open', 'shift.close', 'shift.cash', 'reports.x', 'reports.view', 'inventory.stock'] },
   { name: 'مدير مشتريات', permissions: ['inventory.items', 'inventory.suppliers', 'inventory.purchases', 'inventory.payments', 'inventory.stock', 'inventory.reports'] },
   { name: 'محاسب', permissions: ['reports.view', 'insights.view', 'zatca.view', 'periods.close', 'shifts.recount', 'inventory.reports', 'inventory.payments', 'audit.view'] },
+  { name: 'مسؤول أسطول', permissions: ['fleet.manage', 'reports.view'] },
   { name: 'مدير منطقة', permissions: ['reports.view', 'insights.view', 'inventory.reports', 'inventory.stock', 'zatca.view', 'shifts.recount'] },
 ];
 

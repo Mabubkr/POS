@@ -58,6 +58,12 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
     ],
   },
   {
+    group: 'الأسطول',
+    items: [
+      ['fleet.manage', 'الأسطول: المركبات والسائقون ووثائقهم، رحلات الاستلام بسيارات الفرع أو الامتياز، وتكاليف الرحلات'],
+    ],
+  },
+  {
     group: 'الإدارة',
     items: [
       ['org.branches', 'الفروع والأجهزة والطاولات'],

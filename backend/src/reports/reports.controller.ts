@@ -57,7 +57,7 @@ export class ReportCenterController {
     const hour = (v?: string) => (v && /^\d{1,2}$/.test(v) && Number(v) < 24 ? Number(v) : undefined);
     const text = (v?: string) => v?.trim().slice(0, 60) || undefined;
     const f: F = {
-      companyId: a.companyId, from: dateOnly(from), to: dateOnly(to), branchIds, since: a.since,
+      companyId: a.companyId, from: dateOnly(from), to: dateOnly(to), branchIds, since: a.since, viewerFranchiseeId: a.franchiseeId ?? null,
       userId: q.userId, deviceId: q.deviceId, categoryId: q.categoryId, tenderId: q.tenderId,
       type: ['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'].includes(q.type ?? '') ? q.type : undefined,
       product: text(q.product), invoice: text(q.invoice), customer: text(q.customer),

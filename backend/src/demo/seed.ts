@@ -470,7 +470,17 @@ export async function seedCoffeeDemo(
   await prisma.branch.update({ where: { id: second.id }, data: { supplySourceId: main.id, deliveryMode: 'PICKUP' } });
   // مستودع جدة: موقع مخزون لا يبيع، يظهر في تبويب «المستودعات والمصانع»
   await prisma.branch.create({ data: { companyId: C, code: 'WH-JED', name: 'مستودع جدة', city: 'جدة', locationType: 'WAREHOUSE' } });
-  await prisma.vehicle.create({ data: { companyId: C, name: 'سيارة التوزيع 1', plate: 'ر س ع 4521' } });
+  // الأسطول: سيارة مبرّدة بتأمين يقترب انتهاؤه (تنبيه)، وسائق مسجّل، وسيارة وسائق لشركة الامتياز
+  const inDays = (n: number) => new Date(`${addDays(today(), n)}T00:00:00Z`);
+  await prisma.vehicle.create({
+    data: {
+      companyId: C, name: 'سيارة التوزيع 1', plate: 'ر س ع 4521', kind: 'VAN', refrigerated: true, capacityKg: 1500,
+      registrationExpiry: inDays(240), insuranceExpiry: inDays(18), inspectionExpiry: inDays(120), odometerKm: 48200, nextServiceKm: 50000,
+    },
+  });
+  await prisma.driver.create({ data: { companyId: C, name: 'سالم العتيبي', phone: '0551234567', licenseNumber: '1098765432', licenseExpiry: inDays(400) } });
+  await prisma.vehicle.create({ data: { companyId: C, franchiseeId: fr.id, name: 'ونيت الامتياز', plate: 'د ه و 7310', kind: 'PICKUP', capacityKg: 800, registrationExpiry: inDays(300), insuranceExpiry: inDays(200) } });
+  await prisma.driver.create({ data: { companyId: C, franchiseeId: fr.id, name: 'فهد الشمري', phone: '0559876543', licenseExpiry: inDays(25) } });
   const supply = new SupplyService(prisma);
   const costs = await prisma.stockLevel.findMany({ where: { branchId: main.id } });
   await supply.savePriceList(C, null, {
