@@ -7,6 +7,8 @@ import { useFrame } from '../../../components/AppFrame';
 import { api, Branch, canAny, post, sar } from '../../../lib/api';
 import { InvItem, Supplier, today } from '../../../lib/inventory';
 import { packLabel } from '../../../lib/supply';
+import { lastDays, usePaged } from '../../../lib/paged';
+import { MoreRows, WindowBar } from '../../../components/ListWindow';
 
 type PoStatus = 'DRAFT' | 'SENT' | 'RECEIVED' | 'CLOSED' | 'CANCELLED';
 const STATUS: Record<PoStatus, { label: string; cls: string }> = {
@@ -52,21 +54,26 @@ export default function PurchaseOrdersPage() {
   const { session } = useFrame();
   const buyer = canAny(session, ['inventory.purchases']);
   const approver = canAny(session, ['inventory.purchases', 'supply.approve']);
-  const [rows, setRows] = useState<PoRow[]>([]);
   const [prices, setPrices] = useState<PendingPrice[]>([]);
   const [tab, setTab] = useState<Tab>('OPEN');
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  // المفتوحة كلها؛ المستلمة والمغلقة والكل بالفترة (تاريخ التوصيل) والفرع وعلى دفعات
+  const [win, setWin] = useState(lastDays(30));
+  const [branches, setBranches] = useState<Branch[]>([]);
+  useEffect(() => { api<Branch[]>('/admin/branches').then(setBranches).catch(() => {}); }, []);
+  const list = usePaged<PoRow>(`/admin/supply/purchase-orders${tab === 'ALL' ? '' : `?status=${tab}`}`, tab === 'OPEN' ? { branchId: win.branchId } : win);
+  const rows = list.rows;
 
-  const load = useCallback(async () => {
+  const loadPrices = useCallback(async () => {
     try {
-      setRows(await api<PoRow[]>('/admin/supply/purchase-orders'));
       if (approver) setPrices(await api<PendingPrice[]>('/admin/supply/receive-prices/pending'));
     } catch (e) { setError((e as Error).message); }
   }, [approver]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadPrices(); }, [loadPrices]);
+  const load = () => { list.reload(); loadPrices(); };
 
   async function decide(p: PendingPrice, approve: boolean) {
     const note = approve ? '' : prompt(`سبب رفض سعر ${p.itemName}؟ (يبقى سعر الأمر)`) ?? null;
@@ -76,7 +83,7 @@ export default function PurchaseOrdersPage() {
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
-  const shown = rows.filter((r) => tab === 'ALL' || (tab === 'OPEN' ? ['DRAFT', 'SENT'].includes(r.status) : r.status === tab));
+  const shown = rows;
 
   return (
     <Shell title="أوامر الشراء للفروع" actions={buyer && <button className="btn primary" onClick={() => setCreating(true)}>+ أمر شراء</button>}>
@@ -122,6 +129,7 @@ export default function PurchaseOrdersPage() {
           </div>
         </div>
       )}
+      <WindowBar win={win} onChange={setWin} branches={branches.filter((b) => (b.locationType ?? 'STORE') === 'STORE')} noDates={tab === 'OPEN'} />
       <div className="card">
         <table>
           <thead><tr><th>الرقم</th><th>المورد</th><th>التوصيل</th><th>الفروع المستلمة</th><th>القيمة قبل الضريبة</th><th>الحالة</th></tr></thead>
@@ -139,6 +147,7 @@ export default function PurchaseOrdersPage() {
             {!shown.length && <tr><td colSpan={6} className="muted">لا أوامر هنا</td></tr>}
           </tbody>
         </table>
+        <MoreRows shown={shown.length} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
       </div>
       {creating && <NewOrder onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); load(); setOpenId(id); }} />}
       {openId && <OrderView id={openId} buyer={buyer} onClose={() => setOpenId(null)} onChanged={load} />}

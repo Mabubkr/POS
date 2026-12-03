@@ -40,7 +40,7 @@ export class DeviceAuthGuard implements CanActivate {
 
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
-      include: { branch: true },
+      include: { branch: { include: { company: { select: { cashierMinBuild: true } } } } },
     });
     if (!device?.apiTokenHash || !device.branch.isActive) {
       throw new UnauthorizedException('Unknown device');
@@ -62,12 +62,23 @@ export class DeviceAuthGuard implements CanActivate {
       companyId: device.branch.companyId,
     } satisfies DeviceContext;
 
+    // نسخة التطبيق: تُسجَّل للجهاز، والخادم يخبر الكاشير بأقل نسخة مسموحة (يتوقف البيع في الأقدم، والرفع مستمر)
+    const ver = parseVersion(req.headers['x-app-version']);
+    const min = device.branch.company.cashierMinBuild;
+    if (min) ctx.switchToHttp().getResponse().setHeader('x-min-app-build', String(min));
     await this.prisma.device.update({
       where: { id: device.id },
-      data: { lastSeenAt: new Date() },
+      data: { lastSeenAt: new Date(), ...(ver ? { appVersion: ver.version, appBuild: ver.build } : {}) },
     });
     return true;
   }
+}
+
+/** «1.2.0+15» ← النسخة كاملة ورقم البناء؛ أي صيغة أخرى تُتجاهل */
+export function parseVersion(v: unknown): { version: string; build: number } | null {
+  if (typeof v !== 'string') return null;
+  const m = /^(\d{1,4}\.\d{1,4}\.\d{1,4})\+(\d{1,9})$/.exec(v.trim());
+  return m ? { version: m[0], build: Number(m[2]) } : null;
 }
 
 export const CurrentDevice = createParamDecorator(

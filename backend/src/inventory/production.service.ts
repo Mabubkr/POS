@@ -51,7 +51,7 @@ export class ProductionService {
     });
   }
 
-  async list(companyId: string, q: { status?: string; branchId?: string; from?: string; to?: string }) {
+  async list(companyId: string, q: { status?: string; branchId?: string; from?: string; to?: string; skip?: number; take?: number }) {
     const docs = await this.prisma.stockDocument.findMany({
       where: {
         companyId, type: 'PRODUCTION',
@@ -60,7 +60,8 @@ export class ProductionService {
         ...(q.from || q.to ? { date: { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(`${q.to}T23:59:59Z`) } : {}) } } : {}),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
-      take: 300,
+      skip: q.skip ?? 0,
+      take: q.take ?? 300,
       include: { lines: true },
     });
     return docs.map((d) => this.shape(d));

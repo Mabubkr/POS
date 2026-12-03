@@ -1,6 +1,9 @@
 // قاموس الإنجليزية لواجهة الكاشير: المفتاح هو النص العربي كما في الكود.
 // نص بلا ترجمة هنا يظهر بالعربية. {0} {1}… مواضع القيم.
 const enStrings = <String, String>{
+  'حدّث التطبيق لمتابعة البيع': 'Update the app to continue selling',
+  'نسخة هذا الجهاز {0} أقدم من المسموح ({1}). الطلبات المحفوظة تُرفع تلقائيًا.': 'This device runs version {0}, older than allowed ({1}). Saved orders upload automatically.',
+  'ثبّت النسخة الأحدث من متجر التطبيقات أو من مدير النظام، ثم افتح البرنامج.': 'Install the latest version from the app store or your administrator, then reopen the app.',
   'الجهاز مربوط بالهيئة': 'Device linked to ZATCA',
   'ربط الجهاز بالهيئة (فاتورة)': 'Link device to ZATCA (Fatoora)',
   'يلزم اتصال بالإنترنت لإتمام الربط': 'An internet connection is required to link',

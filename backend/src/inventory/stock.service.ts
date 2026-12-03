@@ -542,7 +542,7 @@ export class StockService {
     for (const c of companies) {
       const orders = await this.prisma.$queryRaw<{ id: string }[]>`
         SELECT o.id FROM "Order" o
-        WHERE o."companyId" = ${c.id}::uuid AND o."createdAt" >= ${since} AND o.status = 'PAID'
+        WHERE o."companyId" = ${c.id}::uuid AND o."createdAt" >= ${since} AND o.status = 'PAID' AND o."importedFrom" IS NULL
           AND (EXISTS (SELECT 1 FROM "OrderItem" oi JOIN "RecipeLine" r ON r."productId" = oi."productId" WHERE oi."orderId" = o.id)
             -- أو طلب فيه إضافة لها وصفة (المنتج نفسه قد يكون بلا وصفة)
             OR EXISTS (SELECT 1 FROM "OrderItem" oi, jsonb_array_elements(CASE WHEN jsonb_typeof(oi.modifiers) = 'array' THEN oi.modifiers ELSE '[]'::jsonb END) e

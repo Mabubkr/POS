@@ -63,7 +63,8 @@ function downloadTemplate(def: ImportDef, permissions: Record<string, string>) {
 async function readFile(file: File, def: ImportDef): Promise<{ rows: Row[]; unknown: string[]; missing: string[] }> {
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
   const sheet = wb.Sheets['البيانات'] ?? wb.Sheets[wb.SheetNames[0]];
-  const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
+  // التواريخ بصيغة ثابتة يفهمها الخادم (مهما كان تنسيق الخلية في Excel)
+  const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false, dateNF: 'yyyy-mm-dd hh:mm' });
   const norm = (h: string) => h.replace('*', '').trim();
   const byHeader = new Map(def.columns.map((c) => [c.header, c.key]));
   // العناوين من السطر الأول نفسه (ملف عناوين فقط يُعرف كملف بلا بيانات لا كأعمدة ناقصة)
@@ -93,6 +94,7 @@ export default function ImportPage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
 
   useEffect(() => {
     loadPermissions().then((p) => setPermissions(p.labels)).catch(() => undefined);
@@ -132,7 +134,26 @@ export default function ImportPage() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await post<Result>(`/admin/import/${active.entity}`, { rows }));
+      if (active.entity !== 'sales') {
+        setResult(await post<Result>(`/admin/import/${active.entity}`, { rows }));
+      } else {
+        // ملف مبيعات كبير: دفعات حتى 3000 سطر لا تقسم الفاتورة، والنتائج تُجمع بأرقام أسطر الملف
+        const total: Result = { created: 0, updated: 0, errors: [] };
+        let start = 0;
+        while (start < rows.length) {
+          let end = Math.min(start + 3000, rows.length);
+          const keyOf = (r: Row) => `${r.branch}|${r.invoice}`;
+          while (end < rows.length && end > start + 1 && keyOf(rows[end]) === keyOf(rows[end - 1])) end--;
+          setProgress(`${end.toLocaleString('en-US')} من ${rows.length.toLocaleString('en-US')} سطر`);
+          const r = await post<Result>('/admin/import/sales', { rows: rows.slice(start, end) });
+          total.created += r.created;
+          total.updated += r.updated;
+          total.errors.push(...r.errors.map((e) => ({ ...e, row: e.row + start })));
+          start = end;
+        }
+        setProgress(null);
+        setResult(total);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -184,7 +205,7 @@ export default function ImportPage() {
             <div className="preview-head">
               <strong>معاينة: {rows.length} صف</strong>
               <button className="btn primary" disabled={busy} onClick={runImport}>
-                {busy ? 'جارٍ الاستيراد…' : `استيراد ${rows.length} صف`}
+                {busy ? (progress ? `جارٍ الاستيراد… ${progress}` : 'جارٍ الاستيراد…') : `استيراد ${rows.length} صف`}
               </button>
             </div>
             <div className="table-scroll">

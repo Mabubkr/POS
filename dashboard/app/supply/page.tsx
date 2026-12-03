@@ -9,6 +9,8 @@ import {
   BOXES, CREDIT_STATUS, CreditNote, DELIVERY_MODE, packLabel, STATUS, Suggestion, SupplyLine, SupplyRequest, SupplyRow, Waiting,
 } from '../../lib/supply';
 import { arDays } from '../../lib/arabic';
+import { lastDays, usePaged } from '../../lib/paged';
+import { MoreRows, WindowBar } from '../../components/ListWindow';
 
 type Tab = 'OPEN' | Waiting | 'DONE';
 const DONE = ['RECEIVED', 'REJECTED', 'CANCELLED'];
@@ -27,7 +29,8 @@ export default function SupplyPage() {
 
   const load = useCallback(async () => {
     try {
-      const [r, b] = await Promise.all([api<SupplyRow[]>('/admin/supply/requests'), api<Branch[]>('/admin/branches')]);
+      // المفتوحة كلها (صناديق العمل)، والمنتهية تُجلب بالفترة والصفحات عند فتح تبويبها
+      const [r, b] = await Promise.all([api<SupplyRow[]>('/admin/supply/requests?state=open'), api<Branch[]>('/admin/branches')]);
       setRows(r); setBranches(b);
     } catch (e) {
       setError((e as Error).message);
@@ -42,8 +45,9 @@ export default function SupplyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows.length]);
 
-  const shown = rows.filter((r) =>
-    tab === 'OPEN' ? !DONE.includes(r.status) : tab === 'DONE' ? DONE.includes(r.status) : r.waitingFor === tab);
+  const [win, setWin] = useState(lastDays(30));
+  const done = usePaged<SupplyRow>(tab === 'DONE' ? '/admin/supply/requests?state=done' : null, win);
+  const shown = tab === 'DONE' ? done.rows : rows.filter((r) => (tab === 'OPEN' ? !DONE.includes(r.status) : r.waitingFor === tab));
   const count = (w: Waiting) => rows.filter((r) => r.waitingFor === w).length;
   const stores = branches.filter((b) => (b.locationType ?? 'STORE') === 'STORE' && b.status !== 'CLOSED');
 
@@ -61,6 +65,7 @@ export default function SupplyPage() {
       <ErrorBox error={openId || creating ? null : error} />
       {can('supply.approve') && <PendingCredits key={rows.map((r) => r.status).join()} onOpen={setOpenId} />}
 
+      {tab === 'DONE' && <WindowBar win={win} onChange={setWin} branches={branches} />}
       <div className="card">
         <table>
           <thead><tr><th>الرقم</th><th>الفرع</th><th>من</th><th>الأصناف</th><th>القيمة</th><th>الحالة</th><th>أُرسل</th></tr></thead>
@@ -79,10 +84,11 @@ export default function SupplyPage() {
             {!shown.length && <tr><td colSpan={7} className="muted">لا توجد طلبات هنا</td></tr>}
           </tbody>
         </table>
+        {tab === 'DONE' && <MoreRows shown={shown.length} hasMore={done.hasMore} loading={done.loading} onMore={done.more} />}
       </div>
 
       {creating && <NewRequest stores={stores} onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); load(); setOpenId(id); }} />}
-      {openId && <RequestView id={openId} can={can} onClose={() => setOpenId(null)} onChanged={load} />}
+      {openId && <RequestView id={openId} can={can} onClose={() => setOpenId(null)} onChanged={() => { load(); if (tab === 'DONE') done.reload(); }} />}
     </Shell>
   );
 }

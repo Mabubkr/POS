@@ -6,6 +6,8 @@ import Shell, { ErrorBox, Modal } from '../../../components/Shell';
 import { KpiTile } from '../../../components/charts';
 import { api, Branch, del, post, sar } from '../../../lib/api';
 import { InvItem, qtyLabel, today, unitCostLabel } from '../../../lib/inventory';
+import { lastDays, usePaged } from '../../../lib/paged';
+import { MoreRows, WindowBar } from '../../../components/ListWindow';
 
 interface OrderLine { id: string; itemId: string; quantity: string; standardQty: string | null; value: number }
 interface Order {
@@ -45,7 +47,6 @@ function VarianceCell({ v }: { v: number | null }) {
 export default function ProductionPage() {
   const [tab, setTab] = useState<'orders' | 'report'>('orders');
   const [status, setStatus] = useState<'' | 'DRAFT' | 'POSTED'>('');
-  const [orders, setOrders] = useState<Order[]>([]);
   const [items, setItems] = useState<InvItem[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [plan, setPlan] = useState<{ branchId: string; date: string; outputItemId: string; plannedQty: string; reason: string } | null>(null);
@@ -54,19 +55,20 @@ export default function ProductionPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
+  // الأوامر بالفترة والفرع وعلى دفعات؛ «قيد التنفيذ» تُعرض كلها مهما قدمت
+  const [win, setWin] = useState(lastDays(30));
+  const list = usePaged<Order>(`/admin/inventory/production/orders${status ? `?status=${status}` : ''}`, status === 'DRAFT' ? { branchId: win.branchId } : win);
+  const orders = list.rows;
+  const load = list.reload;
+  const loadRefs = useCallback(async () => {
     try {
-      const [o, i, b] = await Promise.all([
-        api<Order[]>(`/admin/inventory/production/orders${status ? `?status=${status}` : ''}`),
-        api<InvItem[]>('/admin/inventory/items'),
-        api<Branch[]>('/admin/branches'),
-      ]);
-      setOrders(o); setItems(i); setBranches(b);
+      const [i, b] = await Promise.all([api<InvItem[]>('/admin/inventory/items'), api<Branch[]>('/admin/branches')]);
+      setItems(i); setBranches(b);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [status]);
-  useEffect(() => { load(); }, [load]);
+  }, []);
+  useEffect(() => { loadRefs(); }, [loadRefs]);
 
   const item = (id: string) => items.find((i) => i.id === id);
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
@@ -97,7 +99,7 @@ export default function ProductionPage() {
         <button className={`tab ${tab === 'orders' ? 'on' : ''}`} onClick={() => setTab('orders')}>أوامر التصنيع{drafts ? ` (${drafts} قيد التنفيذ)` : ''}</button>
         <button className={`tab ${tab === 'report' ? 'on' : ''}`} onClick={() => setTab('report')}>تقرير الإنتاج والانحرافات</button>
       </div>
-      <ErrorBox error={plan || complete ? null : error} />
+      <ErrorBox error={plan || complete ? null : error ?? list.error} />
       {!producible.length && (
         <div className="warn-box">لا توجد أصناف مُحضّرة. أضف صنفًا من نوع "صنف مُحضّر" مع وصفة تصنيعه من صفحة أصناف المخزون.</div>
       )}
@@ -110,6 +112,7 @@ export default function ProductionPage() {
                 <button key={v} className={`btn small ${status === v ? 'on' : ''}`} onClick={() => setStatus(v)}>{l}</button>
               ))}
             </div>
+            <WindowBar win={win} onChange={setWin} branches={branches} noDates={status === 'DRAFT'} />
             <span className="faint small">الدورة: تخطيط ← فحص توفر المكونات ← الإنتاج ← إدخال الاستهلاك والناتج الفعلي ← الترحيل بالتكلفة الفعلية</span>
           </div>
           <div className="card">
@@ -139,9 +142,10 @@ export default function ProductionPage() {
                     </tr>
                   );
                 })}
-                {!orders.length && <tr><td colSpan={8} className="empty">لا توجد أوامر تصنيع بعد — ابدأ بزر "+ أمر تصنيع"</td></tr>}
+                {!orders.length && <tr><td colSpan={8} className="empty">لا توجد أوامر تصنيع في هذه الفترة — ابدأ بزر "+ أمر تصنيع"</td></tr>}
               </tbody>
             </table>
+            <MoreRows shown={orders.length} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
           </div>
         </>
       )}

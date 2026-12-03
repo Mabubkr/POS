@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
+import CashierVersions from '../../components/CashierVersions';
 import OwnershipModal from '../../components/OwnershipModal';
 import SearchSelect from '../../components/SearchSelect';
 import {
@@ -266,6 +267,7 @@ export default function BranchesPage() {
             </select>
             <span className="muted small">{shown.length} من {stores.length}</span>
           </div>
+          <CashierVersions />
           <div className="card">
             <table>
               <thead><tr><th>الكود</th><th>الفرع</th><th>المنطقة</th><th>الملكية</th><th>الأجهزة</th><th>الحالة</th><th></th></tr></thead>
@@ -656,7 +658,7 @@ export default function BranchesPage() {
               <li key={d.id} className={d.active ? '' : 'dim'}>
                 <div>
                   <strong>{d.name}</strong> <span className="muted small">{d.type === 'KDS' ? 'شاشة مطبخ' : 'كاشير'}</span>
-                  <div className="muted small">{d.active ? fmtSeen(d.lastSeenAt) : 'موقوف'}</div>
+                  <div className="muted small">{d.active ? fmtSeen(d.lastSeenAt) : 'موقوف'}{d.active && d.appVersion && <span dir="ltr"> · {d.appVersion}</span>}</div>
                 </div>
                 <div className="row-actions">
                   <button className="btn ghost small" onClick={() => resetToken(d.id, d.name)}>{d.active ? 'رمز جديد' : 'تفعيل'}</button>

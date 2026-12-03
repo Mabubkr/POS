@@ -58,6 +58,8 @@ model Company {
   dayCutoffMinutes Int @default(240)
   // أنواع الطلب المفعّلة في الكاشير بالترتيب، والأول هو الافتراضي (مثل: درايف ثرو أولًا)
   orderTypes String[] @default(["TAKEAWAY", "DINE_IN", "DELIVERY"])
+  /// أقل رقم بناء لتطبيق الكاشير: الأقدم يتوقف عن البيع حتى يُحدَّث (الطلبات المحفوظة تُرفع)
+  cashierMinBuild Int?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -327,6 +329,9 @@ model Device {
   invoiceCounter    Int      @default(0)
   lastInvoiceHash   String?
   lastSeenAt  DateTime?
+  /// نسخة تطبيق الكاشير كما يرسلها مع كل طلب (1.2.0+15)، ورقم البناء للمقارنة
+  appVersion  String?
+  appBuild    Int?
   // حالة المزامنة كما أبلغ عنها الجهاز في آخر اتصال
   lastSyncAt      DateTime?
   pendingCount    Int       @default(0) // طلبات على الجهاز لم تصل للخادم بعد
@@ -599,6 +604,10 @@ model Order {
   notes       String?
   createdAt   DateTime    // وقت الإنشاء على الجهاز
   paidAt      DateTime?
+  /// مبيعات تاريخية مستوردة من نظام سابق (FOODICS…): لا تُرسل للهيئة ولا تخصم مخزونًا ولا تُرحَّل قيودها
+  importedFrom String?
+  /// رقم الفاتورة في النظام السابق: يمنع تكرار الاستيراد
+  importRef    String?
   syncedAt    DateTime    @default(now())
 
   // الإلغاء (بموافقة مشرف)
@@ -653,6 +662,7 @@ model Order {
   @@index([companyId, branchId, createdAt])
   @@index([zatcaStatus])
   @@index([companyId, lateSync])
+  @@unique([branchId, importRef])
   @@index([companyId, businessDate])
   @@index([companyId, invoiceNumber])
   @@index([deviceId, invoiceSeq])

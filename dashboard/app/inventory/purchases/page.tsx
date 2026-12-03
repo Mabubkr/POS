@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
 import { api, Branch, canAny, del, getSession, post, put, sar } from '../../../lib/api';
 import PurchaseImport from '../../../components/PurchaseImport';
+import { lastDays, usePaged } from '../../../lib/paged';
+import { MoreRows, WindowBar } from '../../../components/ListWindow';
 import {
   InvItem, PurchaseInvoice, STATUS_LABEL, Supplier, halalasToSar, qtyLabel, sarToHalalas, today, unitCostLabel,
 } from '../../../lib/inventory';
@@ -46,8 +48,11 @@ function preview(f: Form, items: InvItem[]) {
 
 export default function PurchasesPage() {
   const [tab, setTab] = useState<'invoices' | 'returns'>('invoices');
-  const [invoices, setInvoices] = useState<PurchaseInvoice[]>([]);
-  const [returns, setReturns] = useState<ReturnRow[]>([]);
+  // الفواتير والمرتجعات بالفترة والفرع وعلى دفعات (مئات الفروع)
+  const [win, setWin] = useState(lastDays(30));
+  const inv = usePaged<PurchaseInvoice>('/admin/inventory/purchase-invoices', win);
+  const rets = usePaged<ReturnRow>('/admin/inventory/purchase-returns', win);
+  const invoices = inv.rows, returns = rets.rows;
   const [items, setItems] = useState<InvItem[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -60,16 +65,14 @@ export default function PurchasesPage() {
 
   const load = useCallback(async () => {
     try {
-      const [inv, r, it, s, b, sl] = await Promise.all([
-        api<PurchaseInvoice[]>('/admin/inventory/purchase-invoices'),
-        api<ReturnRow[]>('/admin/inventory/purchase-returns'),
+      const [it, s, b, sl] = await Promise.all([
         api<InvItem[]>('/admin/inventory/items'),
         api<Supplier[]>('/admin/inventory/suppliers'),
         api<Branch[]>('/admin/branches'),
         api<{ supplierId: string; itemId: string }[]>('/admin/inventory/supplier-items').catch(() => []),
       ]);
       setSupplierLinks(sl);
-      setInvoices(inv); setReturns(r); setItems(it); setSuppliers(s); setBranches(b);
+      setItems(it); setSuppliers(s); setBranches(b);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -87,7 +90,7 @@ export default function PurchasesPage() {
     try {
       await fn();
       after?.();
-      await load();
+      await Promise.all([load(), inv.reload(), rets.reload()]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -152,7 +155,8 @@ export default function PurchasesPage() {
         <button className={`tab ${tab === 'invoices' ? 'on' : ''}`} onClick={() => setTab('invoices')}>فواتير المشتريات</button>
         <button className={`tab ${tab === 'returns' ? 'on' : ''}`} onClick={() => setTab('returns')}>مرتجعات المشتريات</button>
       </div>
-      <ErrorBox error={form || view || ret ? null : error} />
+      <ErrorBox error={form || view || ret ? null : error ?? inv.error ?? rets.error} />
+      <WindowBar win={win} onChange={setWin} branches={branches} />
 
       {tab === 'invoices' && (
         <div className="card">
@@ -184,9 +188,10 @@ export default function PurchasesPage() {
                   </td>
                 </tr>
               ))}
-              {!invoices.length && <tr><td colSpan={8} className="muted">لا توجد فواتير بعد</td></tr>}
+              {!invoices.length && <tr><td colSpan={8} className="muted">لا توجد فواتير في هذه الفترة</td></tr>}
             </tbody>
           </table>
+          <MoreRows shown={invoices.length} hasMore={inv.hasMore} loading={inv.loading} onMore={inv.more} />
         </div>
       )}
 
@@ -215,9 +220,10 @@ export default function PurchasesPage() {
                   </td>
                 </tr>
               ))}
-              {!returns.length && <tr><td colSpan={9} className="muted">لا توجد مرتجعات</td></tr>}
+              {!returns.length && <tr><td colSpan={9} className="muted">لا توجد مرتجعات في هذه الفترة</td></tr>}
             </tbody>
           </table>
+          <MoreRows shown={returns.length} hasMore={rets.hasMore} loading={rets.loading} onMore={rets.more} />
           <p className="muted small">
             المرتجع يُحسب بسعر وتكلفة سطر الفاتورة الأصلية. "فرق مرحّل" = المخصوم من المخزون − ما يرده المورد
             (مثل نصيب الشحن غير المسترد)، ويُقيّد في حساب فروق أسعار المخزون.
@@ -373,9 +379,9 @@ export default function PurchasesPage() {
 
       {importing && (
         <PurchaseImport items={items} suppliers={suppliers} branches={branches} existing={invoices}
-          canPost={canAny(getSession(), ['inventory.post'])} onClose={() => setImporting(false)} onDone={load} />
+          canPost={canAny(getSession(), ['inventory.post'])} onClose={() => setImporting(false)} onDone={() => { load(); inv.reload(); }} />
       )}
-      {ret && <ReturnModal data={ret} onClose={() => setRet(null)} onDone={() => { setRet(null); setTab('returns'); load(); }} />}
+      {ret && <ReturnModal data={ret} onClose={() => setRet(null)} onDone={() => { setRet(null); setTab('returns'); load(); rets.reload(); inv.reload(); }} />}
     </Shell>
   );
 }

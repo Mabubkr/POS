@@ -183,6 +183,10 @@ class TransferDto {
   @IsOptional() @IsString() @MaxLength(300) notes?: string;
 }
 
+class MinVersionDto {
+  @IsOptional() @IsInt() @Min(1) @Max(1_000_000_000) minBuild?: number | null;
+}
+
 @Controller('admin')
 @UseGuards(AdminAuthGuard)
 @RequirePermission('org.settings')
@@ -270,7 +274,7 @@ export class OrgAdminController {
       orderBy: { createdAt: 'asc' },
       include: {
         devices: {
-          select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true },
+          select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true, appVersion: true, appBuild: true },
           orderBy: { createdAt: 'asc' },
         },
         tables: { orderBy: { name: 'asc' } },
@@ -484,6 +488,40 @@ export class OrgAdminController {
     const token = randomBytes(24).toString('hex');
     await this.prisma.device.update({ where: { id }, data: { apiTokenHash: hashToken(token) } });
     return { id, token };
+  }
+
+  /** نسخ تطبيق الكاشير على الأجهزة الفعّالة، وأقل نسخة مسموحة */
+  @RequirePermission('org.branches')
+  @Get('devices/versions')
+  async deviceVersions(@CurrentAdmin() a: AdminContext) {
+    const co = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { cashierMinBuild: true } });
+    const rows = await this.prisma.device.groupBy({
+      by: ['appVersion', 'appBuild'],
+      where: { branch: { companyId: a.companyId, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) }, apiTokenHash: { not: null }, type: 'CASHIER' },
+      _count: { _all: true },
+      orderBy: { appBuild: 'desc' },
+    });
+    return {
+      minBuild: co.cashierMinBuild,
+      versions: rows.map((r) => ({
+        version: r.appVersion, build: r.appBuild, devices: r._count._all,
+        blocked: !!co.cashierMinBuild && (r.appBuild ?? 0) < co.cashierMinBuild,
+      })),
+    };
+  }
+
+  /** أقل نسخة مسموحة: الأجهزة الأقدم تتوقف عن البيع حتى تُحدَّث. null = بلا قيد */
+  @RequirePermission('org.settings')
+  @Put('devices/min-version')
+  async setMinVersion(@CurrentAdmin() a: AdminContext, @Body() dto: MinVersionDto) {
+    const build = dto.minBuild ?? null;
+    if (build != null) {
+      // حماية من إيقاف كل الفروع بالخطأ: لا يُشترط رقم أحدث من أحدث جهاز متصل
+      const top = await this.prisma.device.aggregate({ where: { branch: { companyId: a.companyId }, apiTokenHash: { not: null } }, _max: { appBuild: true } });
+      if (!top._max.appBuild || build > top._max.appBuild) throw new BadRequestException('لا يوجد جهاز بهذه النسخة بعد؛ حدّث جهازًا واحدًا على الأقل أولًا');
+    }
+    await this.prisma.company.update({ where: { id: a.companyId }, data: { cashierMinBuild: build } });
+    return this.deviceVersions(a);
   }
 
   /** إيقاف الجهاز: يُلغى رمزه، وتبقى طلباته السابقة */

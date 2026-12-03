@@ -266,15 +266,26 @@ export class SupplyService {
 
   // ═════════════ الطلبات ═════════════
 
-  async list(a: Actor, f: { waiting?: string; branchId?: string; status?: SupplyStatus; limit?: number }) {
+  async list(a: Actor, f: { waiting?: string; branchId?: string; status?: SupplyStatus; limit?: number; state?: string; from?: string; to?: string; skip?: number; take?: number }) {
     const where: Prisma.SupplyRequestWhereInput = { companyId: a.companyId };
     if (a.branchIds) where.OR = [{ branchId: { in: a.branchIds } }, { sourceId: { in: a.branchIds } }];
     if (f.branchId) where.AND = [{ OR: [{ branchId: f.branchId }, { sourceId: f.branchId }] }];
     if (f.status) where.status = f.status;
     const byWaiting: Record<string, SupplyStatus> = { REVIEW: 'SUBMITTED', APPROVE: 'REVIEWED', ISSUE: 'APPROVED', RECEIVE: 'ISSUED' };
     if (f.waiting && byWaiting[f.waiting]) where.status = byWaiting[f.waiting];
+    // المفتوحة: كل ما ينتظر عملًا (مهما كثر في بداية الشهر). المنتهية: بالفترة والصفحات
+    const DONE: SupplyStatus[] = ['RECEIVED', 'REJECTED', 'CANCELLED'];
+    if (f.state === 'open' && !where.status) where.status = { notIn: DONE };
+    if (f.state === 'done' && !where.status) where.status = { in: DONE };
+    if (f.from || f.to) {
+      where.createdAt = {
+        ...(f.from ? { gte: new Date(`${f.from.slice(0, 10)}T00:00:00Z`) } : {}),
+        ...(f.to ? { lte: new Date(`${f.to.slice(0, 10)}T23:59:59.999Z`) } : {}),
+      };
+    }
+    const take = f.state === 'open' ? 3000 : f.take ?? Math.min(f.limit ?? 200, 500);
     const rows = await this.prisma.supplyRequest.findMany({
-      where, orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }], take: Math.min(f.limit ?? 200, 500),
+      where, orderBy: [{ urgent: 'desc' }, { createdAt: 'desc' }], skip: f.skip ?? 0, take,
       include: { _count: { select: { lines: true } } },
     });
     const names = await this.branchNames(a.companyId, rows.flatMap((r) => [r.branchId, r.sourceId]));

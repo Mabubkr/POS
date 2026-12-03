@@ -94,10 +94,13 @@ export class CreditNotesService {
     return !a.branchIds || a.branchIds.includes(r.branchId) || a.branchIds.includes(r.sourceId);
   }
 
-  async list(a: Actor, f: { status?: string; requestId?: string }) {
+  async list(a: Actor, f: { status?: string; requestId?: string; skip?: number; take?: number }) {
     const rows = await this.prisma.supplyCreditNote.findMany({
-      where: { companyId: a.companyId, ...(f.status ? { status: f.status } : {}), ...(f.requestId ? { requestId: f.requestId } : {}) },
-      orderBy: { createdAt: 'desc' }, take: 200,
+      where: {
+        companyId: a.companyId, ...(f.status ? { status: f.status } : {}), ...(f.requestId ? { requestId: f.requestId } : {}),
+        ...(a.branchIds ? { request: { OR: [{ branchId: { in: a.branchIds } }, { sourceId: { in: a.branchIds } }] } } : {}),
+      },
+      orderBy: { createdAt: 'desc' }, skip: f.skip ?? 0, take: f.take ?? 200,
       include: { lines: true, request: { select: { number: true, invoiceNumber: true, branchId: true, sourceId: true, totalAmount: true } } },
     });
     const mine = rows.filter((r) => this.inScope(a, r.request));

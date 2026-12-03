@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../../components/Shell';
 import { api, Branch, del, post, sar } from '../../../lib/api';
 import { InvItem, STATUS_LABEL, qtyLabel, sarToHalalas, today } from '../../../lib/inventory';
+import { lastDays, usePaged } from '../../../lib/paged';
+import { MoreRows, WindowBar } from '../../../components/ListWindow';
 
 type DocType = 'OPENING' | 'WASTE' | 'COUNT' | 'TRANSFER' | 'PRODUCTION';
 interface Doc {
@@ -27,7 +29,10 @@ const TYPES: { v: DocType; label: string; hint: string }[] = [
 
 export default function StockPage() {
   const [type, setType] = useState<DocType>('COUNT');
-  const [docs, setDocs] = useState<Doc[]>([]);
+  // المستندات بالفترة والفرع وعلى دفعات: جرد وهالك مئات الفروع يوميًا يتجاوز أي حد ثابت
+  const [win, setWin] = useState(lastDays(30));
+  const list = usePaged<Doc>(`/admin/inventory/documents?type=${type}`, win);
+  const docs = list.rows;
   const [items, setItems] = useState<InvItem[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [form, setForm] = useState<Form | null>(null);
@@ -36,16 +41,15 @@ export default function StockPage() {
 
   const load = useCallback(async () => {
     try {
-      const [d, i, b] = await Promise.all([
-        api<Doc[]>(`/admin/inventory/documents?type=${type}`),
+      const [i, b] = await Promise.all([
         api<InvItem[]>('/admin/inventory/items'),
         api<Branch[]>('/admin/branches'),
       ]);
-      setDocs(d); setItems(i); setBranches(b);
+      setItems(i); setBranches(b);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [type]);
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   const item = (id: string) => items.find((i) => i.id === id);
@@ -58,7 +62,7 @@ export default function StockPage() {
     try {
       await fn();
       done?.();
-      await load();
+      await list.reload();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -112,7 +116,8 @@ export default function StockPage() {
         {TYPES.map((t) => <button key={t.v} className={`tab ${t.v === type ? 'on' : ''}`} onClick={() => setType(t.v)}>{t.label}</button>)}
       </div>
       <p className="muted small">{meta.hint}</p>
-      <ErrorBox error={form ? null : error} />
+      <ErrorBox error={form ? null : error ?? list.error} />
+      <WindowBar win={win} onChange={setWin} branches={branches} />
 
       <div className="card">
         <table>
@@ -139,9 +144,10 @@ export default function StockPage() {
                 </td>
               </tr>
             ))}
-            {!docs.length && <tr><td colSpan={7} className="muted">لا توجد مستندات</td></tr>}
+            {!docs.length && <tr><td colSpan={7} className="muted">لا توجد مستندات في هذه الفترة</td></tr>}
           </tbody>
         </table>
+        <MoreRows shown={docs.length} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
       </div>
 
       {form && (

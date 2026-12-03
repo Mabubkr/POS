@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 
+import '../core/app_version.dart';
+
 class DeviceConfig {
   final String serverUrl; // مثل: http://192.168.1.10:3000/api/v1
   final String deviceId;
@@ -42,6 +44,7 @@ class ApiClient {
         'Content-Type': 'application/json',
         'x-device-id': config.deviceId,
         'Authorization': 'Bearer ${config.token}',
+        'x-app-version': kAppVersion,
       };
 
   Uri _u(String path) => Uri.parse('${config.serverUrl}$path');
@@ -55,6 +58,7 @@ class ApiClient {
   Future<Map<String, dynamic>> getMenu() async {
     final r = await http.get(_u('/sync/menu'), headers: _headers).timeout(_timeout);
     if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    readMinBuild(r.headers);
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
 

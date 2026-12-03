@@ -1,0 +1,89 @@
+/**
+ * استيراد المبيعات التاريخية: الفواتير تُجمع برقمها، والمجاميع بمعادلة الكاشير، والصنف المجهول يُنشأ مخفيًا،
+ * والأيام تُغلق وتُلخَّص للتقارير، ولا يُرسل شيء للهيئة، وإعادة الملف لا تكرر، ويوم له مبيعات فعلية يُرفض.
+ */
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { bearer, cleanup, client, Ctx, Fixture, paidOrder, seed, shift, startApp } from './helpers';
+
+describe('استيراد المبيعات التاريخية', () => {
+  let c: Ctx;
+  let f: Fixture;
+  let call: ReturnType<typeof client>;
+  let O: Record<string, string>;
+  const branchName = 'الفرع الأول';
+
+  before(async () => {
+    c = await startApp();
+    f = await seed(c.prisma);
+    call = client(c.base);
+    O = bearer(f.ownerToken);
+    await c.prisma.branch.update({ where: { id: f.branchId }, data: { name: branchName, code: `B1${f.tag}`.slice(0, 20) } });
+    await c.prisma.product.update({ where: { id: f.productId }, data: { name: 'لاتيه', sku: 'LAT-1' } });
+  });
+  after(async () => {
+    await cleanup(c.prisma, f);
+    await c.close();
+  });
+
+  const rows = [
+    // فاتورة 1001: صنفان (أحدهما بالرمز) وخصم 1 ريال، شبكة
+    { invoice: 'F-1001', branch: branchName, createdAt: '2026-01-10 21:15', product: 'لاتيه', quantity: '2', unitPrice: '11.50', discount: '1', payment: 'مدى', type: 'سفري' },
+    { invoice: 'F-1001', branch: branchName, createdAt: '2026-01-10 21:15', product: 'كيك قديم', sku: 'OLD-9', quantity: '1', unitPrice: '23' },
+    // فاتورة 1002 بعد منتصف الليل: يوم العمل السابق (القطع 4 فجرًا)
+    { invoice: 'F-1002', branch: branchName, createdAt: '11/01/2026 01:30', product: 'لاتيه', quantity: '1', unitPrice: '11.50', payment: 'نقدي' },
+    // فاتورة ملغاة
+    { invoice: 'F-1003', branch: branchName, createdAt: '2026-01-10 22:00', product: 'لاتيه', quantity: '1', unitPrice: '11.50', status: 'ملغاة' },
+    // أخطاء: فرع مجهول، وفاتورة بسطر خاطئ لا تُستورد ناقصة
+    { invoice: 'F-1004', branch: 'فرع غير موجود', createdAt: '2026-01-10 10:00', product: 'لاتيه', quantity: '1', unitPrice: '11.50' },
+    { invoice: 'F-1005', branch: branchName, createdAt: '2026-01-10 10:00', product: 'لاتيه', quantity: '1', unitPrice: '11.50' },
+    { invoice: 'F-1005', branch: branchName, createdAt: '2026-01-10 10:00', product: 'لاتيه', quantity: '1.5', unitPrice: '11.50' },
+  ];
+
+  it('يستورد الفواتير الصحيحة بمجاميع متسقة ويرفض الخاطئة بسطرها', async () => {
+    const r = await call('POST', '/admin/import/sales', { rows }, O);
+    assert.equal(r.s, 201, JSON.stringify(r.j));
+    assert.equal(r.j.created, 3);
+    assert.deepEqual(r.j.errors.map((e: { row: number }) => e.row), [6, 7, 8]);
+    assert.match(r.j.errors[0].message, /الفرع/);
+
+    const o = await c.prisma.order.findFirstOrThrow({ where: { importRef: 'F-1001' }, include: { items: true, payments: true } });
+    // 2×11.50 + 23 = 46.00، خصم 1 = 45.00 شامل؛ الضريبة 45×15/115
+    assert.deepEqual([o.total, o.vatAmount, o.subtotal, o.status, o.type, o.zatcaStatus, o.importedFrom], [4500, 587, 3913, 'PAID', 'TAKEAWAY', 'REPORTED', 'FOODICS']);
+    assert.equal(o.discount, Math.round(2300 / 1.15) + Math.round(2300 / 1.15) - 3913);
+    assert.deepEqual(o.payments.map((p) => [p.method, p.amount]), [['CARD', 4500]]);
+    assert.equal(o.items.find((i) => i.nameSnapshot === 'لاتيه')!.productId, f.productId);
+    const old = await c.prisma.product.findFirstOrThrow({ where: { companyId: f.companyId, sku: 'OLD-9' } });
+    assert.deepEqual([old.isActive, old.menuHidden, old.name], [false, true, 'كيك قديم']);
+    assert.ok(o.postedAt, 'لا ترحيل مخزون أو قيود لاحقًا');
+
+    const late = await c.prisma.order.findFirstOrThrow({ where: { importRef: 'F-1002' } });
+    assert.equal(late.businessDate.toISOString().slice(0, 10), '2026-01-10', 'بعد منتصف الليل يتبع يوم العمل السابق');
+    const voided = await c.prisma.order.findFirstOrThrow({ where: { importRef: 'F-1003' }, include: { payments: true } });
+    assert.deepEqual([voided.status, voided.payments.length], ['VOIDED', 0]);
+    assert.equal(await c.prisma.zatcaDocument.count({ where: { orderId: { in: [o.id, late.id] } } }), 0);
+  });
+
+  it('اليوم مغلق ومُلخّص للتقارير، وإعادة الملف لا تكرر', async () => {
+    const day = await c.prisma.businessDay.findFirstOrThrow({ where: { branchId: f.branchId, date: new Date('2026-01-10T00:00:00Z') } });
+    assert.equal(day.status, 'CLOSED');
+    assert.ok(day.rolledAt);
+    const sum = await c.prisma.salesDayOrder.aggregate({ where: { branchId: f.branchId, businessDate: new Date('2026-01-10T00:00:00Z'), s: 1 }, _sum: { total: true, cnt: true } });
+    assert.deepEqual([Number(sum._sum.total), Number(sum._sum.cnt)], [4500 + 1150, 2]);
+
+    const again = await call('POST', '/admin/import/sales', { rows: rows.slice(0, 4) }, O);
+    assert.deepEqual([again.j.created, again.j.updated, again.j.errors.length], [0, 3, 0]);
+    assert.equal(await c.prisma.order.count({ where: { companyId: f.companyId, importedFrom: 'FOODICS' } }), 3);
+  });
+
+  it('يوم له مبيعات فعلية في النظام الجديد يُرفض', async () => {
+    const s = shift(f);
+    const p = await call('POST', '/sync/push', { shifts: [s], orders: [paidOrder(f, s.id)] }, f.deviceHeaders);
+    assert.equal(p.s, 200, JSON.stringify(p.j));
+    const live = await c.prisma.order.findFirstOrThrow({ where: { companyId: f.companyId, importedFrom: null } });
+    const at = live.businessDate.toISOString().slice(0, 10);
+    const r = await call('POST', '/admin/import/sales', { rows: [{ invoice: 'F-2001', branch: branchName, createdAt: `${at} 12:00`, product: 'لاتيه', quantity: '1', unitPrice: '11.50' }] }, O);
+    assert.equal(r.j.created, 0);
+    assert.match(r.j.errors[0].message, /له مبيعات في النظام الجديد/);
+  });
+});

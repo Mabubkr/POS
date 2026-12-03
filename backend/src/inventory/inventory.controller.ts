@@ -10,6 +10,7 @@ import {
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { businessDateOf, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
+import { branchesOf, dateRange, pageOf, WinQuery } from '../common/list-window';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { Fx } from './fx';
 import { ProductionService } from './production.service';
@@ -506,16 +507,19 @@ export class InventoryController {
 
   @RequirePermission('inventory.purchases', 'inventory.post')
   @Get('purchase-invoices')
-  invoices(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('supplierId') supplierId?: string) {
+  invoices(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('supplierId') supplierId?: string, @Query() w: WinQuery = {}) {
+    const b = branchesOf(a.branchIds, w.branchId);
+    const d = dateRange(w);
     return this.prisma.purchaseInvoice.findMany({
       where: {
         companyId: a.companyId,
         ...(status ? { status: status as 'DRAFT' | 'POSTED' } : {}),
         ...(supplierId ? { supplierId } : {}),
-        ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}),
+        ...(b ? { branchId: { in: b } } : {}),
+        ...(d ? { date: d } : {}),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
-      take: 300,
+      ...pageOf(w),
       include: { supplier: { select: { name: true } }, _count: { select: { lines: true, returns: true } } },
     });
   }
@@ -571,11 +575,13 @@ export class InventoryController {
 
   @RequirePermission('inventory.purchases', 'inventory.post')
   @Get('purchase-returns')
-  returns(@CurrentAdmin() a: AdminContext) {
+  returns(@CurrentAdmin() a: AdminContext, @Query() w: WinQuery = {}) {
+    const b = branchesOf(a.branchIds, w.branchId);
+    const d = dateRange(w);
     return this.prisma.purchaseReturn.findMany({
-      where: { companyId: a.companyId, ...(a.branchIds ? { branchId: { in: a.branchIds } } : {}) },
+      where: { companyId: a.companyId, ...(b ? { branchId: { in: b } } : {}), ...(d ? { date: d } : {}) },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
-      take: 300,
+      ...pageOf(w),
       include: { supplier: { select: { name: true } }, invoice: { select: { number: true } }, lines: true },
     });
   }
@@ -596,15 +602,18 @@ export class InventoryController {
 
   @RequirePermission('inventory.stock', 'inventory.post')
   @Get('documents')
-  docs(@CurrentAdmin() a: AdminContext, @Query('type') type?: string) {
+  docs(@CurrentAdmin() a: AdminContext, @Query('type') type?: string, @Query() w: WinQuery = {}) {
     if (type && !(type in StockDocType)) throw new BadRequestException('نوع غير صحيح');
+    const branches = branchesOf(a.branchIds, w.branchId);
+    const range = dateRange(w);
     return this.prisma.stockDocument.findMany({
       where: {
         companyId: a.companyId, ...(type ? { type: type as StockDocType } : {}),
-        ...(a.branchIds ? { OR: [{ branchId: { in: a.branchIds } }, { toBranchId: { in: a.branchIds } }] } : {}),
+        ...(branches ? { OR: [{ branchId: { in: branches } }, { toBranchId: { in: branches } }] } : {}),
+        ...(range ? { date: range } : {}),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
-      take: 300,
+      ...pageOf(w),
       include: { lines: true },
     });
   }
@@ -640,8 +649,9 @@ export class InventoryController {
 
   @RequirePermission('inventory.production', 'inventory.reports')
   @Get('production/orders')
-  productionOrders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.production.list(a.companyId, { status, branchId: oneBranch(a, branchId), from, to });
+  productionOrders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string, @Query() w: WinQuery = {}) {
+    dateRange(w);
+    return this.production.list(a.companyId, { status, branchId: oneBranch(a, branchId), from, to, ...pageOf(w) });
   }
 
   @RequirePermission('inventory.production')

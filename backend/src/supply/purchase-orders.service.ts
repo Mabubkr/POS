@@ -38,12 +38,15 @@ export interface PoInput { supplierId: string; deliveryDate: string; adjustUntil
 export class PurchaseOrdersService {
   constructor(private readonly prisma: PrismaService, private readonly purchases: PurchasesService) {}
 
-  async list(a: Actor, f: { status?: string; from?: string; to?: string }) {
+  async list(a: Actor, f: { status?: string; from?: string; to?: string; branchId?: string; skip?: number; take?: number }) {
     const where: Prisma.PurchaseOrderWhereInput = { companyId: a.companyId };
-    if (f.status) where.status = f.status as never;
+    // OPEN = مسودة أو مرسل (ينتظر الاستلام) مهما قدم
+    if (f.status) where.status = (f.status === 'OPEN' ? { in: ['DRAFT', 'SENT'] } : f.status) as never;
     if (f.from || f.to) where.deliveryDate = { ...(f.from ? { gte: day(f.from) } : {}), ...(f.to ? { lte: day(f.to) } : {}) };
-    if (a.branchIds) where.lines = { some: { branchId: { in: a.branchIds } } };
-    const rows = await this.prisma.purchaseOrder.findMany({ where, orderBy: [{ deliveryDate: 'desc' }, { createdAt: 'desc' }], take: 300, include: { lines: true } });
+    const scope = f.branchId ? [f.branchId] : a.branchIds;
+    if (f.branchId && a.branchIds && !a.branchIds.includes(f.branchId)) throw new ForbiddenException('هذا الفرع خارج نطاق صلاحيتك');
+    if (scope) where.lines = { some: { branchId: { in: scope } } };
+    const rows = await this.prisma.purchaseOrder.findMany({ where, orderBy: [{ deliveryDate: 'desc' }, { createdAt: 'desc' }], skip: f.skip ?? 0, take: f.take ?? 300, include: { lines: true } });
     const suppliers = await this.prisma.supplier.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.supplierId))] } }, select: { id: true, name: true } });
     return rows.map(({ lines, ...r }) => {
       const mine = lines.filter((l) => inScope(a, l.branchId));

@@ -245,6 +245,7 @@ export interface Device {
   name: string;
   type: 'CASHIER' | 'KDS';
   lastSeenAt: string | null;
+  appVersion?: string | null;
   active: boolean;
 }
 

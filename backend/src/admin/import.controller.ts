@@ -7,6 +7,7 @@ import { hashPassword } from '../auth/crypto';
 import { assertPinFree, assertPinStrength, pinData, refreshPinKeys } from '../auth/pin';
 import { PERMISSIONS, normalizePermissions } from '../auth/permissions';
 import { assertEmailFree, assertGrantable } from './org.controller';
+import { importSales } from './sales-import';
 
 /**
  * استيراد دفعة واحدة من ملف Excel (تحوّله لوحة التحكم إلى صفوف JSON بمفاتيح ثابتة).
@@ -91,6 +92,16 @@ export class ImportController {
   }
 
   // ───────────── الفروع ─────────────
+  /**
+   * المبيعات التاريخية من النظام السابق: سطر لكل صنف، تُجمع الفواتير برقمها. الملف الكبير يُرسل على دفعات
+   * (الفاتورة لا تنقسم بين دفعتين)، وإعادة الإرسال لا تكرر المستورد.
+   */
+  @Post('sales')
+  @RequirePermission('import.data')
+  sales(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    return importSales(this.prisma, a.companyId, a.branchIds ?? null, dto.rows);
+  }
+
   @Post('branches')
   @RequirePermission('org.branches')
   branches(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {

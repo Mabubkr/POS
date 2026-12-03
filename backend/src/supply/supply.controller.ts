@@ -7,6 +7,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsNumberString, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
+import { branchesOf, dateRange, pageOf, WinQuery } from '../common/list-window';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { assertBranch } from '../auth/scope';
 import { Actor, SupplyService } from './supply.service';
@@ -230,8 +231,9 @@ export class SupplyController {
 
   @RequirePermission('inventory.purchases', 'supply.receive', 'supply.request')
   @Get('purchase-orders')
-  orders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.po.list(actor(a), { status, from, to });
+  orders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('from') from?: string, @Query('to') to?: string, @Query() w: WinQuery = {}) {
+    dateRange(w);
+    return this.po.list(actor(a), { status, from, to, branchId: w.branchId, ...pageOf(w) });
   }
 
   @RequirePermission('inventory.purchases', 'supply.receive', 'supply.request')
@@ -331,8 +333,8 @@ export class SupplyController {
 
   @RequirePermission('supply.approve', 'supply.review', 'franchise.fees')
   @Get('credit-notes')
-  creditNotes(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('requestId') requestId?: string) {
-    return this.notes.list(actor(a), { status, requestId });
+  creditNotes(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('requestId') requestId?: string, @Query() w: WinQuery = {}) {
+    return this.notes.list(actor(a), { status, requestId, ...pageOf(w, 200) });
   }
 
   @RequirePermission('supply.approve', 'supply.review')
@@ -452,8 +454,11 @@ export class SupplyController {
     @Query('waiting') waiting?: string,
     @Query('branchId') branchId?: string,
     @Query('status') status?: SupplyStatus,
+    @Query('state') state?: string,
+    @Query() w: WinQuery = {},
   ) {
-    return this.supply.list(actor(a), { waiting, branchId, status });
+    dateRange(w);
+    return this.supply.list(actor(a), { waiting, branchId, status, state, from: w.from, to: w.to, ...pageOf(w, 200) });
   }
 
   @RequirePermission('supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive')

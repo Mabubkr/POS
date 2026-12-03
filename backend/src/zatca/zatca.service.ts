@@ -412,6 +412,7 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
         where: {
           companyId: c.id,
           createdAt: { gte: since },
+          importedFrom: null,
           status: { in: ['PAID', 'VOIDED', 'REFUNDED'] },
           OR: [
             { status: { in: ['PAID', 'VOIDED'] }, zatcaDocuments: { none: { type: 'INVOICE' } } },

@@ -11,6 +11,7 @@ import 'screens/pin_screen.dart';
 import 'screens/setup_screen.dart';
 import 'sync/sync_service.dart';
 import 'core/i18n.dart';
+import 'core/app_version.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -130,6 +131,46 @@ class PosApp extends StatelessWidget {
         visualDensity: VisualDensity.comfortable,
       ),
       home: (sync ?? runningSync) == null ? SetupScreen(db: db) : PinScreen(sync: (sync ?? runningSync)!),
+      // نسخة أقدم مما تسمح به المنشأة: يتوقف البيع حتى التحديث، والمزامنة تكمل رفع المحفوظ في الخلفية
+      builder: (context, child) => ValueListenableBuilder<int?>(
+        valueListenable: minAppBuild,
+        builder: (context, min, _) => Stack(children: [
+          if (child != null) child,
+          if (appOutdated) UpdateRequired(min: min!),
+        ]),
+      ),
+    );
+  }
+}
+
+/// شاشة «حدّث التطبيق»: تغطي التطبيق كله وتمنع البيع
+class UpdateRequired extends StatelessWidget {
+  const UpdateRequired({super.key, required this.min});
+  final int min;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: Material(
+        color: Colors.white,
+        child: Directionality(
+          textDirection: isEn ? TextDirection.ltr : TextDirection.rtl,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.system_update, size: 72, color: Color(0xFF0F766E)),
+                const SizedBox(height: 16),
+                Text(tr('حدّث التطبيق لمتابعة البيع'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                Text(tr('نسخة هذا الجهاز {0} أقدم من المسموح ({1}). الطلبات المحفوظة تُرفع تلقائيًا.', [kAppVersion, min]), textAlign: TextAlign.center),
+                const SizedBox(height: 6),
+                Text(tr('ثبّت النسخة الأحدث من متجر التطبيقات أو من مدير النظام، ثم افتح البرنامج.'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.black54)),
+              ]),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
