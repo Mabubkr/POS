@@ -39,3 +39,5 @@ QA-tests/.qa-catalog/auth.local.json
 QA-tests/.qa-catalog/state/
 
 dashboard/.next-qa
+
+.tmp-*
