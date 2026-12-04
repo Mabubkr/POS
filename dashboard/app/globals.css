@@ -283,7 +283,7 @@ td.mono { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12.5px; 
   .scrim { display: block; position: fixed; inset: 0; background: rgb(0 0 0 / .35); z-index: 35; }
   .menu-btn { display: inline-flex; }
   .page-head { padding: 10px 16px; flex-wrap: wrap; }
-  .subnav { padding: 0 16px; }
+  .subnav { padding: 0 16px; mask-image: linear-gradient(to left, transparent 0, #000 28px); -webkit-mask-image: linear-gradient(to left, transparent 0, #000 28px); }
   .page-body { padding: 14px 16px 40px; }
 }
 
@@ -416,6 +416,9 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 60%, transpa
 tbody tr:last-child td { border-bottom: 0; }
 .card table { margin-top: 4px; }
 .row-actions { display: flex; gap: 4px; justify-content: flex-end; align-items: center; }
+/* خلية جدول: تبقى خلية (المرونة كانت تفصل حدودها عن باقي الصف فتنزاح الخطوط) */
+td.row-actions { display: table-cell; white-space: nowrap; text-align: end; }
+td.row-actions > * + * { margin-inline-start: 4px; }
 td.r, th.r { text-align: end; }
 
 .error-box { background: var(--danger-soft); color: var(--danger); padding: 9px 12px; border-radius: var(--radius-sm); margin: 8px 0; font-size: 13.5px; }

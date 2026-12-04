@@ -16,8 +16,13 @@ import { arDays } from '../lib/arabic';
  * لكل شاشة الصلاحيات التي تُظهرها (يكفي أيٌّ منها).
  */
 /** feature: خاصية الباقة التي تُظهر الشاشة (بدونها = متاحة لكل الباقات) */
-export interface NavItem { href: string; label: string; perm: string[]; feature?: string }
+/**
+ * match: مسارات أخرى تُبرز هذا البند (شاشتان في بند واحد بتبويبين).
+ * unless: يُخفى البند لمن يملك إحدى هذه الصلاحيات (يراه عبر بند آخر يجمع الشاشتين).
+ */
+export interface NavItem { href: string; label: string; perm: string[]; feature?: string; match?: string[]; unless?: string[] }
 export interface NavGroup { key: string; label: string; icon: string; items: NavItem[] }
+export const itemMatches = (i: NavItem, path: string) => i.href === path || !!i.match?.includes(path);
 export const NAV_GROUPS: NavGroup[] = [
   { key: 'home', label: 'لوحة القيادة', icon: 'reports', items: [
     { href: '/', label: 'لوحة القيادة', perm: ['reports.view'] },
@@ -36,6 +41,7 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
   { key: 'purchasing', label: 'المشتريات', icon: 'cart', items: [
     { href: '/inventory/purchases', label: 'الفواتير والمرتجعات', perm: ['inventory.purchases', 'inventory.post'], feature: 'purchasing' },
+    { href: '/supply/purchase-orders', label: 'أوامر الشراء للفروع', perm: ['inventory.purchases', 'supply.receive', 'supply.request'], feature: 'purchasing' },
     { href: '/inventory/suppliers', label: 'الموردون والسداد', perm: ['inventory.suppliers', 'inventory.payments'], feature: 'purchasing' },
   ] },
   { key: 'inventory', label: 'المخزون والتصنيع', icon: 'box', items: [
@@ -46,28 +52,32 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
   { key: 'supply', label: 'التوريد للفروع', icon: 'moves', items: [
     { href: '/supply', label: 'طلبات التوريد', perm: ['supply.request', 'supply.review', 'supply.approve', 'supply.issue', 'supply.receive'], feature: 'inventory' },
-    { href: '/supply/purchase-orders', label: 'أوامر الشراء للفروع', perm: ['inventory.purchases', 'supply.receive', 'supply.request'], feature: 'purchasing' },
     { href: '/supply/petty', label: 'المشتريات النقدية من الفروع', perm: ['inventory.purchases', 'supply.approve', 'supply.receive'], feature: 'inventory' },
-    { href: '/supply/trips', label: 'رحلات التوزيع', perm: ['supply.issue', 'fleet.manage'], feature: 'inventory' },
-    { href: '/supply/fleet', label: 'الأسطول', perm: ['fleet.manage', 'supply.settings'], feature: 'inventory' },
     { href: '/supply/expiry', label: 'الصلاحية والدفعات', perm: ['supply.issue', 'supply.receive', 'supply.request', 'supply.settings'], feature: 'inventory' },
-    { href: '/supply/compliance', label: 'التزام الامتياز', perm: ['franchise.fees', 'supply.settings'], feature: 'inventory' },
-    { href: '/supply/settings', label: 'إعدادات التوريد', perm: ['supply.settings'], feature: 'inventory' },
-    { href: '/reasons', label: 'أسباب النقص والرفض', perm: ['supply.settings', 'org.settings'], feature: 'inventory' },
+  ] },
+  { key: 'fleet', label: 'التوزيع والأسطول', icon: 'channels', items: [
+    { href: '/supply/trips', label: 'رحلات التوزيع', perm: ['supply.issue', 'fleet.manage'], feature: 'inventory' },
+    { href: '/supply/fleet', label: 'المركبات والسائقون', perm: ['fleet.manage', 'supply.settings'], feature: 'inventory' },
+  ] },
+  { key: 'franchise', label: 'الامتياز', icon: 'store', items: [
+    { href: '/franchise-fees', label: 'مستحقات الامتياز', perm: ['franchise.fees'] },
+    { href: '/supply/compliance', label: 'التزام الامتياز بالتوريد', perm: ['franchise.fees', 'supply.settings'], feature: 'inventory' },
   ] },
   { key: 'closing', label: 'الإقفال والفوترة', icon: 'lock', items: [
     { href: '/days', label: 'نهاية اليوم', perm: ['reports.view', 'periods.close'] },
     { href: '/periods', label: 'إقفال الأشهر والمزامنة', perm: ['periods.close'] },
-    { href: '/franchise-fees', label: 'مستحقات الامتياز', perm: ['franchise.fees'] },
     { href: '/zatca', label: 'الفوترة الإلكترونية', perm: ['zatca.view', 'zatca.manage'], feature: 'zatca' },
   ] },
   { key: 'admin', label: 'الإعدادات', icon: 'settings', items: [
     { href: '/settings', label: 'بيانات المنشأة', perm: ['org.settings'] },
-    { href: '/payment-methods', label: 'طرق الدفع', perm: ['org.settings'] },
-    { href: '/order-reasons', label: 'أسباب الإلغاء والمرتجع', perm: ['org.settings'] },
-    { href: '/audit', label: 'سجل التدقيق', perm: ['audit.view'] },
     { href: '/branches', label: 'الفروع والأجهزة', perm: ['org.branches'] },
     { href: '/users', label: 'الموظفون والصلاحيات', perm: ['org.users'] },
+    { href: '/payment-methods', label: 'طرق الدفع', perm: ['org.settings'] },
+    // الأسباب: شاشة واحدة بتبويبين (الإلغاء والمرتجع، النقص والرفض)
+    { href: '/order-reasons', label: 'الأسباب', perm: ['org.settings'], match: ['/reasons'] },
+    { href: '/reasons', label: 'الأسباب', perm: ['supply.settings', 'org.settings'], feature: 'inventory', unless: ['org.settings'] },
+    { href: '/supply/settings', label: 'إعدادات التوريد', perm: ['supply.settings'], feature: 'inventory' },
+    { href: '/audit', label: 'سجل التدقيق', perm: ['audit.view'] },
     { href: '/import', label: 'استيراد البيانات', perm: ['import.data'], feature: 'import' },
   ] },
 ];
@@ -215,7 +225,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => { setPending(null); setMenuOpen(false); }, [path]);
 
   const groups = useMemo(() => (session ? NAV_GROUPS
-    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(session, i.perm) && hasFeature(session, i.feature)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(session, i.perm) && hasFeature(session, i.feature) && !(i.unless && canAny(session, i.unless))) }))
     .filter((g) => g.items.length) : []), [session]);
 
   // الصفحة الرئيسية للوحة القيادة: من لا يملك التقارير (مثل مدير المشتريات) يُفتح على أول شاشة مسموحة له
@@ -235,7 +245,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   if (path === '/' && authed === null) return null;
 
   const target = pending ?? path;
-  const activeGroup = groups.find((g) => g.items.some((i) => i.href === target));
+  const activeGroup = groups.find((g) => g.items.some((i) => itemMatches(i, target)));
   const isOpen = (g: NavGroup) => open[g.key] ?? g.key === activeGroup?.key;
   const go = (href: string) => {
     if (href !== path) setPending(href);
@@ -299,7 +309,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
                   {expanded && !rail && (
                     <div className="nav-items">
                       {g.items.map((i) => (
-                        <Link key={i.href} href={i.href} className={target === i.href ? 'active' : ''}
+                        <Link key={i.href} href={i.href} className={itemMatches(i, target) ? 'active' : ''}
                           aria-current={path === i.href ? 'page' : undefined} onClick={() => go(i.href)}>{i.label}</Link>
                       ))}
                     </div>

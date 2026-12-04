@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from './Shell';
+import ReasonsTabs from './ReasonsTabs';
 import { api, post, put } from '../lib/api';
 
 interface Reason { id: string; code: string; label: string; requiresNote: boolean; sortOrder: number; isActive: boolean }
@@ -41,6 +42,7 @@ export default function ReasonsEditor({ title, only, intro }: { title: string; o
 
   return (
     <Shell title={title} actions={<button className="btn primary" onClick={() => setForm({ code: '', label: '', requiresNote: false, isActive: true })}>+ سبب</button>}>
+      <ReasonsTabs />
       <p className="muted small" style={{ marginTop: 0 }}>
         {intro} السبب الموقوف لا يظهر في الاختيار ويبقى في السجلات السابقة. يصل التعديل لأجهزة الكاشير عند مزامنتها التالية.
       </p>

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { canAny, getSession, hasFeature, imageSrc, Session } from '../lib/api';
-import { ALL_ITEMS, useFrame } from './AppFrame';
+import { ALL_ITEMS, itemMatches, useFrame } from './AppFrame';
 import Icon from './Icon';
 import { collectTables, exportExcel, exportPdf } from '../lib/exportTables';
 import { guideFor } from '../lib/guide';
@@ -42,6 +42,10 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
   const [hasTables, setHasTables] = useState(false);
 
   useEffect(() => applyBranding(session, title), [session, title]);
+  // على الشاشات الضيقة: التبويب الحالي يظهر في الشريط ولو كان في آخره
+  useEffect(() => {
+    document.querySelector('.subnav a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [path, session]);
   // زر التصدير يظهر فقط حين تحتوي الشاشة جداول
   useEffect(() => {
     const el = bodyRef.current;
@@ -57,7 +61,7 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
   const current = ALL_ITEMS.find((n) => n.href === path);
   const inPlan = !current || hasFeature(session, current.feature);
   const allowed = inPlan && (!current || canAny(session, current.perm));
-  const activeGroup = groups.find((g) => g.items.some((i) => i.href === path));
+  const activeGroup = groups.find((g) => g.items.some((i) => itemMatches(i, path)));
   const firstAllowed = groups[0]?.items[0];
 
   return (
@@ -81,7 +85,7 @@ export default function Shell({ title, actions, children, exportInfo, noExport }
       {activeGroup && activeGroup.items.length > 1 && (
         <nav className="subnav" aria-label={activeGroup.label}>
           {activeGroup.items.map((i) => (
-            <Link key={i.href} href={i.href} className={path === i.href ? 'on' : ''} aria-current={path === i.href ? 'page' : undefined}>{i.label}</Link>
+            <Link key={i.href} href={i.href} className={itemMatches(i, path) ? 'on' : ''} aria-current={itemMatches(i, path) ? 'page' : undefined}>{i.label}</Link>
           ))}
         </nav>
       )}
