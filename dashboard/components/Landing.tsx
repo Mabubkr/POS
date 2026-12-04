@@ -101,26 +101,16 @@ function MockDashboard() {
 }
 
 function MockCashier() {
-  const items: [string, string][] = [['لاتيه', '☕'], ['أمريكانو', '🥤'], ['كابتشينو', '🥛'], ['موكا', '🍫'], ['شاي كرك', '🍵'], ['كرواسون', '🥐']];
   return (
     <div className="lp-pad-wrap" aria-hidden>
       <span className="lp-glow gold" />
       <Coin className="lp-fl coin c4" />
+      <Coin className="lp-fl coin c2 c2b" />
       <Sparkle className="lp-fl spark s3" />
-      <div className="lp-pad">
-        <i className="lp-pad-cam" />
-        <div className="lp-pad-head"><span>الكاشير</span><b className="off"><i className="lp-dot" /> دون اتصال — 3 طلبات بانتظار الإرسال</b></div>
-        <div className="lp-pad-grid">
-          {items.map(([p, e], i) => <div key={p} className={`k${i}`}><em>{e}</em>{p}</div>)}
-        </div>
-        <div className="lp-pad-total"><span>الإجمالي شامل الضريبة</span><b>41.40</b></div>
-        <div className="lp-pad-pay"><span>نقدًا</span><span className="on">بطاقة</span><span>مختلط</span></div>
-      </div>
-      <span className="lp-pad-stand" />
+      <img className="lp-tablet" src="/landing/tablet.webp" alt="" decoding="async" loading="lazy" />
     </div>
   );
 }
-
 
 const TOPICS: [string, string][] = [['QUESTION', 'سؤال أو استفسار'], ['QUOTE', 'طلب عرض سعر'], ['PARTNER', 'شراكة'], ['SUPPORT', 'دعم فني'], ['OTHER', 'أخرى']];
 
@@ -274,9 +264,9 @@ export default function Landing() {
             <h2>كل ما تحتاجه سلسلة فروع في نظام واحد</h2>
             <p className="lp-sub">من نقطة البيع إلى القيد المحاسبي، بلا برامج منفصلة تحتاج ربطها ببعضها.</p>
             <div className="lp-grid">
-              {FEATURES.map(([ic, t, d], i) => (
+              {FEATURES.map(([, t, d], i) => (
                 <article key={t} className="lp-card" data-reveal style={{ '--d': `${(i % 3) * 70}ms` } as React.CSSProperties}>
-                  <span className="lp-ic" aria-hidden>{ic}</span>
+                  <img className="lp-ico3d" src={`/landing/f${i}.webp`} alt="" aria-hidden loading="lazy" decoding="async" />
                   <h3>{t}</h3>
                   <p>{d}</p>
                 </article>
