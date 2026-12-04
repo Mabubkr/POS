@@ -13,6 +13,6 @@ import { DeviceReasonsController, ReasonsController } from '../org/reasons.contr
 @Module({
   controllers: [SupplyController, SupplyDeviceController, TripsController, DriverController, ReasonsController, DeviceReasonsController],
   providers: [SupplyService, PurchaseOrdersService, TripsService, FleetService, PettyService, CreditNotesService],
-  exports: [SupplyService],
+  exports: [FleetService, SupplyService],
 })
 export class SupplyModule {}

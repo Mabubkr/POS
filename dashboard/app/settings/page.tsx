@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
+import NotifySettings from '../../components/NotifySettings';
 import { api, del, imageSrc, put } from '../../lib/api';
 
 interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string; blindCashCount?: boolean; twoFactorPolicy?: TfaPolicy }
@@ -189,6 +190,8 @@ export default function SettingsPage() {
         {saved && <div className="ok-box">تم الحفظ — تصل للكاشير خلال 5 دقائق أو عند إعادة تشغيله</div>}
         <button className="btn primary" onClick={save}>حفظ</button>
       </div>
+
+      <NotifySettings />
     </Shell>
   );
 }

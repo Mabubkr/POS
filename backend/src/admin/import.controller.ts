@@ -1,5 +1,5 @@
 import { ITEM_PREFIX, nextCode } from '../org/codes';
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Post, Query, UseGuards } from '@nestjs/common';
 import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AlsoRequire, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
@@ -98,8 +98,8 @@ export class ImportController {
    */
   @Post('sales')
   @RequirePermission('import.data')
-  sales(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
-    return importSales(this.prisma, a.companyId, a.branchIds ?? null, dto.rows);
+  sales(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto, @Query('taxInclusive') taxInclusive?: string) {
+    return importSales(this.prisma, a.companyId, a.branchIds ?? null, dto.rows, taxInclusive !== '0');
   }
 
   @Post('branches')

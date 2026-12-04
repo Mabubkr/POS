@@ -147,6 +147,8 @@ class UserDto {
   @IsString() @MinLength(1) name: string;
   @IsUUID() roleId: string;
   @IsOptional() @IsEmail() email?: string;
+  /** جوال الموظف (للرسائل) */
+  @IsOptional() @IsString() @MaxLength(20) phone?: string;
   @IsOptional() @IsString() @MinLength(8, { message: 'كلمة المرور 8 أحرف على الأقل' }) password?: string; // للوحة التحكم
   /** TEMP = كلمة مؤقتة يولّدها النظام وتظهر مرة واحدة؛ SET = يكتبها المدير (password) */
   @IsOptional() @IsIn(['TEMP', 'SET']) passwordMode?: 'TEMP' | 'SET';
@@ -609,6 +611,7 @@ export class OrgAdminController {
         roleId: dto.roleId,
         name: dto.name,
         email: dto.email?.toLowerCase() || null,
+        ...(dto.phone !== undefined ? { phone: dto.phone.replace(/[^\d+]/g, '') || null } : {}),
         passwordHash: pw ? hashPassword(pw.password) : null,
         mustChangePassword: pw?.mustChange ?? false,
         ...(dto.pin ? pinData(dto.pin) : {}),
@@ -656,6 +659,7 @@ export class OrgAdminController {
           roleId: dto.roleId,
           name: dto.name,
           email: dto.email?.toLowerCase() || null,
+          ...(dto.phone !== undefined ? { phone: dto.phone.replace(/[^\d+]/g, '') || null } : {}),
           isActive: dto.isActive ?? true,
           ...(code ? { code } : {}),
           ...(pw ? { passwordHash: hashPassword(pw.password), mustChangePassword: pw.mustChange } : {}),

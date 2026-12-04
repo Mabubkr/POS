@@ -11,6 +11,7 @@ interface UserForm {
   codeLocked?: boolean;
   name: string;
   email: string;
+  phone: string;
   password: string;
   pin: string;
   roleId: string;
@@ -135,6 +136,7 @@ export default function UsersPage() {
       name: f.name.trim(),
       ...(f.codeLocked ? {} : { code: f.code.trim() || undefined }),
       email: f.email.trim() || undefined,
+      phone: f.phone.trim(),
       ...(pwMode === 'TEMP' ? { passwordMode: 'TEMP' } : {}),
       ...(pwMode === 'SET' ? { passwordMode: 'SET', password: f.password, mustChangePassword: f.mustChange } : {}),
       pin: pin || undefined,
@@ -215,7 +217,7 @@ export default function UsersPage() {
       actions={<>
         <button className="btn" onClick={() => setRoleForm({ name: '', permissions: [] })}>+ دور</button>
         <button className="btn primary" onClick={() => setUserForm({
-          code: '', name: '', email: '', password: '', pin: '', roleId: roles[0]?.id ?? '', branchIds: branches.map((b) => b.id), isActive: true,
+          code: '', name: '', email: '', phone: '', password: '', pin: '', roleId: roles[0]?.id ?? '', branchIds: branches.map((b) => b.id), isActive: true,
           dataScope: 'ALL', scopeRegionId: '', scopeFranchiseeId: '', pwMode: 'TEMP', mustChange: true,
         })}>+ موظف</button>
       </>}
@@ -240,7 +242,7 @@ export default function UsersPage() {
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
                 <td>
                   <button className="btn small" onClick={() => setUserForm({
-                    id: u.id, code: u.code ?? '', codeLocked: !!u.code, name: u.name, email: u.email ?? '', password: '', pin: '', roleId: u.roleId,
+                    id: u.id, code: u.code ?? '', codeLocked: !!u.code, name: u.name, email: u.email ?? '', phone: u.phone ?? '', password: '', pin: '', roleId: u.roleId,
                     branchIds: u.branchIds, isActive: u.isActive, hasPin: u.hasPin, hasPassword: u.hasPassword,
                     dataScope: u.dataScope ?? 'ALL', scopeRegionId: u.scopeRegionId ?? '', scopeFranchiseeId: u.scopeFranchiseeId ?? '',
                     pwMode: 'NONE', mustChange: true,
@@ -285,6 +287,10 @@ export default function UsersPage() {
                   onChange={(e) => setUserForm({ ...userForm, code: e.target.value.toUpperCase() })} />
               </label>
             </div>
+            <label>الجوال (لرسائل النظام، مثل رابط الرحلة للسائق)
+              <input type="tel" dir="ltr" inputMode="tel" maxLength={20} placeholder="05xxxxxxxx" value={userForm.phone}
+                onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })} />
+            </label>
             <label>الدور *
               <select value={userForm.roleId} onChange={(e) => setUserForm({ ...userForm, roleId: e.target.value })}>
                 {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}

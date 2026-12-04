@@ -41,3 +41,4 @@ QA-tests/.qa-catalog/state/
 dashboard/.next-qa
 
 .tmp-*
+backend/scripts/load-supply-*.json

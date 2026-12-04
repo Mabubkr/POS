@@ -225,4 +225,22 @@ describe('ربط الجهاز بالهيئة بمفتاح على الجهاز', 
     const fin = await call('POST', '/sync/zatca/onboard/finish', { ...auth, samples: samples(start.seller, key, cert) }, H);
     assert.equal(fin.s, 400);
   });
+
+  it('الربط الجماعي: كل جهاز برمزه، والفاشل لا يوقف الباقي، والمكرر والغريب يُرفضان', async () => {
+    const mk = async (name: string) => (await c.prisma.device.create({ data: { branchId: f.branchId, type: 'CASHIER', name, apiTokenHash: 'x'.repeat(64) } })).id;
+    const d1 = await mk('كاشير جماعي 1');
+    const d2 = await mk('كاشير جماعي 2');
+    const O = { authorization: `Bearer ${f.ownerToken}` };
+    const dup = await call('POST', '/admin/zatca/devices/onboard-bulk', { items: [{ deviceId: d1, otp: '123456' }, { deviceId: d2, otp: '123456' }] }, O);
+    assert.equal(dup.s, 400, 'رمز مكرر');
+    const r = await call('POST', '/admin/zatca/devices/onboard-bulk', {
+      items: [{ deviceId: d1, otp: '123456' }, { deviceId: d2, otp: '999999' }, { deviceId: randomUUID(), otp: '111111' }],
+    }, O);
+    assert.equal(r.s, 201, JSON.stringify(r.j));
+    assert.deepEqual(r.j.map((x: { deviceId: string; ok: boolean }) => x.ok), [true, false, false]);
+    assert.equal(r.j[0].deviceId, d1);
+    assert.match(r.j[2].error, /غير موجود/);
+    const dev = await c.prisma.device.findUniqueOrThrow({ where: { id: d1 } });
+    assert.equal(dev.zatcaStatus, 'ACTIVE');
+  });
 });

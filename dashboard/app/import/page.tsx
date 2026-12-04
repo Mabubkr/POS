@@ -66,18 +66,19 @@ async function readFile(file: File, def: ImportDef): Promise<{ rows: Row[]; unkn
   // التواريخ بصيغة ثابتة يفهمها الخادم (مهما كان تنسيق الخلية في Excel)
   const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false, dateNF: 'yyyy-mm-dd hh:mm' });
   const norm = (h: string) => h.replace('*', '').trim();
-  const byHeader = new Map(def.columns.map((c) => [c.header, c.key]));
+  const byHeader = new Map(def.columns.flatMap((c) => [[c.header, c.key] as const, ...(c.aliases ?? []).map((a) => [a, c.key] as const)]));
   // العناوين من السطر الأول نفسه (ملف عناوين فقط يُعرف كملف بلا بيانات لا كأعمدة ناقصة)
   const headerRow = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: false })[0] ?? [];
   const headers = headerRow.map((h) => String(h ?? '')).filter((h) => h !== '');
   const unknown = headers.filter((h) => !byHeader.has(norm(h)) && !h.startsWith('__EMPTY'));
-  const missing = def.columns.filter((c) => c.required && !headers.some((h) => norm(h) === c.header)).map((c) => c.header);
+  const missing = def.columns.filter((c) => c.required && !headers.some((h) => norm(h) === c.header || (c.aliases ?? []).includes(norm(h)))).map((c) => c.header);
   const rows = raw
     .map((r) => {
       const out: Row = {};
       for (const [h, v] of Object.entries(r)) {
         const key = byHeader.get(norm(h));
-        if (key) out[key] = String(v ?? '').trim();
+        // عمودان لنفس الحقل (اسمنا واسم فودكس): الأول غير الفارغ
+        if (key && !out[key]) out[key] = String(v ?? '').trim();
       }
       return out;
     })
@@ -95,6 +96,8 @@ export default function ImportPage() {
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
+  // ملف بلا أصناف: هل أسعار النظام السابق شاملة الضريبة؟ (الغالب في السعودية)
+  const [taxInclusive, setTaxInclusive] = useState(true);
 
   useEffect(() => {
     loadPermissions().then((p) => setPermissions(p.labels)).catch(() => undefined);
@@ -145,7 +148,7 @@ export default function ImportPage() {
           const keyOf = (r: Row) => `${r.branch}|${r.invoice}`;
           while (end < rows.length && end > start + 1 && keyOf(rows[end]) === keyOf(rows[end - 1])) end--;
           setProgress(`${end.toLocaleString('en-US')} من ${rows.length.toLocaleString('en-US')} سطر`);
-          const r = await post<Result>('/admin/import/sales', { rows: rows.slice(start, end) });
+          const r = await post<Result>(`/admin/import/sales?taxInclusive=${taxInclusive ? 1 : 0}`, { rows: rows.slice(start, end) });
           total.created += r.created;
           total.updated += r.updated;
           total.errors.push(...r.errors.map((e) => ({ ...e, row: e.row + start })));
@@ -204,6 +207,9 @@ export default function ImportPage() {
           <>
             <div className="preview-head">
               <strong>معاينة: {rows.length} صف</strong>
+              {active.entity === 'sales' && (
+                <label className="check"><input type="checkbox" checked={taxInclusive} onChange={(e) => setTaxInclusive(e.target.checked)} /> أسعار النظام السابق شاملة الضريبة (لملف بلا أصناف)</label>
+              )}
               <button className="btn primary" disabled={busy} onClick={runImport}>
                 {busy ? (progress ? `جارٍ الاستيراد… ${progress}` : 'جارٍ الاستيراد…') : `استيراد ${rows.length} صف`}
               </button>

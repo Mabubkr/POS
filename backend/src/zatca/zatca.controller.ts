@@ -4,7 +4,8 @@ import {
   BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, UseGuards,
 } from '@nestjs/common';
 import { Prisma, ZatcaDocStatus } from '@prisma/client';
-import { IsIn, IsOptional, IsString, IsUrl, Matches, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUrl, IsUUID, Matches, ValidateIf, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { seal } from './secret-box';
 import type { Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,6 +26,16 @@ class SettingsDto {
 
 class OnboardDto {
   @Matches(/^\d{6}$/, { message: 'رمز OTP من 6 أرقام' }) otp: string;
+}
+
+class BulkItem {
+  @IsUUID() deviceId: string;
+  @Matches(/^\d{6}$/, { message: 'رمز OTP من 6 أرقام' }) otp: string;
+}
+
+/** الربط الجماعي: دفعة حتى 20 جهازًا (الواجهة ترسل الدفعات تباعًا وتعرض التقدم) */
+class BulkOnboardDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => BulkItem) items: BulkItem[];
 }
 
 @Controller('admin/zatca')
@@ -101,6 +112,39 @@ export class ZatcaController {
   @RequirePermission('zatca.manage')
   onboard(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: OnboardDto) {
     return this.zatca.onboard(a.companyId, id, dto.otp);
+  }
+
+  /**
+   * ربط أجهزة كثيرة دفعة واحدة: رموز OTP تُولَّد من بوابة فاتورة دفعة (لكل رقم ضريبي: المنشأة أو كل شركة امتياز)
+   * وتُوزَّع على الأجهزة. ثلاثة في وقت واحد، ونتيجة كل جهاز مستقلة (فشل جهاز لا يوقف الباقي).
+   */
+  @Post('devices/onboard-bulk')
+  @RequirePermission('zatca.manage')
+  async onboardBulk(@CurrentAdmin() a: AdminContext, @Body() dto: BulkOnboardDto) {
+    if (new Set(dto.items.map((i) => i.deviceId)).size !== dto.items.length) throw new BadRequestException('جهاز مكرر في الدفعة');
+    if (new Set(dto.items.map((i) => i.otp)).size !== dto.items.length) throw new BadRequestException('رمز OTP مكرر: لكل جهاز رمز مختلف');
+    const devices = await this.prisma.device.findMany({
+      where: { id: { in: dto.items.map((i) => i.deviceId) }, type: 'CASHIER', branch: { companyId: a.companyId, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) } },
+      select: { id: true },
+    });
+    const mine = new Set(devices.map((d) => d.id));
+    const results: { deviceId: string; ok: boolean; status?: string; error?: string }[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < dto.items.length) {
+        const it = dto.items[next++];
+        if (!mine.has(it.deviceId)) { results.push({ deviceId: it.deviceId, ok: false, error: 'الجهاز غير موجود أو خارج نطاقك' }); continue; }
+        try {
+          const r = await this.zatca.onboard(a.companyId, it.deviceId, it.otp);
+          results.push({ deviceId: it.deviceId, ok: r.status === 'ACTIVE', status: r.status, ...(r.status === 'ACTIVE' ? {} : { error: 'لم يكتمل الربط؛ راجع سجل الجهاز' }) });
+        } catch (e) {
+          results.push({ deviceId: it.deviceId, ok: false, error: (e as Error).message });
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    const order = new Map(dto.items.map((i, k) => [i.deviceId, k]));
+    return results.sort((x, y) => order.get(x.deviceId)! - order.get(y.deviceId)!);
   }
 
   /** وحدة فوترة التوريد (فواتير الامتياز القياسية المصدّقة): الحالة بلا أسرار */

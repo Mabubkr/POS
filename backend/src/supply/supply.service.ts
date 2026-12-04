@@ -454,7 +454,8 @@ export class SupplyService {
       const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id }, include: { lines: true } });
       const franchise = !!r.franchiseeId;
       if (franchise) await this.price(tx, r.id);
-      const lines = franchise ? await tx.supplyRequestLine.findMany({ where: { requestId: id } }) : r.lines;
+      // ترتيب ثابت للأصناف: صرف طلبات كثيرة معًا من المستودع نفسه يقفل أرصدته بالترتيب نفسه فلا يتشابك (deadlock)
+      const lines = (franchise ? await tx.supplyRequestLine.findMany({ where: { requestId: id } }) : r.lines).sort((x, y) => (x.itemId < y.itemId ? -1 : x.itemId > y.itemId ? 1 : 0));
       const base = { companyId: r.companyId, refType: 'SUPPLY', refId: r.id, userId: a.userId ?? null };
       const jl: JLine[] = [];
       let cost = 0, net = 0, issuedAny = false;
@@ -532,7 +533,7 @@ export class SupplyService {
     await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "SupplyRequest" WHERE id = ${id}::uuid FOR UPDATE`;
       if (locked?.status !== 'ISSUED') throw new ConflictException('تغيّرت حالة الطلب، أعد التحميل');
-      const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const r = await tx.supplyRequest.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { itemId: 'asc' } } } });
       const franchise = !!r.franchiseeId;
       const base = { companyId: r.companyId, refType: 'SUPPLY_RETURN', refId: r.id, userId: a.userId ?? null };
       const jl: JLine[] = [];

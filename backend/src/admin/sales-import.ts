@@ -60,12 +60,18 @@ export function parseLocal(v: unknown, tz: string): Date {
 }
 
 interface Line { row: number; product: string; sku: string; qty: number; unit: number; discount: number; rate: number }
+/** فاتورة بلا أسطر أصناف (تصدير «الطلبات» من فودكس): مجاميعها فقط */
+interface Totals { gross: number; vat: number; discount: number }
 interface Invoice {
-  key: string; ref: string; branchId: string; rows: number[]; at: Date; businessDate: Date; type: OrderType; voided: boolean;
+  id: string; key: string; ref: string; refunded: boolean; originalRef: string | null; totals: Totals | null; branchId: string; rows: number[]; at: Date; businessDate: Date; type: OrderType; voided: boolean;
   method: PaymentMethod; customerPhone: string | null; lines: Line[];
 }
 
-export async function importSales(prisma: PrismaService, companyId: string, scope: string[] | null, rows: Row[]): Promise<SalesImportResult> {
+/**
+ * taxInclusive: هل أسعار الأصناف في النظام السابق شاملة الضريبة؟ (يحدد معادلة «تصدير الطلبات»:
+ * الإجمالي = المجموع − الخصم + الرسوم + التقريب، وتُضاف الضريبة فوقه إن لم تكن شاملة)
+ */
+export async function importSales(prisma: PrismaService, companyId: string, scope: string[] | null, rows: Row[], taxInclusive = true): Promise<SalesImportResult> {
   const errors: { row: number; message: string }[] = [];
   const company = await prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { dayCutoffMinutes: true } });
   const branches = await prisma.branch.findMany({ where: { companyId }, select: { id: true, name: true, code: true, timezone: true, dayCutoffMinutes: true } });
@@ -80,22 +86,24 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
     try {
       const ref = str(r.invoice);
       if (!ref) throw new RowError('رقم الفاتورة مطلوب');
-      const bName = str(r.branch);
+      const bName = str(r.branch) || str(r.branchName);
       if (!bName) throw new RowError('الفرع مطلوب');
-      const b = branchOf(bName);
+      const b = branchOf(str(r.branch)) ?? (str(r.branchName) ? branchOf(str(r.branchName)) : undefined);
       if (!b) throw new RowError(`الفرع «${bName}» غير موجود (اكتب اسمه أو رمزه كما في النظام)`);
       if (scope && !scope.includes(b.id)) throw new RowError(`الفرع «${bName}» خارج نطاق صلاحيتك`);
       key = `${b.id}|${ref}`;
       const product = str(r.product);
       const sku = str(r.sku);
-      if (!product && !sku) throw new RowError('اسم الصنف أو رمزه مطلوب');
+      // سطر فاتورة بلا أصناف (تصدير «الطلبات» من فودكس): المجاميع فقط
+      const orderLevel = !product && !sku && str(r.orderSubtotal) !== '';
+      if (!product && !sku && !orderLevel) throw new RowError('اسم الصنف أو رمزه مطلوب (أو مجاميع الفاتورة)');
       const qtyS = str(r.quantity) || '1';
       const qty = Number(qtyS);
       if (!Number.isInteger(qty) || qty <= 0) throw new RowError('الكمية عدد صحيح موجب');
       const rate = str(r.taxRate) ? Number(str(r.taxRate).replace('%', '')) : 15;
       if (!isFinite(rate) || rate < 0 || rate > 100) throw new RowError('نسبة الضريبة غير صحيحة');
-      const line: Line = { row, product, sku, qty, unit: money(r.unitPrice, 'سعر الوحدة شامل الضريبة'), discount: money(r.discount, 'الخصم', false), rate: Math.round(rate * 100) };
-      if (line.discount > line.unit * qty) throw new RowError('الخصم أكبر من قيمة السطر');
+      const line: Line | null = orderLevel ? null : { row, product, sku, qty, unit: money(r.unitPrice, 'سعر الوحدة شامل الضريبة'), discount: money(r.discount, 'الخصم', false), rate: Math.round(rate * 100) };
+      if (line && line.discount > line.unit * qty) throw new RowError('الخصم أكبر من قيمة السطر');
       let inv = invoices.get(key);
       if (!inv) {
         const tz = b.timezone || 'Asia/Riyadh';
@@ -105,21 +113,36 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
         const typeS = str(r.type);
         const methodS = str(r.payment);
         const statusS = str(r.status);
+        if (/pending|active|declined|معلق|مرفوض/i.test(statusS)) throw new RowError(`الفاتورة «${statusS}» لم تكتمل في النظام السابق؛ لا تُستورد`);
+        const refunded = /return|refund|مرتجع/i.test(statusS);
+        // المرتجع في التصدير قد يأتي بقيم سالبة: تُحفظ موجبة مع حالة «مرتجع»
+        const amt = (v: unknown, label: string) => money(str(v).replace(/^-/, ''), label, false);
+        let totals: Totals | null = null;
+        if (orderLevel) {
+          const sub = amt(r.orderSubtotal, 'المجموع'), disc = amt(r.orderDiscount, 'الخصم'), tax = amt(r.orderTaxes, 'الضريبة');
+          const charges = amt(r.orderCharges, 'الرسوم');
+          const rnd = Math.round(Number(str(r.rounding).replace(/,/g, '') || 0) * 100);
+          const gross = sub - disc + charges + rnd + (taxInclusive ? 0 : tax);
+          if (gross < 0 || tax > gross) throw new RowError('مجاميع الفاتورة غير متسقة (الضريبة أكبر من الإجمالي)');
+          totals = { gross, vat: tax, discount: disc };
+        }
         inv = {
-          key, ref, branchId: b.id, rows: [], at, businessDate,
+          id: randomUUID(), key, ref, refunded, originalRef: str(r.originalInvoice) || null, totals,
+          branchId: b.id, rows: [], at, businessDate,
           type: (typeS && TYPES.find(([re]) => re.test(typeS))?.[1]) || 'TAKEAWAY',
-          voided: /ملغ|void|cancel/i.test(statusS),
+          voided: /ملغ|void|cancel/i.test(statusS) && !refunded,
           method: (methodS && METHODS.find(([re]) => re.test(methodS))?.[1]) || (methodS ? 'OTHER' : 'CASH'),
           customerPhone: str(r.customerPhone).replace(/[^\d+]/g, '') || null,
           lines: [],
         };
-        if (statusS && !inv.voided && !/مدفوع|مكتمل|paid|closed|done|complete/i.test(statusS)) {
-          throw new RowError(`الحالة «${statusS}» غير مدعومة: مدفوعة أو ملغاة (المرتجعات تُستورد لاحقًا)`);
+        if (statusS && !inv.voided && !refunded && !/مدفوع|مكتمل|paid|closed|done|complete/i.test(statusS)) {
+          throw new RowError(`الحالة «${statusS}» غير مدعومة: مدفوعة أو ملغاة أو مرتجعة`);
         }
         invoices.set(key, inv);
       }
       inv.rows.push(row);
-      inv.lines.push(line);
+      if (line) inv.lines.push(line);
+      else if (inv.lines.length || inv.rows.length > 1) throw new RowError(`الفاتورة ${ref} مكررة في ملف بلا أصناف`);
     } catch (e) {
       errors.push({ row, message: e instanceof RowError ? e.message : `خطأ غير متوقع: ${(e as Error).message}` });
       if (key) badKeys.set(key, str(r.invoice));
@@ -155,6 +178,14 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
       continue;
     }
     todo.push(inv);
+  }
+
+  const originals = new Map(list.filter((i) => !i.refunded).map((i) => [`${i.branchId}|${i.ref}`, i.id]));
+  const origRefs = todo.filter((i) => i.refunded && i.originalRef).map((i) => i.originalRef!);
+  if (origRefs.length) {
+    for (const o of await prisma.order.findMany({ where: { companyId, importRef: { in: origRefs } }, select: { id: true, branchId: true, importRef: true } })) {
+      originals.set(`${o.branchId}|${o.importRef}`, o.id);
+    }
   }
 
   // ── 3) الأصناف: بالرمز ثم بالاسم، وما لا يوجد يُنشأ مخفيًا في تصنيف «أصناف النظام السابق» ──
@@ -198,6 +229,7 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
       select: { id: true },
     });
   }
+  const userId = legacyUser.id;
   const devices = new Map<string, string>();
   const deviceOf = async (branchId: string) => {
     if (devices.has(branchId)) return devices.get(branchId)!;
@@ -215,8 +247,21 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
     const items: Prisma.OrderItemCreateManyInput[] = [];
     const payments: Prisma.PaymentCreateManyInput[] = [];
     for (const inv of batch) {
-      const id = randomUUID();
+      const id = inv.id;
       let gross = 0, net = 0, disc = 0, vatBefore = 0;
+      if (inv.totals) {
+        // بلا أصناف: سطر واحد «مبيعات النظام السابق» بقيمة الفاتورة قبل الخصم
+        const t = inv.totals;
+        const total = t.gross, vat = t.vat, subtotal = total - vat;
+        const discNet = total > 0 ? Math.round((t.discount * subtotal) / total) : 0;
+        items.push({
+          id: randomUUID(), orderId: id, productId: await productOf({ row: 0, product: 'مبيعات النظام السابق (بلا تفاصيل أصناف)', sku: '', qty: 1, unit: total + t.discount, discount: 0, rate: 1500 }),
+          nameSnapshot: 'مبيعات النظام السابق', quantity: 1, unitPrice: total + t.discount, taxRateBp: subtotal > 0 ? Math.round((vat * 10000) / subtotal) : 0, lineTotal: subtotal + discNet,
+        });
+        orders.push(orderRow(inv, id, await deviceOf(inv.branchId), subtotal, discNet, vat, total));
+        if (!inv.voided) payments.push({ id: randomUUID(), orderId: id, method: 'OTHER', amount: total, createdAt: inv.at });
+        continue;
+      }
       const rates = new Set<number>();
       for (const l of inv.lines) {
         const lg = l.unit * l.qty;
@@ -227,15 +272,19 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
       const total = gross - disc;
       const vat = rates.size === 1 ? Math.round((total * [...rates][0]) / (10000 + [...rates][0])) : gross ? Math.round((vatBefore * total) / gross) : 0;
       const subtotal = total - vat;
-      orders.push({
-        id, companyId, branchId: inv.branchId, deviceId: await deviceOf(inv.branchId), userId: legacyUser.id,
+      orders.push(orderRow(inv, id, await deviceOf(inv.branchId), subtotal, net - subtotal, vat, total));
+      if (!inv.voided) payments.push({ id: randomUUID(), orderId: id, method: inv.method, amount: total, createdAt: inv.at });
+    }
+    function orderRow(inv: Invoice, id: string, deviceId: string, subtotal: number, discount: number, vat: number, total: number): Prisma.OrderCreateManyInput {
+      return {
+        id, companyId, branchId: inv.branchId, deviceId, userId,
         orderNumber: Number(inv.ref.replace(/\D/g, '').slice(-9)) || 0, type: inv.type,
-        status: inv.voided ? 'VOIDED' : 'PAID', subtotal, discount: net - subtotal, vatAmount: vat, total,
+        status: inv.voided ? 'VOIDED' : inv.refunded ? 'REFUNDED' : 'PAID', subtotal, discount, vatAmount: vat, total,
+        refundOfId: inv.refunded && inv.originalRef ? originals.get(`${inv.branchId}|${inv.originalRef}`) ?? null : null,
         createdAt: inv.at, paidAt: inv.voided ? null : inv.at, ...(inv.voided ? { voidedAt: inv.at, voidReason: 'ملغاة في النظام السابق' } : {}),
         businessDate: inv.businessDate, customerPhone: inv.customerPhone,
         importedFrom: SOURCE, importRef: inv.ref, postedAt: new Date(), zatcaStatus: 'REPORTED',
-      });
-      if (!inv.voided) payments.push({ id: randomUUID(), orderId: id, method: inv.method, amount: total, createdAt: inv.at });
+      };
     }
     await prisma.$transaction(async (tx) => {
       await tx.order.createMany({ data: orders, skipDuplicates: true });

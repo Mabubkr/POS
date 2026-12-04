@@ -1,4 +1,5 @@
 import { AuditModule } from './audit/audit.module';
+import { NotifyModule } from './notify/notify.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './prisma/prisma.module';
@@ -31,6 +32,7 @@ import { InsightsModule } from './insights/insights.module';
     DemoModule,
     MenuQrModule,
     InsightsModule,
+    NotifyModule,
   ],
   controllers: [HealthController],
 })

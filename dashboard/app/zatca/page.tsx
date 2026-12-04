@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import { API_ORIGIN, api, Branch, getToken, post, put, sar } from '../../lib/api';
 import DevicesCard, { ZDevice } from './DevicesCard';
+import BulkOnboard from './BulkOnboard';
 import { BranchPicker } from '../../components/SearchSelect';
 
 interface Settings { mode: string; env: string; providerUrl: string | null; hasProviderKey: boolean }
@@ -75,6 +76,7 @@ export default function ZatcaPage() {
   const [onboarding, setOnboarding] = useState<ZDevice | null>(null);
   const [supplyUnit, setSupplyUnit] = useState<SupplyUnit | null>(null);
   const [onboardingUnit, setOnboardingUnit] = useState(false);
+  const [bulk, setBulk] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -252,7 +254,12 @@ export default function ZatcaPage() {
           )}
 
           {tab === 'devices' && (settings?.mode === 'DIRECT'
-            ? <DevicesCard devices={devices} env={settings.env} envs={ENVS} onOnboard={setOnboarding} />
+            ? <>
+              {devices.some((d) => d.zatcaStatus !== 'ACTIVE' || d.zatcaEnv !== settings.env) && (
+                <div className="row-inline"><button className="btn" onClick={() => setBulk(true)}>ربط جماعي برموز OTP</button></div>
+              )}
+              <DevicesCard devices={devices} env={settings.env} envs={ENVS} onOnboard={setOnboarding} />
+            </>
             : <div className="card"><p className="muted">ربط الأجهزة مطلوب فقط في «الربط المباشر». الطريقة الحالية: {MODES.find((m) => m.v === settings?.mode)?.label ?? '—'} — غيّرها من تبويب «طريقة الإرسال».</p></div>)}
 
           {tab === 'docs' && <section className="kpis">
@@ -339,6 +346,10 @@ export default function ZatcaPage() {
           envLabel={ENVS.find((e) => e.v === settings.env)?.label ?? settings.env}
           onClose={() => { setOnboarding(null); loadSettings(); load(); }}
         />
+      )}
+      {bulk && settings && (
+        <BulkOnboard devices={devices} env={settings.env} envLabel={ENVS.find((e) => e.v === settings.env)?.label ?? settings.env}
+          onClose={() => { setBulk(false); loadSettings(); load(); }} />
       )}
       {onboardingUnit && settings && (
         <OnboardModal

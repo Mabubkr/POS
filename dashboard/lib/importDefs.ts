@@ -7,6 +7,8 @@ export interface Column {
   example: string | number;
   example2?: string | number;
   hint: string;
+  /** أسماء الأعمدة نفسها في ملفات أنظمة أخرى (تصدير فودكس) — تُقرأ كما هي */
+  aliases?: string[];
 }
 
 export interface ImportDef {
@@ -116,7 +118,7 @@ export const IMPORTS: ImportDef[] = [
     columns: [
       { key: 'product', header: 'المنتج', required: true, example: 'برجر لحم', example2: 'برجر لحم', hint: 'اسم المنتج أو SKU (عند تكرار الاسم استخدم SKU)' },
       { key: 'item', header: 'المكوّن', required: true, example: 'خبز برجر', example2: 'لحم مفروم', hint: 'اسم صنف المخزون أو SKU' },
-      { key: 'quantity', header: 'الكمية', required: true, example: 1, example2: 150, hint: 'بالوحدة الأساسية للمكوّن لكل طبق' },
+      { key: 'quantity', header: 'الكمية', example: 1, example2: 150, hint: 'بالوحدة الأساسية للمكوّن لكل طبق' },
       { key: 'lossPct', header: 'نسبة الهدر %', example: '', example2: 10, hint: 'اختياري. الفارغ = لا تغيير (0 لصنف جديد)' },
       { key: 'sub1', header: 'بديل 1', example: 'خبز برجر كبير', example2: '', hint: 'اختياري: يُستعمل أولًا إن نفد الأساسي' },
       { key: 'sub1Qty', header: 'كمية بديل 1', example: 1, example2: '', hint: 'الفارغ = نفس كمية الأساسي' },
@@ -134,7 +136,7 @@ export const IMPORTS: ImportDef[] = [
       'اترك الحدّين فارغين لحذف المستوى. للأصناف التي تُورَّد من المستودع فقط. استورد الفروع وأصناف المخزون قبلها.',
     order: 7,
     columns: [
-      { key: 'branch', header: 'الفرع', required: true, example: 'فرع العليا', example2: 'فرع النخيل', hint: 'اسم الفرع كما هو' },
+      { key: 'branch', header: 'الفرع', required: true, aliases: ['Branch_reference'], example: 'فرع العليا', example2: 'فرع النخيل', hint: 'اسم الفرع كما هو' },
       { key: 'item', header: 'الصنف', required: true, example: 'لحم مفروم', example2: 'لحم مفروم', hint: 'اسم صنف المخزون أو SKU' },
       { key: 'minQty', header: 'الحد الأدنى', example: 2000, example2: 3000, hint: 'بالوحدة الأساسية' },
       { key: 'maxQty', header: 'الحد الأعلى', example: 8000, example2: 12000, hint: 'لا يقل عن الأدنى' },
@@ -188,23 +190,30 @@ export const IMPORTS: ImportDef[] = [
   {
     entity: 'sales',
     title: 'المبيعات السابقة',
-    description: 'مبيعات النظام السابق (فودكس أو غيره) لتظهر في التقارير والمقارنات: سطر لكل صنف، والفاتورة تُجمع برقمها. لا تُرسل للهيئة ولا تخصم مخزونًا. لا يُقبل يوم له مبيعات في النظام الجديد، وإعادة الملف لا تكرر.',
+    description: 'مبيعات النظام السابق لتظهر في التقارير والمقارنات: سطر لكل صنف، والفاتورة تُجمع برقمها. ملف «تصدير الطلبات» من فودكس يُرفع كما هو (فاتورة بمجاميعها بلا أصناف). لا تُرسل للهيئة ولا تخصم مخزونًا. لا يُقبل يوم له مبيعات في النظام الجديد، وإعادة الملف لا تكرر.',
     order: 99,
     columns: [
-      { key: 'invoice', header: 'رقم الفاتورة', required: true, example: 'F-1001', example2: 'F-1001', hint: 'رقم الفاتورة في النظام السابق؛ أسطر الفاتورة الواحدة بنفس الرقم' },
+      { key: 'invoice', header: 'رقم الفاتورة', required: true, aliases: ['Reference'], example: 'F-1001', example2: 'F-1001', hint: 'رقم الفاتورة في النظام السابق؛ أسطر الفاتورة الواحدة بنفس الرقم' },
       { key: 'branch', header: 'الفرع', required: true, example: 'فرع العليا', example2: 'فرع العليا', hint: 'اسم الفرع أو رمزه كما في النظام' },
-      { key: 'createdAt', header: 'تاريخ ووقت الفاتورة', required: true, example: '2026-01-10 21:15', example2: '2026-01-10 21:15', hint: 'بتوقيت الفرع: 2026-01-10 21:15 أو 10/01/2026 21:15' },
-      { key: 'businessDate', header: 'يوم العمل', example: '', example2: '', hint: 'اختياري؛ يُحسب من الوقت ووقت بداية اليوم' },
-      { key: 'product', header: 'الصنف', required: true, example: 'لاتيه - كبير', example2: 'كيك الشوكولاتة', hint: 'الاسم كما في المنيو (والمقاس بعد شرطة)؛ غير الموجود يُنشأ مخفيًا في «أصناف النظام السابق»' },
+      { key: 'createdAt', header: 'تاريخ ووقت الفاتورة', required: true, aliases: ['Created_at'], example: '2026-01-10 21:15', example2: '2026-01-10 21:15', hint: 'بتوقيت الفرع: 2026-01-10 21:15 أو 10/01/2026 21:15' },
+      { key: 'businessDate', header: 'يوم العمل', aliases: ['Business_date'], example: '', example2: '', hint: 'اختياري؛ يُحسب من الوقت ووقت بداية اليوم' },
+      { key: 'product', header: 'الصنف', example: 'لاتيه - كبير', example2: 'كيك الشوكولاتة', hint: 'الاسم كما في المنيو (والمقاس بعد شرطة)؛ غير الموجود يُنشأ مخفيًا في «أصناف النظام السابق»' },
       { key: 'sku', header: 'رمز الصنف', example: '', example2: 'CK-12', hint: 'اختياري؛ يُطابق قبل الاسم' },
       { key: 'quantity', header: 'الكمية', required: true, example: 2, example2: 1, hint: 'عدد صحيح' },
-      { key: 'unitPrice', header: 'سعر الوحدة شامل الضريبة', required: true, example: 18, example2: 23, hint: 'بالريال' },
+      { key: 'unitPrice', header: 'سعر الوحدة شامل الضريبة', example: 18, example2: 23, hint: 'بالريال' },
       { key: 'discount', header: 'الخصم', example: 1, example2: 0, hint: 'خصم السطر بالريال شامل الضريبة' },
       { key: 'taxRate', header: 'نسبة الضريبة', example: 15, example2: 15, hint: 'الافتراضي 15' },
-      { key: 'type', header: 'نوع الطلب', example: 'سفري', example2: 'سفري', hint: 'محلي، سفري، توصيل، سيارة (الافتراضي سفري)' },
-      { key: 'status', header: 'الحالة', example: 'مدفوعة', example2: 'مدفوعة', hint: 'مدفوعة أو ملغاة (الافتراضي مدفوعة)' },
+      { key: 'type', header: 'نوع الطلب', aliases: ['Type'], example: 'سفري', example2: 'سفري', hint: 'محلي، سفري، توصيل، سيارة (الافتراضي سفري)' },
+      { key: 'status', header: 'الحالة', aliases: ['Status'], example: 'مدفوعة', example2: 'مدفوعة', hint: 'مدفوعة أو ملغاة أو مرتجعة (الافتراضي مدفوعة)' },
+      { key: 'originalInvoice', header: 'الفاتورة الأصلية للمرتجع', aliases: ['Original_order_reference'], example: '', example2: '', hint: 'للمرتجع: رقم فاتورة البيع' },
       { key: 'payment', header: 'طريقة الدفع', example: 'مدى', example2: 'مدى', hint: 'نقدي، مدى/شبكة/بطاقة، تطبيق — الفاتورة كلها بطريقة واحدة' },
-      { key: 'customerPhone', header: 'جوال العميل', example: '', example2: '', hint: 'اختياري' },
+      { key: 'customerPhone', header: 'جوال العميل', aliases: ['Customer_phone'], example: '', example2: '', hint: 'اختياري' },
+      { key: 'branchName', header: 'اسم الفرع', aliases: ['Branch_name'], example: '', example2: '', hint: 'إن لم يطابق رمز الفرع' },
+      { key: 'orderSubtotal', header: 'مجموع الفاتورة', aliases: ['Subtotal'], example: '', example2: '', hint: 'لملف بلا أصناف (تصدير الطلبات): مجموع الأصناف' },
+      { key: 'orderDiscount', header: 'خصم الفاتورة', aliases: ['Discounts'], example: '', example2: '', hint: 'لملف بلا أصناف' },
+      { key: 'orderTaxes', header: 'ضريبة الفاتورة', aliases: ['Total_taxes'], example: '', example2: '', hint: 'لملف بلا أصناف' },
+      { key: 'orderCharges', header: 'رسوم الفاتورة', aliases: ['Total_charge'], example: '', example2: '', hint: 'لملف بلا أصناف' },
+      { key: 'rounding', header: 'التقريب', aliases: ['Rounding'], example: '', example2: '', hint: 'لملف بلا أصناف' },
     ],
   },
 ];

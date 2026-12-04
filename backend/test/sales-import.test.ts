@@ -82,8 +82,31 @@ describe('استيراد المبيعات التاريخية', () => {
     assert.equal(p.s, 200, JSON.stringify(p.j));
     const live = await c.prisma.order.findFirstOrThrow({ where: { companyId: f.companyId, importedFrom: null } });
     const at = live.businessDate.toISOString().slice(0, 10);
-    const r = await call('POST', '/admin/import/sales', { rows: [{ invoice: 'F-2001', branch: branchName, createdAt: `${at} 12:00`, product: 'لاتيه', quantity: '1', unitPrice: '11.50' }] }, O);
+    const r = await call('POST', '/admin/import/sales', { rows: [{ invoice: 'F-2001', branch: branchName, createdAt: new Date(live.createdAt.getTime() + 3 * 3600_000).toISOString().slice(0, 16).replace('T', ' '), businessDate: at, product: 'لاتيه', quantity: '1', unitPrice: '11.50' }] }, O);
     assert.equal(r.j.created, 0);
     assert.match(r.j.errors[0].message, /له مبيعات في النظام الجديد/);
+  });
+
+  it('ملف «تصدير الطلبات» من فودكس: فاتورة بمجاميعها، والمرتجع يُربط بأصله، وغير المكتمل يُرفض', async () => {
+    const day = '2026-02-05';
+    const r = await call('POST', '/admin/import/sales', {
+      rows: [
+        { invoice: 'R-1', branch: 'B99', branchName: branchName, createdAt: `${day} 10:00:00`, businessDate: day, type: 'Dine In', status: 'Done', orderSubtotal: '57.50', orderDiscount: '0', orderTaxes: '7.50' },
+        { invoice: 'R-2', branch: 'B99', branchName: branchName, createdAt: `${day} 11:00:00`, businessDate: day, type: 'Pickup', status: 'Returned', originalInvoice: 'R-1', orderSubtotal: '-57.50', orderTaxes: '-7.50' },
+        { invoice: 'R-3', branch: 'B99', branchName: branchName, createdAt: `${day} 12:00:00`, status: 'Declined', orderSubtotal: '10' },
+      ],
+    }, O);
+    assert.equal(r.s, 201, JSON.stringify(r.j));
+    assert.equal(r.j.created, 2);
+    assert.match(r.j.errors[0].message, /لم تكتمل/);
+    const o = await c.prisma.order.findFirstOrThrow({ where: { importRef: 'R-1' }, include: { items: true, payments: true } });
+    assert.deepEqual([o.total, o.vatAmount, o.subtotal, o.type, o.status], [5750, 750, 5000, 'DINE_IN', 'PAID']);
+    assert.deepEqual(o.payments.map((p) => [p.method, p.amount]), [['OTHER', 5750]]);
+    assert.equal(o.items[0].nameSnapshot, 'مبيعات النظام السابق');
+    const ret = await c.prisma.order.findFirstOrThrow({ where: { importRef: 'R-2' } });
+    assert.deepEqual([ret.status, ret.total, ret.refundOfId], ['REFUNDED', 5750, o.id]);
+    // صافي اليوم صفر: البيع والمرتجع
+    const sum = await c.prisma.salesDayOrder.findMany({ where: { branchId: f.branchId, businessDate: new Date(`${day}T00:00:00Z`) } });
+    assert.equal(sum.reduce((t, x) => t + x.s * Number(x.total), 0), 0);
   });
 });

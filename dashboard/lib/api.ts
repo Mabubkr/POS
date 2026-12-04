@@ -335,6 +335,7 @@ export interface User {
   code?: string | null;
   name: string;
   email: string | null;
+  phone?: string | null;
   roleId: string;
   role: Role;
   isActive: boolean;

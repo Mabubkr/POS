@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, Trip } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,6 +7,7 @@ import { nextNumber } from '../inventory/ledger';
 import { SupplyService } from './supply.service';
 import { completeIfDone } from './trip-stops';
 import { FleetActor, FleetService, kgPerUnit } from './fleet.service';
+import { appUrl, NotifyService } from '../notify/notify.service';
 
 type Db = PrismaService | Prisma.TransactionClient;
 type Actor = FleetActor;
@@ -47,7 +48,24 @@ const MODE: Record<TripKind, string> = { DELIVERY: 'DELIVERY', PICKUP: 'PICKUP' 
  */
 @Injectable()
 export class TripsService {
-  constructor(private readonly prisma: PrismaService, private readonly supply: SupplyService, private readonly fleet: FleetService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly supply: SupplyService, private readonly fleet: FleetService,
+    @Optional() private readonly notify?: NotifyService,
+  ) {}
+
+  /** رابط الرحلة برسالة لجوال السائق (إن فعّلتها المنشأة وعُرف عنوان اللوحة) */
+  private async smsDriver(tripId: string) {
+    if (!this.notify || !appUrl()) return;
+    const t = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { companyId: true, number: true, driverPhone: true, driverToken: true, status: true } });
+    if (!t?.driverPhone) return;
+    const c = await this.prisma.company.findUnique({ where: { id: t.companyId }, select: { notifySms: true, name: true } });
+    if (!c?.notifySms) return;
+    await this.notify.enqueue(this.prisma, {
+      companyId: t.companyId, channel: 'SMS', to: t.driverPhone, kind: 'TRIP_LINK',
+      body: `${c.name}: رحلة ${t.number}. سجّل التسليم من الرابط: ${appUrl()}/driver?t=${t.driverToken}`,
+    });
+    this.notify.drain().catch(() => undefined);
+  }
 
   // ───── التخطيط ─────
 
@@ -175,6 +193,7 @@ export class TripsService {
       where: { id },
       data: { status: 'DEPARTED', departedAt: new Date(), loadKg: d.loadKg != null ? Math.round(d.loadKg) : null, startOdometer: v.startOdometer ?? t.startOdometer },
     });
+    await this.smsDriver(id).catch(() => undefined);
     return this.get(a, id);
   }
 
@@ -185,6 +204,7 @@ export class TripsService {
     const t = await this.load(a, id, true);
     if (t.status !== 'PLANNED' && t.status !== 'DEPARTED') throw new ConflictException('الرحلة منتهية');
     await this.prisma.trip.update({ where: { id }, data: { driverToken: newToken() } });
+    if (t.status === 'DEPARTED') await this.smsDriver(id).catch(() => undefined);
     return this.get(a, id);
   }
 
