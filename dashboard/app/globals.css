@@ -8,7 +8,7 @@
   --surface-3: #eaeef3;
   --text: #1a2233;
   --muted: #5d6779;
-  --faint: #8b94a4;
+  --faint: #667085;
   --border: #e6e9ef;
   --border-strong: #d3d9e2;
   --accent: #0d7a6b;
@@ -17,7 +17,7 @@
   --accent-text: #ffffff;
   --danger: #c42b2b;
   --danger-soft: #fdeded;
-  --ok: #11803a;
+  --ok: #0f7a37;
   --ok-soft: #e4f6ea;
   --warn: #a35a00;
   --warn-soft: #fff6e0;
@@ -31,7 +31,7 @@
   --side-bg: #ffffff;
   --side-text: #4a5468;
   --side-strong: #1a2233;
-  --side-faint: #8b94a4;
+  --side-faint: #667085;
   --side-hover: #f3f5f8;
   --side-active: #e5f4f1;
   --side-border: #e6e9ef;
@@ -47,7 +47,7 @@
   --series-8: #e34948;
   --series-prev: #a3abb8;
   --chart-grid: #edf0f4;
-  --chart-axis: #8b94a4;
+  --chart-axis: #667085;
 }
 :root[data-theme="dark"] {
     color-scheme: dark;
@@ -57,7 +57,7 @@
     --surface-3: #282e3a;
     --text: #e9ecf1;
     --muted: #a3acba;
-    --faint: #768093;
+    --faint: #8f99ab;
     --border: #2a303c;
     --border-strong: #394152;
     --accent: #3fb6a5;
@@ -76,7 +76,7 @@
     --side-bg: #151920;
     --side-text: #b6bfcc;
     --side-strong: #eef1f5;
-    --side-faint: #737d8e;
+    --side-faint: #8f99ab;
     --side-hover: rgb(255 255 255 / .05);
     --side-active: #1f3a37;
     --side-border: #262c37;
@@ -101,7 +101,7 @@
     --surface-3: #282e3a;
     --text: #e9ecf1;
     --muted: #a3acba;
-    --faint: #768093;
+    --faint: #8f99ab;
     --border: #2a303c;
     --border-strong: #394152;
     --accent: #3fb6a5;
@@ -120,7 +120,7 @@
     --side-bg: #151920;
     --side-text: #b6bfcc;
     --side-strong: #eef1f5;
-    --side-faint: #737d8e;
+    --side-faint: #8f99ab;
     --side-hover: rgb(255 255 255 / .05);
     --side-active: #1f3a37;
     --side-border: #262c37;
@@ -158,7 +158,10 @@ a { color: var(--accent); }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
 .small { font-size: 12.5px; }
-.dim { opacity: 0.55; }
+.dim { color: var(--muted); }
+.dim .muted, .dim .faint { color: var(--muted); }
+tr.dim td { background: var(--surface-2); }
+.dim img, .dim .badge { opacity: .75; }
 .num, td, .kpi-value { font-variant-numeric: tabular-nums; }
 code { font-family: Consolas, 'Cascadia Mono', monospace; direction: ltr; unicode-bidi: embed; font-size: 12.5px; }
 td.mono { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12.5px; white-space: nowrap; }

@@ -176,8 +176,11 @@ export const put = <T>(path: string, body: unknown) => api<T>(path, { method: 'P
 export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
 
 // ───── المبالغ: الخادم يتعامل بالهللة ─────
-export const sar = (halalas: number) =>
-  `${(halalas / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ر.س`;
+// المسافة لا تنكسر (لا ينزل «ر.س» لسطر وحده)، والسالب معزول حتى لا يظهر «5.00-» داخل النص العربي
+export const sar = (halalas: number) => {
+  const n = (halalas / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${halalas < 0 ? `\u2066${n}\u2069` : n}\u00a0ر.س`;
+};
 export const toHalalas = (riyals: string) => Math.round((parseFloat(riyals) || 0) * 100);
 export const toRiyals = (halalas: number) => (halalas / 100).toFixed(2);
 

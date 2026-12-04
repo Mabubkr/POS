@@ -108,14 +108,18 @@ export function sarToHalalas(s: string): string {
 
 export const halalasToSar = (h: string | number, digits = 2) => (Number(h) / 100).toFixed(digits);
 
-/** تكلفة وحدة أساسية بالهللة → نص بالريال لكل وحدة (بدقة مناسبة للوحدات الصغيرة كالجرام) */
+/** الجرام والمل تُعرض تكلفتهما للكيلو واللتر: «1.22 ر.س/كجم» أوضح من «0.001219 ر.س/جم» */
+const PER_1000: Record<string, string> = { جم: 'كجم', مل: 'لتر' };
+
+/** تكلفة وحدة أساسية بالهللة → نص بالريال لكل وحدة (الصغيرة كالجرام تُعرض لكل كيلو) */
 export function unitCostLabel(h: string | number, unit: string) {
-  const sar = Number(h) / 100;
+  const big = PER_1000[unit];
+  const sar = (Number(h) / 100) * (big ? 1000 : 1);
   const digits = sar >= 1 ? 2 : sar >= 0.01 ? 4 : 6;
-  return `${sar.toFixed(digits)} ر.س/${unit}`;
+  return `${sar.toFixed(digits)}\u00a0ر.س/${big ?? unit}`;
 }
 
 export const qtyLabel = (q: string | number, unit: string) =>
-  `${Number(q).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${unit}`;
+  `${Number(q).toLocaleString('en-US', { maximumFractionDigits: 3 })}\u00a0${unit}`;
 
 export const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);

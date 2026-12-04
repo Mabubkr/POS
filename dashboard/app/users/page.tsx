@@ -233,11 +233,12 @@ export default function UsersPage() {
                 <td><strong>{u.name}</strong>{u.email && <div className="muted small" dir="ltr">{u.email}</div>}</td>
                 <td>{u.role.name}</td>
                 <td className="small" title={u.branchIds.length > 3 ? u.branchIds.map(branchName).join('، ') : undefined}>
-                  {u.branchIds.length && u.branchIds.length === branches.length && branches.length > 3
+                  {!u.branchIds.length ? <span className="faint">لم تُحدد فروع</span>
+                    : u.branchIds.length === branches.length && branches.length > 3
                     ? `كل الفروع (${branches.length})`
                     : u.branchIds.slice(0, 3).map(branchName).join('، ') + (u.branchIds.length > 3 ? ` و${u.branchIds.length - 3} أخرى` : '')}
                 </td>
-                <td className="small">{scopeLabel(u)}</td>
+                <td className="small">{roleKind(u.role.permissions).dashboard ? scopeLabel(u) : <span className="faint">لا يدخل اللوحة</span>}</td>
                 <td className="small">{[u.hasPin && 'PIN كاشير', u.hasPassword && 'لوحة التحكم'].filter(Boolean).join(' · ') || '—'}{u.mustChangePassword && <span className="badge b-warn" title="لم يغيّر كلمة المرور المؤقتة بعد"> مؤقتة</span>}{u.twoFactor && <span className="badge b-ok" title="التحقق الثنائي مفعّل"> تحقق ثنائي</span>}{u.legacyPin && <span className="badge b-warn" title="رمز بصيغة تشفير قديمة أضعف — أعد تعيينه"> أعد تعيين الرمز</span>}</td>
                 <td>{u.isActive ? 'نشط' : 'موقوف'}</td>
                 <td>
