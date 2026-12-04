@@ -49,7 +49,7 @@ describe('حدود شركة الامتياز', () => {
       await c.prisma.purchaseInvoice.create({ data: { companyId: f.companyId, branchId: shop, supplierId: sup.id, number: `PI-${n}-${f.tag}`, date: d } });
     }
 
-    const perms = ['supply.request', 'supply.review', 'supply.approve', 'supply.receive', 'inventory.purchases'];
+    const perms = ['supply.request', 'supply.review', 'supply.approve', 'supply.receive', 'inventory.purchases', 'inventory.reports'];
     const role = await c.prisma.role.create({ data: { companyId: f.companyId, name: 'مدير امتياز ب', permissions: perms } });
     const u = await c.prisma.user.create({
       data: {
@@ -92,5 +92,20 @@ describe('حدود شركة الامتياز', () => {
     assert.equal((await call('GET', `/admin/inventory/purchase-invoices/${old.id}`, undefined, B)).s, 403);
     const all = await call('GET', '/admin/inventory/purchase-invoices', undefined, O);
     assert.equal(all.j.filter((x: { branchId: string }) => x.branchId === shop).length, 2, 'المنشأة ترى الكل');
+  });
+
+  it('تقارير المخزون: هدر المالك السابق لا يُحسب على الامتياز الجديد', async () => {
+    for (const [d, q] of [[ago(20), '-5'], [ago(2), '-2']] as const) {
+      await c.prisma.stockMovement.create({ data: {
+        companyId: f.companyId, branchId: shop, itemId: cups, type: 'WASTE', quantity: q, unitCost: '30', value: String(Number(q) * 30),
+        qtyAfter: '0', valueAfter: '0', refType: 'WASTE', refId: shop, note: 'تالف', createdAt: d,
+      } });
+    }
+    const q = `/admin/inventory/reports/waste?from=${ymd(ago(30))}&to=${ymd(new Date())}&branchId=${shop}`;
+    const mine = await call('GET', q, undefined, B);
+    assert.equal(mine.s, 200, JSON.stringify(mine.j));
+    assert.deepEqual(mine.j.rows.map((r: { qty: number }) => r.qty), [2]);
+    const all = await call('GET', q, undefined, O);
+    assert.deepEqual(all.j.rows.map((r: { qty: number }) => r.qty), [7]);
   });
 });

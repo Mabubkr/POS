@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { sinceCond } from '../auth/scope';
+import { sinceCond, sinceSql } from '../auth/scope';
 import { AggSpec, aggregateSql, branchCountSql, Col, day, F, INVOICE_NO, OWNER_AT, normalize, orderHasLine, orderWhere, totalsOf, TYPE_LABEL } from './engine';
 
 export interface Result {
@@ -1160,10 +1160,10 @@ async function supplierStatement(c: Ctx): Promise<Result> {
   const from = day(f.from), to = day(f.to);
   const docs = Prisma.sql`
     SELECT pi."supplierId", ((pi.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date AS d, 'فاتورة' AS kind, pi.number, pi."supplierInvoiceNo" AS ref, 0 AS debit, pi.total AS credit
-      FROM "PurchaseInvoice" pi WHERE pi."companyId" = ${f.companyId}::uuid AND pi.status = 'POSTED' ${bf('pi."branchId"')}
+      FROM "PurchaseInvoice" pi WHERE pi."companyId" = ${f.companyId}::uuid AND pi.status = 'POSTED' ${bf('pi."branchId"')} ${sinceSql(f.since, 'pi."branchId"', 'pi.date')}
     UNION ALL
     SELECT pr."supplierId", ((pr.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date, 'مرتجع', pr.number, pr.reason, pr.total, 0
-      FROM "PurchaseReturn" pr WHERE pr."companyId" = ${f.companyId}::uuid AND pr.status = 'POSTED' ${bf('pr."branchId"')}
+      FROM "PurchaseReturn" pr WHERE pr."companyId" = ${f.companyId}::uuid AND pr.status = 'POSTED' ${bf('pr."branchId"')} ${sinceSql(f.since, 'pr."branchId"', 'pr.date')}
     ${f.branchIds ? Prisma.empty : Prisma.sql`UNION ALL
     SELECT sp."supplierId", ((sp.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Riyadh')::date, 'دفعة', sp.number, sp.reference, sp.amount, 0
       FROM "SupplierPayment" sp WHERE sp."companyId" = ${f.companyId}::uuid`}`;
@@ -1457,6 +1457,8 @@ function receiptGapQuery(c: Ctx) {
   const f = c.f;
   const parts: Prisma.Sql[] = [Prisma.sql`g.d BETWEEN ${day(f.from)} AND ${day(f.to)}`];
   if (f.branchIds) parts.push(Prisma.sql`g."branchId" = ANY(${f.branchIds}::uuid[])`);
+  const since = sinceCond(f.since, 'g."branchId"', 'g.d');
+  if (since) parts.push(since);
   if (c.q.reasonCode) parts.push(Prisma.sql`g.code = ${c.q.reasonCode}`);
   if (c.q.supplierId) parts.push(Prisma.sql`g."supplierId" = ${c.q.supplierId}::uuid`);
   if (f.product) parts.push(Prisma.sql`(i.name ILIKE ${`%${f.product}%`} OR i.sku ILIKE ${`%${f.product}%`})`);

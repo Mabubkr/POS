@@ -726,14 +726,14 @@ export class InventoryController {
   @RequirePermission('inventory.reports')
   async movementSummary(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
     const { f, t } = await this.period(a.companyId, from, to);
-    return this.stockReports.movementSummary(a.companyId, f, t, this.scoped(a, branchId));
+    return this.stockReports.movementSummary(a.companyId, f, t, this.scoped(a, branchId), a.since);
   }
 
   @Get('reports/count-variance')
   @RequirePermission('inventory.reports')
   async countVariance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
     const { f, t } = await this.period(a.companyId, from, to);
-    return this.stockReports.countVariance(a.companyId, f, t, this.scoped(a, branchId));
+    return this.stockReports.countVariance(a.companyId, f, t, this.scoped(a, branchId), a.since);
   }
 
   @Get('reports/below-reorder')
@@ -746,7 +746,7 @@ export class InventoryController {
   @RequirePermission('inventory.reports')
   async wasteReport(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
     const { f, t } = await this.period(a.companyId, from, to);
-    return this.stockReports.waste(a.companyId, f, t, this.scoped(a, branchId));
+    return this.stockReports.waste(a.companyId, f, t, this.scoped(a, branchId), a.since);
   }
 
   @Get('reports/unused')
