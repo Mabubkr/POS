@@ -50,14 +50,22 @@ describe('الإشعارات', () => {
     const known = await call('POST', '/auth/forgot', { email: f.ownerEmail.toUpperCase() });
     assert.equal(unknown.s, 200);
     assert.deepEqual(unknown.j, known.j, 'لا يكشف هل البريد مسجّل');
-    const n = await c.prisma.notification.findFirstOrThrow({ where: { userId: f.ownerId, kind: 'PASSWORD_RESET' } });
     // الإرسال في الخلفية: ننتظر حتى يصل للمزوّد
-    for (let i = 0; i < 20 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 30 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
     const mail = got.find((g) => g.path === '/email')!;
     assert.deepEqual(mail.body.to, [f.ownerEmail]);
     assert.equal(mail.body.subject, 'إعادة تعيين كلمة المرور');
-    const token = /\?t=([\w-]+)/.exec(n.body)![1];
+    const token = /\?t=([\w-]+)/.exec(String(mail.body.text))![1];
     assert.match(String(mail.body.html), /https:\/\/pos\.example\.com\/reset-password\?t=/);
+    const n = await c.prisma.notification.findFirstOrThrow({ where: { userId: f.ownerId, kind: 'PASSWORD_RESET' } });
+    assert.ok(!n.body.includes(token) && n.html === null, 'الرمز لا يبقى في قاعدة البيانات بعد الإرسال');
+
+    // ترويسة Origin من مهاجم لا تغيّر رابط الرسالة
+    got.length = 0;
+    const evil = await fetch(`${c.base}/auth/forgot`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: JSON.stringify({ email: f.ownerEmail }) });
+    assert.equal(evil.status, 200);
+    for (let i = 0; i < 30 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.doesNotMatch(String(got.find((g) => g.path === '/email')!.body.text), /evil/);
 
     const weak = await call('POST', '/auth/reset', { token, password: '123' });
     assert.equal(weak.s, 400);
@@ -108,6 +116,8 @@ describe('الإشعارات', () => {
 
     const test = await call('POST', '/admin/notifications/test', { channel: 'EMAIL', to: 'ops@example.com' }, O);
     assert.equal(test.j.status, 'SENT');
+    for (let i = 0; i < 9; i++) await call('POST', '/admin/notifications/test', { channel: 'EMAIL', to: 'ops@example.com' }, O);
+    assert.equal((await call('POST', '/admin/notifications/test', { channel: 'EMAIL', to: 'ops@example.com' }, O)).s, 429, 'حد رسائل التجربة');
     const log = await call('GET', '/admin/notifications', undefined, O);
     assert.ok(log.j.rows.every((r: { to: string }) => !r.to.includes('ops@')), 'العناوين مقنّعة في السجل');
   });

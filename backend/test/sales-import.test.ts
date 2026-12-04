@@ -109,4 +109,23 @@ describe('استيراد المبيعات التاريخية', () => {
     const sum = await c.prisma.salesDayOrder.findMany({ where: { branchId: f.branchId, businessDate: new Date(`${day}T00:00:00Z`) } });
     assert.equal(sum.reduce((t, x) => t + x.s * Number(x.total), 0), 0);
   });
+
+  it('فترة مقفلة لا تُستورد فيها مبيعات، والمرتجع الذي رُفض أصله لا يُسقط الملف', async () => {
+    await c.prisma.periodClose.create({ data: {
+      companyId: f.companyId, branchId: f.branchId, month: '2025-11', periodStart: new Date('2025-10-31T21:00:00Z'), periodEnd: new Date('2025-11-30T21:00:00Z'),
+      closedById: f.ownerId, snapshot: {},
+    } });
+    const r = await call('POST', '/admin/import/sales', {
+      rows: [
+        { invoice: 'P-1', branch: branchName, createdAt: '2025-11-10 10:00', status: 'Done', orderSubtotal: '23', orderTaxes: '3' },
+        { invoice: 'P-2', branch: branchName, createdAt: '2025-12-02 10:00', status: 'Returned', originalInvoice: 'P-1', orderSubtotal: '-23', orderTaxes: '-3' },
+      ],
+    }, O);
+    assert.equal(r.s, 201, JSON.stringify(r.j));
+    assert.equal(r.j.created, 1);
+    assert.match(r.j.errors[0].message, /فترة مقفلة/);
+    const ret = await c.prisma.order.findFirstOrThrow({ where: { importRef: 'P-2' } });
+    assert.equal(ret.refundOfId, null);
+    await c.prisma.periodClose.deleteMany({ where: { branchId: f.branchId, month: '2025-11' } });
+  });
 });

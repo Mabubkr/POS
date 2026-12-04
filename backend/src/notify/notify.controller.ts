@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Logger, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { createHash, randomBytes } from 'crypto';
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
@@ -35,6 +35,7 @@ class TestDto {
  */
 @Controller('auth')
 export class PasswordResetController {
+  private readonly log = new Logger('PasswordReset');
   constructor(private readonly prisma: PrismaService, private readonly notify: NotifyService) {}
 
   @Post('forgot')
@@ -43,6 +44,19 @@ export class PasswordResetController {
     const email = dto.email.trim().toLowerCase();
     assertLoginAllowed('forgot', email, req.ip);
     loginFailed('forgot', email, req.ip); // كل طلب يُحسب: 5 لكل بريد في 15 دقيقة
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    // لا ننتظر: زمن الرد لا يكشف هل البريد مسجّل
+    this.sendReset(email, origin).catch((e) => this.log.warn((e as Error).message));
+    return { ok: true, message: 'إن كان البريد مسجّلًا فستصلك رسالة بالرابط خلال دقائق' };
+  }
+
+  private async sendReset(email: string, origin: string) {
+    // الرابط من APP_URL فقط في الإنتاج: ترويسة Origin يرسلها أي أحد، فقد يصل للضحية رابط حقيقي يشير لموقع المهاجم
+    const base = appUrl() || (process.env.NODE_ENV === 'production' ? '' : origin);
+    if (!base) {
+      this.log.warn('APP_URL غير مضبوط: لا تُرسل روابط استعادة كلمة المرور');
+      return;
+    }
     const user = await this.prisma.user.findFirst({
       where: { email: { equals: email, mode: 'insensitive' }, isActive: true, isSystem: false, passwordHash: { not: null } },
       select: { id: true, name: true, email: true, companyId: true },
@@ -50,7 +64,6 @@ export class PasswordResetController {
     if (user) {
       const token = randomBytes(32).toString('base64url');
       await this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha(token), expiresAt: new Date(Date.now() + RESET_MS) } });
-      const base = appUrl() || (typeof req.headers.origin === 'string' ? req.headers.origin : '');
       const url = `${base}/reset-password?t=${token}`;
       await this.notify.enqueue(this.prisma, {
         companyId: user.companyId, userId: user.id, channel: 'EMAIL', to: user.email!, kind: 'PASSWORD_RESET',
@@ -58,9 +71,8 @@ export class PasswordResetController {
         body: `مرحبًا ${user.name}،\nطلبتَ إعادة تعيين كلمة المرور. افتح الرابط خلال 30 دقيقة:\n${url}\nإن لم تطلب ذلك فتجاهل الرسالة.`,
         html: emailHtml('إعادة تعيين كلمة المرور', [`مرحبًا ${user.name}،`, 'طلبتَ إعادة تعيين كلمة المرور. الرابط صالح 30 دقيقة.', 'إن لم تطلب ذلك فتجاهل الرسالة؛ كلمة مرورك لم تتغير.'], { url, label: 'تعيين كلمة مرور جديدة' }),
       });
-      this.notify.drain().catch(() => undefined);
+      await this.notify.drain();
     }
-    return { ok: true, message: 'إن كان البريد مسجّلًا فستصلك رسالة بالرابط خلال دقائق' };
   }
 
   @Post('reset')
@@ -70,6 +82,8 @@ export class PasswordResetController {
     if (!r || r.usedAt || r.expiresAt < new Date()) throw new BadRequestException('الرابط غير صالح أو انتهت مدته؛ اطلب رابطًا جديدًا');
     const used = await this.prisma.passwordReset.updateMany({ where: { id: r.id, usedAt: null }, data: { usedAt: new Date() } });
     if (!used.count) throw new BadRequestException('الرابط استُخدم مسبقًا');
+    const u = await this.prisma.user.findUnique({ where: { id: r.userId }, select: { isActive: true } });
+    if (!u?.isActive) throw new BadRequestException('الرابط غير صالح أو انتهت مدته؛ اطلب رابطًا جديدًا');
     await this.prisma.user.update({
       where: { id: r.userId },
       data: { passwordHash: hashPassword(dto.password), mustChangePassword: false, tokenVersion: { increment: 1 } },
@@ -117,6 +131,8 @@ export class NotificationsController {
   @Post('test')
   async test(@CurrentAdmin() a: AdminContext, @Body() dto: TestDto) {
     if (dto.channel === 'EMAIL' && !/^\S+@\S+\.\S+$/.test(dto.to)) throw new BadRequestException('البريد غير صحيح');
+    const recent = await this.prisma.notification.count({ where: { companyId: a.companyId, kind: 'TEST', createdAt: { gte: new Date(Date.now() - 3600_000) } } });
+    if (recent >= 10) throw new HttpException('حد رسائل التجربة 10 في الساعة؛ حاول لاحقًا', HttpStatus.TOO_MANY_REQUESTS);
     const n = await this.notify.enqueue(this.prisma, {
       companyId: a.companyId, userId: a.userId, channel: dto.channel, to: dto.to.trim(), kind: 'TEST',
       subject: 'رسالة تجربة', body: 'هذه رسالة تجربة من نظام نقاط البيع: الإرسال يعمل.',

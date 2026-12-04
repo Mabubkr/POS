@@ -168,11 +168,24 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
     WHERE "companyId" = ${companyId}::uuid AND "importedFrom" IS NULL
       AND ("branchId", "businessDate") IN (${Prisma.join(days.map((i) => Prisma.sql`(${i.branchId}::uuid, ${i.businessDate.toISOString().slice(0, 10)}::date)`))})`;
   const liveDays = new Set(live.map((l) => `${l.b}|${l.d}`));
+  // فترة أُقفلت (إقفال شهري): لا تتغير أرقامها بمبيعات مستوردة بعد الإقفال
+  const closes = await prisma.periodClose.findMany({
+    where: { branchId: { in: [...new Set(list.map((i) => i.branchId))] } },
+    select: { branchId: true, periodStart: true, periodEnd: true },
+  });
+  const closedOn = (inv: Invoice) => {
+    const at = new Date(inv.businessDate.getTime() + 9 * 3600_000);
+    return closes.some((c) => c.branchId === inv.branchId && c.periodStart <= at && c.periodEnd > at);
+  };
   let skipped = 0;
   const todo: Invoice[] = [];
   for (const inv of list) {
     const dayKey = `${inv.branchId}|${inv.businessDate.toISOString().slice(0, 10)}`;
     if (done.has(inv.key)) { skipped++; continue; }
+    if (closedOn(inv)) {
+      for (const r of inv.rows) errors.push({ row: r, message: `يوم ${dayKey.split('|')[1]} داخل فترة مقفلة لهذا الفرع؛ افتح الفترة أولًا إن أردت استيراده` });
+      continue;
+    }
     if (liveDays.has(dayKey)) {
       for (const r of inv.rows) errors.push({ row: r, message: `يوم ${dayKey.split('|')[1]} في هذا الفرع له مبيعات في النظام الجديد؛ لا تُستورد مبيعات قديمة فوقه` });
       continue;
@@ -180,7 +193,10 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
     todo.push(inv);
   }
 
-  const originals = new Map(list.filter((i) => !i.refunded).map((i) => [`${i.branchId}|${i.ref}`, i.id]));
+  // الأصول قبل مرتجعاتها: المرتجع يشير لفاتورته فلا يُدخل في دفعة قبلها
+  todo.sort((a, b) => Number(a.refunded) - Number(b.refunded));
+  // الأصل من الفواتير التي ستُدخل الآن فقط (المرفوضة لا تُدخل فلا يُشار إليها)، ثم المستورد سابقًا من القاعدة
+  const originals = new Map(todo.filter((i) => !i.refunded).map((i) => [`${i.branchId}|${i.ref}`, i.id]));
   const origRefs = todo.filter((i) => i.refunded && i.originalRef).map((i) => i.originalRef!);
   if (origRefs.length) {
     for (const o of await prisma.order.findMany({ where: { companyId, importRef: { in: origRefs } }, select: { id: true, branchId: true, importRef: true } })) {
@@ -286,12 +302,14 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
         importedFrom: SOURCE, importRef: inv.ref, postedAt: new Date(), zatcaStatus: 'REPORTED',
       };
     }
-    await prisma.$transaction(async (tx) => {
+    // استيرادان متزامنان للملف نفسه: ما أدخله الآخر يُتخطى هنا بأسطره ومدفوعاته بدل فشل الدفعة كلها
+    created += await prisma.$transaction(async (tx) => {
       await tx.order.createMany({ data: orders, skipDuplicates: true });
-      await tx.orderItem.createMany({ data: items });
-      await tx.payment.createMany({ data: payments });
+      const ins = new Set((await tx.order.findMany({ where: { id: { in: orders.map((o) => o.id!) } }, select: { id: true } })).map((o) => o.id));
+      await tx.orderItem.createMany({ data: items.filter((i) => ins.has(i.orderId)) });
+      await tx.payment.createMany({ data: payments.filter((p) => ins.has(p.orderId)) });
+      return ins.size;
     });
-    created += orders.length;
   }
 
   // ── 6) أيام العمل: مغلقة ومُلخّصة للتقارير ──

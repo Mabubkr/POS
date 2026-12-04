@@ -32,7 +32,6 @@ ${link ? `<p style="margin-top:20px"><a href="${esc(link.url)}" style="backgroun
 export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Notify');
   private timer?: NodeJS.Timeout;
-  private running = false;
   constructor(private readonly prisma: PrismaService, private readonly fleet: FleetService) {}
 
   onModuleInit() {
@@ -52,27 +51,31 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** إرسال المستحق: 50 في كل دورة، والفاشل يُعاد بتأخير متزايد ثم يُترك */
+  // دورات متزامنة آمنة: كل رسالة تُستلم ذريًا قبل إرسالها، فلا تُرسل مرتين ولا تُترك رسالة جديدة تنتظر دورة لاحقة
   async drain(max = 50) {
-    if (this.running) return 0;
-    this.running = true;
     let n = 0;
-    try {
+    {
       const due = await this.prisma.notification.findMany({ where: { status: 'PENDING', nextAttemptAt: { lte: new Date() } }, orderBy: { createdAt: 'asc' }, take: max });
       for (const x of due) {
+        const claimed = await this.prisma.notification.updateMany({
+          where: { id: x.id, status: 'PENDING', attempts: x.attempts, nextAttemptAt: x.nextAttemptAt },
+          data: { nextAttemptAt: new Date(Date.now() + 5 * 60_000) },
+        });
+        if (!claimed.count) continue;
         const r = x.channel === 'EMAIL' ? await sendEmail(x.to, x.subject ?? '', x.body, x.html ?? emailHtml(x.subject ?? '', x.body.split('\n'))) : await sendSms(x.to, x.body);
         const attempts = x.attempts + 1;
+        const done = r.ok || attempts > BACKOFF.length;
+        const scrub = done && x.kind === 'PASSWORD_RESET' ? { body: x.body.replace(/\?t=[\w-]+/g, '?t=…'), html: null } : {};
         await this.prisma.notification.update({
           where: { id: x.id },
-          data: r.ok
+          data: { ...scrub, ...(r.ok
             ? { status: r.skipped ? 'LOGGED' : 'SENT', sentAt: new Date(), attempts, lastError: null }
             : attempts > BACKOFF.length
               ? { status: 'FAILED', attempts, lastError: r.error ?? null }
-              : { attempts, lastError: r.error ?? null, nextAttemptAt: new Date(Date.now() + BACKOFF[attempts - 1]) },
+              : { attempts, lastError: r.error ?? null, nextAttemptAt: new Date(Date.now() + BACKOFF[attempts - 1]) }) },
         });
         n++;
       }
-    } finally {
-      this.running = false;
     }
     return n;
   }
@@ -83,7 +86,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     const today = new Date(Date.UTC(riyadh.getUTCFullYear(), riyadh.getUTCMonth(), riyadh.getUTCDate()));
     if (!force && riyadh.getUTCHours() < 7) return 0;
     const companies = await this.prisma.company.findMany({
-      where: { notifyDigest: true, OR: [{ digestSentOn: null }, { digestSentOn: { lt: today } }] },
+      where: { notifyDigest: true, status: 'ACTIVE', OR: [{ digestSentOn: null }, { digestSentOn: { lt: today } }] },
       select: { id: true, name: true },
       take: 200,
     });
