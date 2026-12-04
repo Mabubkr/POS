@@ -4,6 +4,8 @@ import AppFrame from '../components/AppFrame';
 
 export const metadata: Metadata = {
   title: 'لوحة التحكم — نقاط البيع',
+  // أيقونة زمام هي الافتراضية؛ داخل حساب الشركة تُستبدل بشعارها (انظر applyBranding)
+  icons: { icon: '/zimam-fav.png', apple: '/zimam-icon.png' },
 };
 
 // يطبّق المظهر المحفوظ قبل الرسم لتفادي وميض الألوان

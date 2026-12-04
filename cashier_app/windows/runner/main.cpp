@@ -10,7 +10,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // نسخة واحدة فقط: فتح البرنامج مرة ثانية (ضغطات متكررة أثناء التحميل) يُظهر النافذة القائمة بدل تشغيل نسخة جديدة
   HANDLE single = ::CreateMutexW(nullptr, TRUE, L"Local\\PosCashierSingleInstance");
   if (single != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"POS Cashier");
+    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"\u0632\u0645\u0627\u0645");
     if (existing != nullptr) {
       if (::IsIconic(existing)) ::ShowWindow(existing, SW_RESTORE);
       ::SetForegroundWindow(existing);
@@ -39,7 +39,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"POS Cashier", origin, size)) {
+  if (!window.Create(L"\u0632\u0645\u0627\u0645", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

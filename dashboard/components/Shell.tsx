@@ -8,22 +8,14 @@ import { ALL_ITEMS, itemMatches, useFrame } from './AppFrame';
 import Icon from './Icon';
 import { collectTables, exportExcel, exportPdf } from '../lib/exportTables';
 import { guideFor } from '../lib/guide';
+import { setFavicon, ZIMAM_FAVICON } from '../lib/brand';
 
 /** أيقونة تبويب المتصفح = شعار المنشأة */
 export function applyBranding(s: Session | null, pageTitle?: string) {
   if (typeof document === 'undefined' || !s) return;
   const src = imageSrc(s.company.logoUrl);
-  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (src) {
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
-    }
-    link.href = src;
-  } else if (link) {
-    link.remove();
-  }
+  // بلا شعار للشركة تبقى أيقونة زمام بدل أيقونة المتصفح العامة
+  setFavicon(src || ZIMAM_FAVICON);
   document.title = pageTitle ? `${pageTitle} — ${s.company.name}` : s.company.name;
 }
 

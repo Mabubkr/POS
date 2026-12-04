@@ -4,8 +4,8 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
-#define AppName "POS Cashier"
-#define AppNameAr "الكاشير - نقاط البيع"
+#define AppName "Zimam"
+#define AppNameAr "زمام - الكاشير"
 #define AppExe "pos_cashier.exe"
 
 [Setup]
@@ -20,8 +20,12 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=output
-OutputBaseFilename=POS-Cashier-Setup-{#AppVersion}
+OutputBaseFilename=Zimam-Cashier-Setup-{#AppVersion}
 SetupIconFile=..\cashier_app\windows\runner\resources\app_icon.ico
+#if FileExists(SourcePath + "wizard-large.bmp")
+WizardImageFile=wizard-large.bmp
+WizardSmallImageFile=wizard-small.bmp
+#endif
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppNameAr}
 Compression=lzma2/max

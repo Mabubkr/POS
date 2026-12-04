@@ -3,18 +3,22 @@
 import Link from 'next/link';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { post } from '../lib/api';
+import Brand from './Brand';
 import './landing.css';
 
 const FEATURES = [
-  ['📴', 'كاشير يعمل دون إنترنت', 'يبيع ويطبع الفاتورة حتى لو انقطع الاتصال، ويرسل كل شيء تلقائيًا عند عودته، بتسلسل فواتير لا يتكرر.'],
-  ['🧾', 'فوترة إلكترونية (ZATCA)', 'فواتير مبسطة بـ QR وإشعارات دائنة للمرتجعات، مع متابعة الإرسال للهيئة من شاشة واحدة.'],
+  ['📴', 'كاشير يعمل دون إنترنت', 'يبيع ويطبع الفاتورة حتى لو انقطع الاتصال، ويرسل كل شيء تلقائيًا عند عودته بتسلسل فواتير لا يتكرر.'],
+  ['🧾', 'فوترة إلكترونية (ZATCA)', 'فواتير مبسطة بـ QR وإشعارات دائنة للمرتجعات، وربط أجهزة الفرع برموز OTP دفعة واحدة، ومتابعة الإرسال من شاشة واحدة.'],
   ['🏪', 'كل الفروع في لوحة واحدة', 'مبيعات اللحظة، مقارنة الفروع والمناطق، وصلاحيات تحدد ما يراه كل مدير ومشرف.'],
-  ['📊', '49 تقريرًا جاهزًا', 'الأصناف، الكاشير، طرق الدفع، العروض، المشتريات، الربحية، وقت الخدمة، والإقفال. تصدير Excel وطباعة.'],
-  ['📦', 'مخزون وتكلفة تلقائيان', 'كل صنف يُباع يخصم مكوّناته بحسب الوصفة، من البن والحليب إلى اللحوم والخضار، وتعرف ربح كل منتج.'],
+  ['📊', '46 تقريرًا جاهزًا', 'الأصناف والكاشير وطرق الدفع والعروض والمشتريات والربحية ووقت الخدمة والإقفال. تصدير Excel وطباعة.'],
+  ['📦', 'مخزون وتكلفة تلقائيان', 'كل صنف يُباع يخصم مكوّناته بحسب الوصفة، فتعرف ربح كل منتج وتكلفة كل فرع.'],
   ['🛒', 'مشتريات وموردون', 'فواتير الشراء والمرتجعات، سداد الموردين، الجرد والتحويل بين الفروع والهالك والتصنيع.'],
-  ['🤝', 'إدارة الامتياز', 'مالك لكل فرع (مملوك أو شركة امتياز)، نقل ملكية بتاريخ نفاذ، وكشف مستحقات رسوم الامتياز والدعاية.'],
+  ['🚚', 'التوريد للفروع والتوزيع', 'طلبات توريد بموافقات، أوامر شراء للفروع، رحلات توزيع بسائقين ومركبات، وتتبع الصلاحية والدفعات.'],
+  ['🤝', 'إدارة الامتياز', 'مالك لكل فرع (مملوك أو شركة امتياز)، نقل ملكية بتاريخ نفاذ، كشف مستحقات الرسوم والدعاية، وشركة الامتياز ترى فروعها فقط.'],
   ['🚗', 'الدرايف ثرو ووقت الخدمة', 'نوع طلب مخصص للسيارات وقياس زمن الخدمة لكل طلب وفرع وفترة.'],
-  ['🔒', 'إقفال وتدقيق', 'نهاية يوم تلقائية، إقفال الأشهر، وسجل تدقيق لكل تعديل حساس.'],
+  ['🔔', 'ملخص يومي وتنبيهات', 'ملخص بأهم الأرقام وما يحتاج قرارك يصلك بالبريد أو الرسائل النصية، واستعادة كلمة المرور وروابط الرحلات للسائقين.'],
+  ['📥', 'انتقل من نظامك الحالي', 'استورد المنيو والمبيعات السابقة من ملفات Excel وCSV مع فحص قبل الاعتماد، ولا تبدأ من الصفر.'],
+  ['🔒', 'إقفال وتدقيق وأمان', 'نهاية يوم تلقائية، إقفال الأشهر، سجل تدقيق لكل تعديل حساس، تحقق بخطوتين، وصلاحيات تفصيلية لكل موظف.'],
 ];
 
 const STEPS = [
@@ -28,6 +32,9 @@ const FAQ = [
   ['هل يدعم الفروع المملوكة وفروع الامتياز معًا؟', 'نعم. لكل فرع مالك، وللشركات المُمتلِكة أرقامها الضريبية وفوترتها، ويمكن نقل فرع بين مالكين من تاريخ محدد دون المساس بما سبقه.'],
   ['على أي أجهزة يعمل الكاشير؟', 'على أجهزة iPad وأجهزة Windows، ولوحة التحكم تعمل من أي متصفح.'],
   ['كم فرعًا يتحمل النظام؟', 'صُمم واختُبر لشبكات تصل إلى 500 فرع: تقارير شهرية لكل الفروع في ثوانٍ، ومزامنة آلاف الطلبات المتزامنة.'],
+  ['هل أستطيع نقل بياناتي من نظام آخر؟', 'نعم. تستورد المنيو والمبيعات السابقة من ملفات Excel وCSV، ويفحص النظام الملف ويعرض الأخطاء قبل اعتماد أي شيء.'],
+  ['من يملك بياناتي وكيف تُستخدم؟', 'بيانات منشأتك ملك لك، ونستخدمها لتقديم الخدمة فقط. تجد التفاصيل في سياسة الخصوصية وشروط الاستخدام.'],
+  ['كيف أحصل على الدعم الفني؟', 'من داخل حسابك تفتح تذكرة من «الدعم الفني» وتتابع الرد عليها، ويمكنك السماح لفريق الدعم بالدخول إلى حسابك لمدة محددة تتحكم بها.'],
   ['هل أستطيع التجربة قبل الالتزام؟', 'نعم. اطلب النسخة التجريبية وستحصل على منشأة تجريبية جاهزة بالبيانات تجرّب عليه كل الشاشات.'],
 ];
 
@@ -150,6 +157,7 @@ function ContactForm() {
       <div className="lp-hp" aria-hidden><label>الموقع<input tabIndex={-1} autoComplete="off" value={f.website} onChange={set('website')} /></label></div>
       {error && <div className="lp-err" role="alert">{error}</div>}
       <button className="lp-btn primary big" disabled={busy}>{busy ? 'جارٍ الإرسال…' : 'إرسال الرسالة'}</button>
+      <p className="lp-consent">بإرسال الرسالة توافق على معالجة بياناتك للرد عليك وفق <Link href="/privacy">سياسة الخصوصية</Link>.</p>
     </form>
   );
 }
@@ -168,7 +176,7 @@ export default function Landing() {
     const made = !meta;
     if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta); }
     const prev = meta.content;
-    meta.content = '#0f6b4c';
+    meta.content = '#210a42';
     const on = () => setScrolled(window.scrollY > 8);
     on();
     window.addEventListener('scroll', on, { passive: true });
@@ -192,7 +200,7 @@ export default function Landing() {
     <div className="lp" ref={root}>
       <header className={`lp-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="lp-wrap lp-nav-in">
-          <a href="#top" className="lp-logo"><span aria-hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span> زمام</a>
+          <a href="#top" className="lp-logo" aria-label="زمام"><Brand /></a>
           <nav aria-label="أقسام الصفحة" id="lp-menu" className={menu ? 'open' : ''} onClick={() => setMenu(false)}>
             <a href="#features">المزايا</a>
             <a href="#cashier">الكاشير</a>
@@ -234,7 +242,7 @@ export default function Landing() {
         <section className="lp-stats" aria-label="أرقام">
           <div className="lp-wrap lp-stats-in">
             <div data-reveal><CountUp to={500} /><span>فرع تتحمله الشبكة</span></div>
-            <div data-reveal style={{ '--d': '80ms' } as React.CSSProperties}><CountUp to={49} /><span>تقريرًا جاهزًا</span></div>
+            <div data-reveal style={{ '--d': '80ms' } as React.CSSProperties}><CountUp to={46} /><span>تقريرًا جاهزًا</span></div>
             <div data-reveal style={{ '--d': '160ms' } as React.CSSProperties}><CountUp to={0} /><span>طلب يضيع عند انقطاع الإنترنت</span></div>
             <div data-reveal style={{ '--d': '240ms' } as React.CSSProperties}><b>ثوانٍ</b><span>لتقرير شهر كامل لكل الفروع</span></div>
           </div>
@@ -350,9 +358,9 @@ export default function Landing() {
 
       <footer className="lp-foot">
         <div className="lp-wrap lp-foot-in">
-          <span className="lp-logo"><span aria-hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span> زمام</span>
+          <span className="lp-logo" aria-label="زمام"><Brand light /></span>
           <span>© {new Date().getFullYear()} جميع الحقوق محفوظة</span>
-          <span><Link href="/login">الدخول</Link> · <Link href="/demo">النسخة التجريبية</Link> · <a href="#contact">تواصل معنا</a></span>
+          <span className="lp-foot-links"><Link href="/login">الدخول</Link><Link href="/demo">النسخة التجريبية</Link><a href="#contact">تواصل معنا</a><Link href="/terms">شروط الاستخدام</Link><Link href="/privacy">سياسة الخصوصية</Link></span>
         </div>
       </footer>
     </div>

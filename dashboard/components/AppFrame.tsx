@@ -9,6 +9,7 @@ import TableSort from './TableSort';
 import Landing from './Landing';
 import { modeLabel } from './SupportAccess';
 import { arDays } from '../lib/arabic';
+import { setFavicon, ZIMAM_FAVICON } from '../lib/brand';
 
 /**
  * هيكل التنقل: 6 أقسام رئيسية. كل قسم يفتح في القائمة الجانبية ليُظهر شاشاته،
@@ -121,13 +122,13 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => { setAuthed(!!getToken()); }, [path]);
   const landing = path === '/' && authed === false;
   const bare = landing || path === '/login' || path === '/support-session' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m' || path === '/driver'
-    || path === '/forgot-password' || path === '/reset-password';
+    || path === '/forgot-password' || path === '/reset-password' || path === '/terms' || path === '/privacy';
   // الصفحات العامة (التعريفية، الدخول، التجربة، إدارة المنصة) لا تحمل شعار أي شركة: أيقونة المتصفح لشعار الشركة داخل حسابها فقط
   useEffect(() => {
     if (!bare) return;
-    document.querySelector('link[rel="icon"]')?.remove();
+    setFavicon(ZIMAM_FAVICON);
     // صفحات المنصة تضبط عنوانها بنفسها (دخول إدارة المنصة / إدارة المنصة)
-    if (!path.startsWith('/platform')) document.title = 'زمام';
+    if (!path.startsWith('/platform') && path !== '/terms' && path !== '/privacy') document.title = 'زمام';
   }, [bare, path]);
   // آخر شاشة فتحها المستخدم قبل صفحة الدعم (تُرسل مع التذكرة ليعرف الفريق من أين جاء)
   useEffect(() => {

@@ -42,3 +42,5 @@ dashboard/.next-qa
 
 .tmp-*
 backend/scripts/load-supply-*.json
+
+db-copy/

@@ -36,12 +36,12 @@ for %%f in (msvcp140.dll vcruntime140.dll vcruntime140_1.dll) do copy /y "%Syste
 
 echo [3/3] Creating installer...
 rem an old setup file that is open or being scanned by antivirus blocks the compiler (EndUpdateResource 110)
-del /q "installer\output\POS-Cashier-Setup-%APPVER%.exe" 2>nul
+del /q "installer\output\Zimam-Cashier-Setup-%APPVER%.exe" 2>nul
 "%ISCC%" /Q /DAppVersion=%APPVER% installer\cashier.iss
 if errorlevel 1 (
   echo Retrying in 5 seconds...
   timeout /t 5 /nobreak >nul
-  del /q "installer\output\POS-Cashier-Setup-%APPVER%.exe" 2>nul
+  del /q "installer\output\Zimam-Cashier-Setup-%APPVER%.exe" 2>nul
   "%ISCC%" /Q /DAppVersion=%APPVER% installer\cashier.iss
 )
 if errorlevel 1 (
@@ -50,5 +50,5 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo Done: installer\output\POS-Cashier-Setup-%APPVER%.exe
+echo Done: installer\output\Zimam-Cashier-Setup-%APPVER%.exe
 explorer installer\output

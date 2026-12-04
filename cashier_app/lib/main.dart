@@ -76,9 +76,9 @@ class _BootState extends State<_Boot> {
         child: Scaffold(
           body: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.point_of_sale, size: 72, color: Color(0xFF0F766E)),
-              const SizedBox(height: 16),
-              Text(tr('نقاط البيع'), style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+              Image.asset('assets/brand/zimam-icon.png', height: 96),
+              const SizedBox(height: 14),
+              Image.asset('assets/brand/zimam-word.png', height: 40),
               const SizedBox(height: 28),
               if (_error == null) ...[
                 const SizedBox(width: 36, height: 36, child: CircularProgressIndicator(strokeWidth: 3)),

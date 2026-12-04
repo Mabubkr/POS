@@ -66,6 +66,10 @@ class _SetupScreenState extends State<SetupScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Image.asset('assets/brand/zimam-icon.png', height: 88, fit: BoxFit.contain),
+                const SizedBox(height: 10),
+                Image.asset('assets/brand/zimam-word.png', height: 36, fit: BoxFit.contain),
+                const SizedBox(height: 24),
                 Text(tr('إعداد جهاز الكاشير'),
                     style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 24),

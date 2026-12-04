@@ -229,6 +229,10 @@ class _PinScreenState extends State<PinScreen> {
             ] else if (widget.sync.menu != null) ...[
               Text(widget.sync.menu!.store.brandName, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 12),
+            ] else ...[
+              // قبل أول مزامنة: لا توجد بيانات منشأة بعد، فالشعار الظاهر شعار زمام
+              Image.asset('assets/brand/zimam-icon.png', height: 96, fit: BoxFit.contain),
+              const SizedBox(height: 12),
             ],
             Text(tr('أدخل رمز الدخول'), style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 16),

@@ -125,6 +125,7 @@ export default function LoginPage() {
         <ErrorBox error={error} />
         <button className="btn primary" disabled={busy}>{busy ? 'جارٍ الدخول…' : 'دخول'}</button>
         <p className="faint small" style={{ margin: 0, textAlign: 'center' }}><a href="/forgot-password">نسيت كلمة المرور؟</a> · ليس لديك حساب؟ <a href="/demo">جرّب مجانًا</a></p>
+        <p className="faint small" style={{ margin: 0, textAlign: 'center' }}>بالدخول توافق على <a href="/terms">شروط الاستخدام</a> و<a href="/privacy">سياسة الخصوصية</a></p>
       </form>
     </div>
   );
