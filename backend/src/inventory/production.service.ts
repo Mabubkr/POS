@@ -1,3 +1,4 @@
+import { sinceOn } from '../common/list-window';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,13 +52,14 @@ export class ProductionService {
     });
   }
 
-  async list(companyId: string, q: { status?: string; branchId?: string; from?: string; to?: string; skip?: number; take?: number }) {
+  async list(companyId: string, q: { status?: string; branchId?: string; from?: string; to?: string; skip?: number; take?: number; since?: Record<string, string> | null }) {
     const docs = await this.prisma.stockDocument.findMany({
       where: {
         companyId, type: 'PRODUCTION',
         ...(q.status === 'DRAFT' || q.status === 'POSTED' ? { status: q.status } : {}),
         ...(q.branchId ? { branchId: q.branchId } : {}),
         ...(q.from || q.to ? { date: { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(`${q.to}T23:59:59Z`) } : {}) } } : {}),
+        ...sinceOn(q.since),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       skip: q.skip ?? 0,

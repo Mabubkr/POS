@@ -21,7 +21,16 @@ export interface Actor {
   /** null = كل الفروع */
   branchIds: string[] | null;
   via?: 'DASHBOARD' | 'CASHIER';
+  /** مستخدم شركة امتياز (أو كاشير فرع امتياز): يرى طلبات شركته فقط، ولو اشترت الفرع من امتياز آخر */
+  franchiseeId?: string | null;
 }
+
+/** طلب شركة امتياز أخرى (مالك سابق للفرع) لا يُرى ولا يُعدّل */
+export const notMine = (a: Actor, r: { franchiseeId: string | null }) => !!a.franchiseeId && r.franchiseeId !== a.franchiseeId;
+/** المراجعة والاعتماد والرفض: قرار المنشأة البائعة، لا المشتري */
+const sellerOnly = (a: Actor, r: { franchiseeId: string | null }) => {
+  if (a.franchiseeId && r.franchiseeId) throw new ForbiddenException('مراجعة طلب الامتياز واعتماده للمنشأة؛ شركة الامتياز تقدّم الطلب وتستلمه');
+};
 
 export interface LineInput { itemId: string; quantity: string; suggestedQty?: string | null }
 
@@ -269,6 +278,7 @@ export class SupplyService {
   async list(a: Actor, f: { waiting?: string; branchId?: string; status?: SupplyStatus; limit?: number; state?: string; from?: string; to?: string; skip?: number; take?: number }) {
     const where: Prisma.SupplyRequestWhereInput = { companyId: a.companyId };
     if (a.branchIds) where.OR = [{ branchId: { in: a.branchIds } }, { sourceId: { in: a.branchIds } }];
+    if (a.franchiseeId) where.franchiseeId = a.franchiseeId;
     if (f.branchId) where.AND = [{ OR: [{ branchId: f.branchId }, { sourceId: f.branchId }] }];
     if (f.status) where.status = f.status;
     const byWaiting: Record<string, SupplyStatus> = { REVIEW: 'SUBMITTED', APPROVE: 'REVIEWED', ISSUE: 'APPROVED', RECEIVE: 'ISSUED' };
@@ -298,7 +308,7 @@ export class SupplyService {
   async get(a: Actor, id: string) {
     const r = await this.prisma.supplyRequest.findFirst({ where: { id, companyId: a.companyId }, include: { lines: true } });
     if (!r) throw new NotFoundException('الطلب غير موجود');
-    if (!inScope(a, r.branchId) && !inScope(a, r.sourceId)) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');
+    if ((!inScope(a, r.branchId) && !inScope(a, r.sourceId)) || notMine(a, r)) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');
     const [items, names, users] = await Promise.all([
       this.prisma.inventoryItem.findMany({
         where: { id: { in: r.lines.map((l) => l.itemId) } },
@@ -396,6 +406,7 @@ export class SupplyService {
   /** المبيعات: تعديل الكميات المعتمدة، وتسعير طلب الامتياز من قائمة الأسعار */
   async review(a: Actor, id: string, v: { lines?: { lineId: string; approvedQty: string }[]; note?: string }) {
     const r = await this.load(a, id, 'any');
+    sellerOnly(a, r);
     if (r.status !== 'SUBMITTED') throw new ConflictException('الطلب ليس بانتظار المراجعة');
     const stages = await this.stagesOf(r);
     await this.prisma.$transaction(async (tx) => {
@@ -413,6 +424,7 @@ export class SupplyService {
   /** المالية: اعتماد الطلب (أمر البيع للامتياز) */
   async approve(a: Actor, id: string, v: { lines?: { lineId: string; approvedQty: string }[] }) {
     const r = await this.load(a, id, 'any');
+    sellerOnly(a, r);
     if (r.status !== 'REVIEWED') throw new ConflictException('الطلب ليس بانتظار الاعتماد');
     await this.prisma.$transaction(async (tx) => {
       await this.applyApproved(tx, r.lines, v.lines);
@@ -425,6 +437,7 @@ export class SupplyService {
 
   async reject(a: Actor, id: string, reason: string) {
     const r = await this.load(a, id, 'any');
+    sellerOnly(a, r);
     if (!['SUBMITTED', 'REVIEWED', 'APPROVED'].includes(r.status)) throw new ConflictException('لا يُرفض الطلب في حالته الحالية');
     if (!reason?.trim()) throw new BadRequestException('اكتب سبب الرفض');
     await this.transition(id, r.status, { status: 'REJECTED', rejectReason: reason.trim() });
@@ -743,7 +756,7 @@ export class SupplyService {
     const r = await this.prisma.supplyRequest.findFirst({ where: { id, companyId: a.companyId }, include: { lines: true } });
     if (!r) throw new NotFoundException('الطلب غير موجود');
     const ok = side === 'branch' ? inScope(a, r.branchId) : inScope(a, r.branchId) || inScope(a, r.sourceId);
-    if (!ok) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');
+    if (!ok || notMine(a, r)) throw new ForbiddenException('هذا الطلب خارج نطاق صلاحيتك');
     return r;
   }
 

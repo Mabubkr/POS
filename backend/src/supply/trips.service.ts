@@ -156,7 +156,9 @@ export class TripsService {
   async cancel(a: Actor, id: string) {
     const t = await this.load(a, id, true);
     if (t.status !== 'PLANNED') throw new ConflictException('تُلغى الرحلة قبل خروجها فقط؛ بعد الخروج استخدم «إنهاء الرحلة»');
-    await this.prisma.trip.update({ where: { id }, data: { status: 'CANCELLED' } });
+    // شرط الحالة: إلغاء يسبق خروجًا متزامنًا أو العكس، لا الاثنان
+    const n = await this.prisma.trip.updateMany({ where: { id, status: 'PLANNED' }, data: { status: 'CANCELLED' } });
+    if (!n.count) throw new ConflictException('تغيّرت حالة الرحلة؛ أعد التحميل');
     return this.get(a, id);
   }
 
@@ -189,10 +191,11 @@ export class TripsService {
       }
     }
     const d = await this.detail(this.prisma, id, a.companyId);
-    await this.prisma.trip.update({
-      where: { id },
+    const n = await this.prisma.trip.updateMany({
+      where: { id, status: 'PLANNED' },
       data: { status: 'DEPARTED', departedAt: new Date(), loadKg: d.loadKg != null ? Math.round(d.loadKg) : null, startOdometer: v.startOdometer ?? t.startOdometer },
     });
+    if (!n.count) throw new ConflictException('تغيّرت حالة الرحلة (أُلغيت أو خرجت)؛ أعد التحميل');
     await this.smsDriver(id).catch(() => undefined);
     return this.get(a, id);
   }

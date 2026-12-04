@@ -26,6 +26,35 @@ export function dateRange(q: WinQuery) {
   };
 }
 
+type Since = Record<string, string> | null | undefined;
+
+/**
+ * فرع اشترته شركة امتياز من مالك سابق: مستنداته قبل تاريخ الشراء لا تظهر لها (أسعار موردي المالك السابق ومخزونه).
+ * شرط على branchId وحقل date في المستند.
+ */
+export function sinceOn(since: Since): { NOT?: { branchId: string; date: { lt: Date } }[] } {
+  const e = Object.entries(since ?? {});
+  return e.length ? { NOT: e.map(([b, d]) => ({ branchId: b, date: { lt: new Date(`${d}T00:00:00Z`) } })) } : {};
+}
+
+/** مثل sinceOn، ويشمل التحويلات الواردة للفرع (toBranchId) */
+export function sinceOnDocs(since: Since): { NOT?: ({ branchId: string } | { toBranchId: string })[] } {
+  const e = Object.entries(since ?? {});
+  if (!e.length) return {};
+  return {
+    NOT: e.flatMap(([b, d]) => {
+      const lt = new Date(`${d}T00:00:00Z`);
+      return [{ branchId: b, date: { lt } }, { toBranchId: b, date: { lt } }];
+    }),
+  };
+}
+
+/** مستند واحد: داخل فترة ملكية المستخدم للفرع؟ */
+export function assertSince(since: Since, branchId: string | null | undefined, at: Date | null | undefined) {
+  const d = branchId ? since?.[branchId] : undefined;
+  if (d && at && at < new Date(`${d}T00:00:00Z`)) throw new ForbiddenException('هذا المستند قبل انتقال الفرع لشركتك');
+}
+
 /** فرع الفلتر داخل نطاق المستخدم؛ يرجع قائمة الفروع المسموحة (null = الكل) */
 export function branchesOf(scope: string[] | null | undefined, branchId?: string): string[] | null {
   if (!branchId) return scope ?? null;

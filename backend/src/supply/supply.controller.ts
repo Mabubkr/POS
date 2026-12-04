@@ -216,7 +216,7 @@ class PriceDecisionDto {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
 }
 
-const actor = (a: AdminContext): Actor => ({ companyId: a.companyId, userId: a.userId, branchIds: a.branchIds ?? null, via: 'DASHBOARD' });
+const actor = (a: AdminContext): Actor => ({ companyId: a.companyId, userId: a.userId, branchIds: a.branchIds ?? null, via: 'DASHBOARD', franchiseeId: a.franchiseeId ?? null });
 
 /** التوريد للفروع: الطلب ← المراجعة (المبيعات) ← الاعتماد (المالية) ← الصرف (المستودع) ← الاستلام (الفرع) */
 @Controller('admin/supply')

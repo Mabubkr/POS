@@ -55,13 +55,18 @@ export class SupplyDeviceController {
       select: { role: { select: { permissions: true } } },
     });
     if (!u || !can(u.role?.permissions ?? [], [perm])) throw new ForbiddenException('لا تملك صلاحية هذه العملية');
-    return { companyId: d.companyId, userId, branchIds: [d.branchId], via: 'CASHIER' };
+    return { companyId: d.companyId, userId, branchIds: [d.branchId], via: 'CASHIER', franchiseeId: await this.owner(d) };
+  }
+
+  /** فرع امتياز: الكاشير يرى طلبات شركته الحالية فقط (لا طلبات مالك سابق للفرع) */
+  private async owner(d: DeviceContext) {
+    return (await this.prisma.branch.findUnique({ where: { id: d.branchId }, select: { franchiseeId: true } }))?.franchiseeId ?? null;
   }
 
   /** الطلب المقترح والطلبات المفتوحة لهذا الفرع */
   @Get()
   async overview(@CurrentDevice() d: DeviceContext) {
-    const a: Actor = { companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER' };
+    const a: Actor = { companyId: d.companyId, branchIds: [d.branchId], via: 'CASHIER', franchiseeId: await this.owner(d) };
     const [suggestion, open, deliveries, flow, petty, shortReasons] = await Promise.all([
       this.supply.suggest(d.companyId, d.branchId),
       this.supply.list(a, { branchId: d.branchId, limit: 30 }),

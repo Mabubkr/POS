@@ -126,18 +126,19 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     const can = (p: string) => all || perms.includes(p);
     const sc = await scopeOf(this.prisma, userId);
     const b = sc.branchIds;
+    const fr = sc.franchiseeId ?? null;
     const reqWhere = (status: Prisma.SupplyRequestWhereInput['status'], side: 'branch' | 'source' | 'any'): Prisma.SupplyRequestWhereInput => ({
-      companyId, status,
+      companyId, status, ...(fr ? { franchiseeId: fr } : {}),
       ...(b ? side === 'branch' ? { branchId: { in: b } } : side === 'source' ? { sourceId: { in: b } } : { OR: [{ branchId: { in: b } }, { sourceId: { in: b } }] } : {}),
     });
     const lines: string[] = [];
     const add = (count: number, text: string) => { if (count) lines.push(`${count} ${text}`); };
-    if (can('supply.review')) add(await this.prisma.supplyRequest.count({ where: reqWhere('SUBMITTED', 'any') }), 'طلب توريد بانتظار المراجعة والتسعير');
-    if (can('supply.approve')) {
+    if (can('supply.review') && !fr) add(await this.prisma.supplyRequest.count({ where: reqWhere('SUBMITTED', 'any') }), 'طلب توريد بانتظار المراجعة والتسعير');
+    if (can('supply.approve') && !fr) {
       add(await this.prisma.supplyRequest.count({ where: reqWhere('REVIEWED', 'any') }), 'طلب توريد بانتظار الاعتماد');
       add(await this.prisma.supplyCreditNote.count({ where: { companyId, status: 'PENDING', ...(b ? { request: { OR: [{ branchId: { in: b } }, { sourceId: { in: b } }] } } : {}) } }), 'إشعار دائن بانتظار الاعتماد');
     }
-    if (can('supply.issue')) add(await this.prisma.supplyRequest.count({ where: reqWhere('APPROVED', 'source') }), 'طلب توريد بانتظار الصرف من المستودع');
+    if (can('supply.issue') && !fr) add(await this.prisma.supplyRequest.count({ where: reqWhere('APPROVED', 'source') }), 'طلب توريد بانتظار الصرف من المستودع');
     if (can('supply.receive')) add(await this.prisma.supplyRequest.count({ where: reqWhere('ISSUED', 'branch') }), 'توريد بالطريق بانتظار استلام الفرع');
     if (can('fleet.manage') || can('supply.settings')) {
       const al = (await this.fleet.alerts({ companyId, branchIds: b, franchiseeId: sc.franchiseeId }, 7)).filter((a) => a.level === 'expired' || (a.daysLeft ?? 99) <= 7);

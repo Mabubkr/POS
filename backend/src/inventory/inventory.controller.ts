@@ -1,4 +1,4 @@
-﻿import { oneBranch } from '../auth/scope';
+import { oneBranch } from '../auth/scope';
 import {
   BadRequestException,
   ForbiddenException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards,
@@ -10,7 +10,7 @@ import {
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { businessDateOf, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
-import { branchesOf, dateRange, pageOf, WinQuery } from '../common/list-window';
+import { assertSince, branchesOf, dateRange, pageOf, sinceOn, sinceOnDocs, WinQuery } from '../common/list-window';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { Fx } from './fx';
 import { ProductionService } from './production.service';
@@ -517,6 +517,7 @@ export class InventoryController {
         ...(supplierId ? { supplierId } : {}),
         ...(b ? { branchId: { in: b } } : {}),
         ...(d ? { date: d } : {}),
+        ...sinceOn(a.since),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       ...pageOf(w),
@@ -532,6 +533,7 @@ export class InventoryController {
       include: { lines: true, supplier: true, returns: { select: { id: true, number: true, status: true, total: true, date: true } } },
     });
     if (!inv) throw new NotFoundException();
+    assertSince(a.since, inv.branchId, inv.date);
     return inv;
   }
 
@@ -579,7 +581,7 @@ export class InventoryController {
     const b = branchesOf(a.branchIds, w.branchId);
     const d = dateRange(w);
     return this.prisma.purchaseReturn.findMany({
-      where: { companyId: a.companyId, ...(b ? { branchId: { in: b } } : {}), ...(d ? { date: d } : {}) },
+      where: { companyId: a.companyId, ...(b ? { branchId: { in: b } } : {}), ...(d ? { date: d } : {}), ...sinceOn(a.since) },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       ...pageOf(w),
       include: { supplier: { select: { name: true } }, invoice: { select: { number: true } }, lines: true },
@@ -611,6 +613,7 @@ export class InventoryController {
         companyId: a.companyId, ...(type ? { type: type as StockDocType } : {}),
         ...(branches ? { OR: [{ branchId: { in: branches } }, { toBranchId: { in: branches } }] } : {}),
         ...(range ? { date: range } : {}),
+        ...sinceOnDocs(a.since),
       },
       orderBy: [{ date: 'desc' }, { number: 'desc' }],
       ...pageOf(w),
@@ -651,7 +654,7 @@ export class InventoryController {
   @Get('production/orders')
   productionOrders(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string, @Query() w: WinQuery = {}) {
     dateRange(w);
-    return this.production.list(a.companyId, { status, branchId: oneBranch(a, branchId), from, to, ...pageOf(w) });
+    return this.production.list(a.companyId, { status, branchId: oneBranch(a, branchId), from, to, since: a.since, ...pageOf(w) });
   }
 
   @RequirePermission('inventory.production')
@@ -704,6 +707,11 @@ export class InventoryController {
     if (f > t) throw new BadRequestException('تاريخ البداية بعد النهاية');
     if (+new Date(t) - +new Date(f) > 400 * 86400_000) throw new BadRequestException('المدة أطول من 400 يوم');
     return { f, t };
+  }
+  /** فرع اشترته شركة الامتياز: الحركات من تاريخ الشراء فقط */
+  private fromSince(a: AdminContext, branchId: string, from?: string) {
+    const s = a.since?.[branchId];
+    return s && (!from || from < s) ? s : from;
   }
   /** الفروع المسموحة: الفرع المختار أو كل فروع المستخدم (undefined = كل الشركة) */
   private scoped(a: AdminContext, branchId?: string) {
@@ -763,13 +771,14 @@ export class InventoryController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.stock.itemCard(a.companyId, itemId, branchId, from, to);
+    return this.stock.itemCard(a.companyId, itemId, branchId, this.fromSince(a, branchId, from), to);
   }
 
   @Get('reports/trial-balance')
   @RequirePermission('inventory.reports')
   trialBalance(@CurrentAdmin() a: AdminContext, @Query('from') from?: string, @Query('to') to?: string, @Query('branchId') branchId?: string) {
-    return this.stock.trialBalance(a.companyId, from, to, oneBranch(a, branchId));
+    const b = oneBranch(a, branchId);
+    return this.stock.trialBalance(a.companyId, b ? this.fromSince(a, b, from) : from, to, b);
   }
 
   @Get('reports/journal')

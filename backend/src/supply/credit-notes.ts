@@ -90,18 +90,26 @@ const reqSelect = { id: true, companyId: true, branchId: true, sourceId: true, f
 export class CreditNotesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private inScope(a: Actor, r: { branchId: string; sourceId: string }) {
+  private inScope(a: Actor, r: { branchId: string; sourceId: string; franchiseeId?: string | null }) {
+    if (a.franchiseeId && r.franchiseeId !== a.franchiseeId) return false;
     return !a.branchIds || a.branchIds.includes(r.branchId) || a.branchIds.includes(r.sourceId);
+  }
+  /** الإشعار الدائن يخفّض ما على شركة الامتياز: تصدره وتعتمده المنشأة، لا الامتياز */
+  private seller(a: Actor) {
+    if (a.franchiseeId) throw new ForbiddenException('الإشعار الدائن تصدره المنشأة وتعتمده؛ شركة الامتياز تطّلع عليه فقط');
   }
 
   async list(a: Actor, f: { status?: string; requestId?: string; skip?: number; take?: number }) {
     const rows = await this.prisma.supplyCreditNote.findMany({
       where: {
         companyId: a.companyId, ...(f.status ? { status: f.status } : {}), ...(f.requestId ? { requestId: f.requestId } : {}),
-        ...(a.branchIds ? { request: { OR: [{ branchId: { in: a.branchIds } }, { sourceId: { in: a.branchIds } }] } } : {}),
+        ...(a.branchIds || a.franchiseeId ? { request: {
+          ...(a.branchIds ? { OR: [{ branchId: { in: a.branchIds } }, { sourceId: { in: a.branchIds } }] } : {}),
+          ...(a.franchiseeId ? { franchiseeId: a.franchiseeId } : {}),
+        } } : {}),
       },
       orderBy: { createdAt: 'desc' }, skip: f.skip ?? 0, take: f.take ?? 200,
-      include: { lines: true, request: { select: { number: true, invoiceNumber: true, branchId: true, sourceId: true, totalAmount: true } } },
+      include: { lines: true, request: { select: { number: true, invoiceNumber: true, branchId: true, sourceId: true, franchiseeId: true, totalAmount: true } } },
     });
     const mine = rows.filter((r) => this.inScope(a, r.request));
     const [branches, items, users] = await Promise.all([
@@ -120,6 +128,7 @@ export class CreditNotesService {
 
   /** المالية: تخفيض سعر/تسوية على فاتورة توريد امتياز (بمبلغ لكل سطر قبل الضريبة) */
   async createManual(a: Actor, requestId: string, v: { reason: string; lines: { lineId: string; amount: number }[] }) {
+    this.seller(a);
     if (!v.reason?.trim()) throw new BadRequestException('اكتب سبب الإشعار الدائن');
     return this.prisma.$transaction(async (tx) => {
       // قفل الطلب: إشعاران متزامنان على السطر نفسه يتسلسلان، فيرى الثاني مجموع الأول قبل فحص تجاوز قيمة السطر
@@ -147,6 +156,7 @@ export class CreditNotesService {
   }
 
   async decide(a: Actor, id: string, approve: boolean, note?: string) {
+    this.seller(a);
     if (!approve && !note?.trim()) throw new BadRequestException('اكتب سبب الرفض');
     await this.prisma.$transaction(async (tx) => {
       const n = await tx.supplyCreditNote.findFirst({ where: { id, companyId: a.companyId }, include: { request: { select: reqSelect } } });
