@@ -9,6 +9,7 @@ import '../printing/receipt.dart';
 import '../sync/sync_service.dart';
 import 'shift_summary.dart';
 import '../core/i18n.dart';
+import '../core/icon3d.dart';
 import '../zatca/device_signer.dart';
 
 Map<String, String> get _typeLabels => {'DRIVE_THRU': tr('درايف ثرو'), 'DINE_IN': tr('محلي'), 'TAKEAWAY': tr('سفري'), 'DELIVERY': tr('توصيل')};
@@ -279,7 +280,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ),
         actions: [
           TextButton.icon(
-            icon: const Icon(Icons.print),
+            icon: const Icon3d('printer', size: 22),
             label: Text(tr('إعادة طباعة')),
             onPressed: () async {
               Navigator.pop(ctx);
@@ -312,7 +313,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ),
           if (o['status'] == 'PAID' && refundedTotal < (o['total'] as int))
             TextButton.icon(
-              icon: const Icon(Icons.assignment_return),
+              icon: const Icon3d('returns', size: 22),
               label: Text(tr('مرتجع')),
               onPressed: () {
                 Navigator.pop(ctx);
@@ -699,7 +700,7 @@ class _RefundDialogState extends State<_RefundDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('رجوع'))),
         FilledButton.icon(
-          icon: const Icon(Icons.assignment_return),
+          icon: const Icon3d('returns', size: 22),
           onPressed: d == null || d.total <= 0 || _ReasonPicker.resolve(_reason, _note.text) == null ? null : () => Navigator.pop(context, _draft()),
           label: Text(tr('تنفيذ المرتجع')),
         ),

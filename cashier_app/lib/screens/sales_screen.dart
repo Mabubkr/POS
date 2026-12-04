@@ -21,6 +21,7 @@ import 'petty_purchase_screen.dart';
 import 'shift_summary.dart';
 import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
+import '../core/icon3d.dart';
 
 part 'sales/sales_view.dart';
 part 'sales/item_dialogs.dart';
@@ -692,7 +693,7 @@ class _SalesScreenState extends State<SalesScreen> {
         actions: [
           _SyncBadge(sync: widget.sync),
           TextButton.icon(
-            icon: const Icon(Icons.receipt_long),
+            icon: const Icon3d('invoice', size: 22),
             label: Text(tr('الطلبات')),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
@@ -712,29 +713,32 @@ class _SalesScreenState extends State<SalesScreen> {
               onSelected: (fn) => fn(),
               itemBuilder: (_) => [
                 for (final a in _toolActions())
-                  PopupMenuItem(value: a.onTap, child: ListTile(leading: Icon(a.icon, color: a.color), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
+                  PopupMenuItem(value: a.onTap, child: ListTile(leading: Icon3d(a.art, size: 22, dot: a.color), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
               ],
             )
           else
             for (final a in _toolActions())
-              IconButton(tooltip: a.label, icon: Icon(a.icon, color: a.color), onPressed: a.onTap),
+              IconButton(tooltip: a.label, padding: const EdgeInsets.all(3), icon: Icon3d(a.art, dot: a.color), onPressed: a.onTap),
           if (_zatca?.enabled == true)
             IconButton(
               tooltip: _zatca!.certLevel != null
                   ? tr('شهادة الهيئة تحتاج تجديدًا — اضغط لإعادة الربط')
                   : _zatca!.linked ? tr('الجهاز مربوط بالهيئة') : tr('ربط الجهاز بالهيئة (فاتورة)'),
-              icon: Icon(
-                  _zatca!.certLevel != null ? Icons.gpp_maybe : _zatca!.linked ? Icons.verified : Icons.shield_outlined,
-                  color: switch (_zatca!.certLevel) {
-                    'expired' || 'urgent' => Colors.red.shade700,
-                    'soon' => Colors.orange,
-                    _ => _zatca!.linked ? Colors.green.shade700 : Colors.orange,
-                  }),
+              icon: _zatca!.certLevel == null && _zatca!.linked
+                  ? const Icon3d('verified')
+                  : Icon(
+                      _zatca!.certLevel != null ? Icons.gpp_maybe : Icons.shield_outlined,
+                      color: switch (_zatca!.certLevel) {
+                        'expired' || 'urgent' => Colors.red.shade700,
+                        'soon' => Colors.orange,
+                        _ => Colors.orange,
+                      }),
               onPressed: _zatcaLink,
             ),
           IconButton(
             tooltip: tr('إغلاق الوردية'),
-            icon: const Icon(Icons.lock_clock),
+            padding: const EdgeInsets.all(3),
+            icon: const Icon3d('dayclose'),
             onPressed: _closeShift,
           ),
         ],
@@ -753,18 +757,20 @@ class _SalesScreenState extends State<SalesScreen> {
   bool _compactBar(BuildContext context) => MediaQuery.sizeOf(context).width < 1200;
 
   /// أدوات الشريط الثانوية بترتيب ثابت
-  List<({IconData icon, String label, Color? color, VoidCallback onTap})> _toolActions() => [
+  List<({IconData icon, String art, String label, Color? color, VoidCallback onTap})> _toolActions() => [
         if (widget.user.can(Perm.supplyRequest) || widget.user.can(Perm.supplyReceive))
           (
             icon: Icons.local_shipping_outlined,
+            art: 'truck',
             label: tr('التوريد من المستودع'),
             color: null,
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: widget.user))),
           ),
-        (icon: Icons.currency_exchange, label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
+        (icon: Icons.currency_exchange, art: 'returns', label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
         if (widget.user.can(Perm.cashMove))
           (
             icon: Icons.shopping_basket_outlined,
+            art: 'basket',
             label: tr('مشتريات نقدية للفرع (بقالة)'),
             color: null,
             onTap: () => Navigator.of(context).push(MaterialPageRoute(
@@ -778,8 +784,8 @@ class _SalesScreenState extends State<SalesScreen> {
                   ),
                 )),
           ),
-        (icon: Icons.contactless, label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade700, onTap: _terminalSetup),
-        (icon: Icons.print, label: tr('إعدادات الطابعة'), color: _printer.configured ? null : Colors.orange, onTap: _printerSettings),
+        (icon: Icons.contactless, art: 'nfc', label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade700, onTap: _terminalSetup),
+        (icon: Icons.print, art: 'printer', label: tr('إعدادات الطابعة'), color: _printer.configured ? null : Colors.orange, onTap: _printerSettings),
       ];
 
   /// setState للعرض في sales/sales_view.dart (setState محمي لا يُستدعى من extension)
