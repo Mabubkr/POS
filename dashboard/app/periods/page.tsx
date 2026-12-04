@@ -217,12 +217,12 @@ export default function PeriodsPage() {
 
 // ───────────────────── طلبات التحقق من وصول المبيعات حتى تاريخ ─────────────────────
 
-interface SyncCheckRow { id: string; untilDate: string; note: string | null; status: 'OPEN' | 'DONE'; createdAt: string; lastRunAt: string | null; total: number; complete: number }
+interface SyncCheckRow { id: string; untilDate: string; note: string | null; status: 'OPEN' | 'DONE' | 'CLOSED'; createdAt: string; lastRunAt: string | null; total: number; complete: number }
 interface SyncCheckBranchRow {
   branchId: string; branchName: string; branchCode: string | null; status: string; detail: string;
   devices: { name: string; status: string; detail: string }[]; orders: number; net: number; checkedAt: string; completedAt: string | null;
 }
-interface SyncCheckDetail { id: string; untilDate: string; note: string | null; status: 'OPEN' | 'DONE'; createdAt: string; lastRunAt: string | null; branches: SyncCheckBranchRow[]; newlyComplete?: string[] }
+interface SyncCheckDetail { id: string; untilDate: string; note: string | null; status: 'OPEN' | 'DONE' | 'CLOSED'; createdAt: string; lastRunAt: string | null; branches: SyncCheckBranchRow[]; newlyComplete?: string[] }
 const SC_STATUS: Record<string, [string, string]> = {
   COMPLETE: ['b-ok', '✓ وصلت مبيعاته'], PENDING: ['b-err', '✘ طلبات لم تُرسل'], SILENT: ['b-warn', '⚠ جهاز لم يتصل بعد'],
   NO_DEVICE: ['b-wait', 'لا جهاز كاشير'], NOT_ENDED: ['b-info', 'اليوم لم ينتهِ'],
@@ -240,6 +240,8 @@ function SyncChecksCard() {
   const [open, setOpen] = useState<SyncCheckDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** إنهاء طلب مفتوح: سببه يُكتب قبل التأكيد */
+  const [closing, setClosing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try { setRows(await api<SyncCheckRow[]>('/admin/sync-checks')); } catch (e) { setError((e as Error).message); }
@@ -285,7 +287,7 @@ function SyncChecksCard() {
               <td className="small">{r.note ?? <span className="muted">—</span>}</td>
               <td>{r.complete} / {r.total}</td>
               <td className="small">{fmt(r.lastRunAt)}</td>
-              <td>{r.status === 'DONE' ? <span className="badge b-ok">اكتمل</span> : <span className="badge b-warn">مفتوح</span>}</td>
+              <td>{r.status === 'DONE' ? <span className="badge b-ok">اكتمل</span> : r.status === 'CLOSED' ? <span className="badge b-wait">مُنهى</span> : <span className="badge b-warn">مفتوح</span>}</td>
             </tr>
           ))}
           {!rows.length && <tr><td colSpan={5} className="muted">لا طلبات بعد</td></tr>}
@@ -293,13 +295,24 @@ function SyncChecksCard() {
       </table>
 
       {open && (
-        <Modal size="wide" title={`وصول المبيعات حتى ${open.untilDate}`} onClose={() => setOpen(null)}
+        <Modal size="wide" title={`وصول المبيعات حتى ${open.untilDate}`} onClose={() => { setOpen(null); setClosing(null); }}
           footer={<>
             <ErrorBox error={error} />
+            {closing !== null ? (
+              <>
+                <input placeholder="سبب الإنهاء، مثل: فرع مغلق أو طلب مكرر" value={closing} maxLength={200} autoFocus
+                  onChange={(e) => setClosing(e.target.value)} aria-label="سبب إنهاء الطلب" />
+                <button className="btn" onClick={() => setClosing(null)}>تراجع</button>
+                <button className="btn danger" disabled={busy || closing.trim().length < 3}
+                  onClick={() => act(() => post<SyncCheckDetail>(`/admin/sync-checks/${open.id}/close`, { reason: closing.trim() })).then(() => setClosing(null))}>تأكيد الإنهاء</button>
+              </>
+            ) : <>
             <button className="btn" onClick={() => setOpen(null)}>إغلاق</button>
-            {open.status !== 'DONE' && (
+            {open.status === 'OPEN' && <button className="btn ghost" onClick={() => setClosing('')}>إنهاء الطلب</button>}
+            {open.status === 'OPEN' && (
               <button className="btn primary" disabled={busy} onClick={() => act(() => post<SyncCheckDetail>(`/admin/sync-checks/${open.id}/recheck`, {}))}>إعادة فحص غير المكتمل</button>
             )}
+            </>}
           </>}>
           {open.note && <p className="small">{open.note}</p>}
           <FilterTiles value={scFilter} onChange={setScF} tiles={[

@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Notification, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { exclusive } from '../prisma/job-lease';
 import { normalizePermissions } from '../auth/permissions';
@@ -51,33 +51,43 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** إرسال المستحق: 50 في كل دورة، والفاشل يُعاد بتأخير متزايد ثم يُترك */
-  // دورات متزامنة آمنة: كل رسالة تُستلم ذريًا قبل إرسالها، فلا تُرسل مرتين ولا تُترك رسالة جديدة تنتظر دورة لاحقة
+  // دورات متزامنة آمنة: كل رسالة تُستلم ذريًا قبل إرسالها، فلا تُرسل مرتين
   async drain(max = 50) {
+    const due = await this.prisma.notification.findMany({ where: { status: 'PENDING', nextAttemptAt: { lte: new Date() } }, orderBy: { createdAt: 'asc' }, take: max });
     let n = 0;
-    {
-      const due = await this.prisma.notification.findMany({ where: { status: 'PENDING', nextAttemptAt: { lte: new Date() } }, orderBy: { createdAt: 'asc' }, take: max });
-      for (const x of due) {
-        const claimed = await this.prisma.notification.updateMany({
-          where: { id: x.id, status: 'PENDING', attempts: x.attempts, nextAttemptAt: x.nextAttemptAt },
-          data: { nextAttemptAt: new Date(Date.now() + 5 * 60_000) },
-        });
-        if (!claimed.count) continue;
-        const r = x.channel === 'EMAIL' ? await sendEmail(x.to, x.subject ?? '', x.body, x.html ?? emailHtml(x.subject ?? '', x.body.split('\n'))) : await sendSms(x.to, x.body);
-        const attempts = x.attempts + 1;
-        const done = r.ok || attempts > BACKOFF.length;
-        const scrub = done && x.kind === 'PASSWORD_RESET' ? { body: x.body.replace(/\?t=[\w-]+/g, '?t=…'), html: null } : {};
-        await this.prisma.notification.update({
-          where: { id: x.id },
-          data: { ...scrub, ...(r.ok
-            ? { status: r.skipped ? 'LOGGED' : 'SENT', sentAt: new Date(), attempts, lastError: null }
-            : attempts > BACKOFF.length
-              ? { status: 'FAILED', attempts, lastError: r.error ?? null }
-              : { attempts, lastError: r.error ?? null, nextAttemptAt: new Date(Date.now() + BACKOFF[attempts - 1]) }) },
-        });
-        n++;
-      }
-    }
+    for (const x of due) if (await this.deliver(x)) n++;
     return n;
+  }
+
+  /**
+   * إرسال رسالة بعينها الآن (رابط الاستعادة، رسالة التجربة، رابط السائق): لا تنتظر دورها خلف رسائل أقدم في الصندوق.
+   * إن تعذّر تبقى في الصندوق وتُعاد كالمعتاد.
+   */
+  async sendNow(id: string) {
+    const x = await this.prisma.notification.findUnique({ where: { id } });
+    if (x && x.status === 'PENDING') await this.deliver(x);
+  }
+
+  private async deliver(x: Notification) {
+    const claimed = await this.prisma.notification.updateMany({
+      where: { id: x.id, status: 'PENDING', attempts: x.attempts, nextAttemptAt: x.nextAttemptAt },
+      data: { nextAttemptAt: new Date(Date.now() + 5 * 60_000) },
+    });
+    if (!claimed.count) return false;
+    const r = x.channel === 'EMAIL' ? await sendEmail(x.to, x.subject ?? '', x.body, x.html ?? emailHtml(x.subject ?? '', x.body.split('\n'))) : await sendSms(x.to, x.body);
+    const attempts = x.attempts + 1;
+    const done = r.ok || attempts > BACKOFF.length;
+    // رمز الاستعادة لا يبقى مقروءًا في قاعدة البيانات بعد الإرسال
+    const scrub = done && x.kind === 'PASSWORD_RESET' ? { body: x.body.replace(/\?t=[\w-]+/g, '?t=…'), html: null } : {};
+    await this.prisma.notification.update({
+      where: { id: x.id },
+      data: { ...scrub, ...(r.ok
+        ? { status: r.skipped ? 'LOGGED' : 'SENT', sentAt: new Date(), attempts, lastError: null }
+        : attempts > BACKOFF.length
+          ? { status: 'FAILED', attempts, lastError: r.error ?? null }
+          : { attempts, lastError: r.error ?? null, nextAttemptAt: new Date(Date.now() + BACKOFF[attempts - 1]) }) },
+    });
+    return true;
   }
 
   /** الملخص اليومي: بعد السابعة صباحًا بتوقيت المنشأة، مرة في اليوم */

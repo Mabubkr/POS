@@ -84,4 +84,17 @@ describe('طلبات التحقق من وصول المبيعات', () => {
     assert.equal(mine.complete, 1);
     assert.equal(mine.untilDate, yesterday);
   });
+
+  it('إنهاء طلب قديم مفتوح: بسبب، ويبقى بنتائجه، ولا يُعاد فحصه', async () => {
+    const r = await call('POST', '/admin/sync-checks', { untilDate: yesterday, note: 'قديم' }, H);
+    const id = r.j.id as string;
+    assert.equal((await call('POST', `/admin/sync-checks/${id}/close`, { reason: '' }, H)).s, 400);
+    const done = await call('POST', `/admin/sync-checks/${id}/close`, { reason: 'فرع مغلق' }, H);
+    assert.equal(done.s, 201, JSON.stringify(done.j));
+    assert.equal(done.j.status, 'CLOSED');
+    assert.match(done.j.note, /قديم — أُنهي: فرع مغلق/);
+    assert.ok(done.j.branches.length > 0, 'النتائج باقية');
+    assert.equal((await call('POST', `/admin/sync-checks/${id}/recheck`, {}, H)).s, 409);
+    assert.equal((await call('POST', `/admin/sync-checks/${id}/close`, { reason: 'مرة ثانية' }, H)).s, 409);
+  });
 });

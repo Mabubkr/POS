@@ -1,6 +1,6 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { IsArray, IsDateString, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsArray, IsDateString, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { dateOnly, dayBounds, DEFAULT_TZ, ymd } from '../org/business-day';
@@ -9,6 +9,10 @@ class SyncCheckDto {
   @IsDateString() untilDate: string;
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) branchIds?: string[];
   @IsOptional() @IsString() @MaxLength(200) note?: string;
+}
+
+class CloseDto {
+  @IsString() @MinLength(3, { message: 'اكتب سبب إنهاء الطلب' }) @MaxLength(200) reason: string;
 }
 
 type DeviceEvidence = { name: string; status: 'OK' | 'PENDING' | 'SILENT' | 'NEVER' | 'UNLINKED'; detail: string };
@@ -78,11 +82,31 @@ export class SyncChecksController {
     return this.get(a, check.id);
   }
 
+  /**
+   * إنهاء طلب قديم لم يكتمل (لم يعد مطلوبًا، أو فرع مغلق لن يتصل): يبقى بنتائجه للرجوع إليها
+   * ويخرج من «المفتوح». يُنهيه من أنشأه أو الإدارة المركزية، ولا يُعاد فحصه بعدها.
+   */
+  @Post(':id/close')
+  @RequirePermission('periods.close')
+  async close(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CloseDto) {
+    const c = await this.prisma.syncCheck.findFirst({ where: { id, companyId: a.companyId } });
+    if (!c) throw new NotFoundException('الطلب غير موجود');
+    if (a.branchIds && c.createdById !== a.userId) throw new ForbiddenException('يُنهي الطلب من أنشأه أو الإدارة المركزية');
+    const why = dto.reason.trim();
+    const n = await this.prisma.syncCheck.updateMany({
+      where: { id, status: 'OPEN' },
+      data: { status: 'CLOSED', doneAt: new Date(), note: [c.note, `أُنهي: ${why}`].filter(Boolean).join(' — ').slice(0, 400) },
+    });
+    if (!n.count) throw new ConflictException('الطلب ليس مفتوحًا');
+    return this.get(a, id);
+  }
+
   /** إعادة الفحص: الفروع غير المكتملة فقط؛ يعيد أسماء ما اكتمل الآن */
   @Post(':id/recheck')
   async recheck(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
     const c = await this.prisma.syncCheck.findFirst({ where: { id, companyId: a.companyId }, include: { branches: true } });
     if (!c) throw new NotFoundException('الطلب غير موجود');
+    if (c.status === 'CLOSED') throw new ConflictException('الطلب مُنهى؛ أنشئ طلبًا جديدًا');
     const open = c.branches.filter((b) => b.status !== 'COMPLETE' && (!a.branchIds || a.branchIds.includes(b.branchId)));
     const before = new Set(open.map((b) => b.branchId));
     await this.run(a, id, [...before], false);

@@ -65,13 +65,13 @@ export class PasswordResetController {
       const token = randomBytes(32).toString('base64url');
       await this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha(token), expiresAt: new Date(Date.now() + RESET_MS) } });
       const url = `${base}/reset-password?t=${token}`;
-      await this.notify.enqueue(this.prisma, {
+      const n = await this.notify.enqueue(this.prisma, {
         companyId: user.companyId, userId: user.id, channel: 'EMAIL', to: user.email!, kind: 'PASSWORD_RESET',
         subject: 'إعادة تعيين كلمة المرور',
         body: `مرحبًا ${user.name}،\nطلبتَ إعادة تعيين كلمة المرور. افتح الرابط خلال 30 دقيقة:\n${url}\nإن لم تطلب ذلك فتجاهل الرسالة.`,
         html: emailHtml('إعادة تعيين كلمة المرور', [`مرحبًا ${user.name}،`, 'طلبتَ إعادة تعيين كلمة المرور. الرابط صالح 30 دقيقة.', 'إن لم تطلب ذلك فتجاهل الرسالة؛ كلمة مرورك لم تتغير.'], { url, label: 'تعيين كلمة مرور جديدة' }),
       });
-      await this.notify.drain();
+      await this.notify.sendNow(n.id);
     }
   }
 
@@ -137,7 +137,7 @@ export class NotificationsController {
       companyId: a.companyId, userId: a.userId, channel: dto.channel, to: dto.to.trim(), kind: 'TEST',
       subject: 'رسالة تجربة', body: 'هذه رسالة تجربة من نظام نقاط البيع: الإرسال يعمل.',
     });
-    await this.notify.drain();
+    await this.notify.sendNow(n.id);
     return this.prisma.notification.findUniqueOrThrow({ where: { id: n.id }, select: { status: true, lastError: true } });
   }
 }

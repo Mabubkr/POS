@@ -179,6 +179,7 @@ export const AUDIT_ROUTES: AuditRoute[] = [
   ...crud('/admin/channels/providers', 'provider', 'مزود توصيل', generic('deliveryProvider')),
   { method: 'PUT', path: '/admin/channels/prices/:productId', action: 'product.channel_price', label: 'أسعار منتج في القنوات', entity: 'product', id: (c) => c.params.productId, meta: (c) => c.body },
   { method: 'POST', path: '/admin/sync-checks', action: 'sync_check.create', label: 'طلب تحقق من وصول المبيعات', entity: 'syncCheck', id: rid, meta: (c) => ({ untilDate: c.body?.untilDate }) },
+  { method: 'POST', path: '/admin/sync-checks/:id/close', action: 'sync_check.close', label: 'إنهاء طلب تحقق من وصول المبيعات', entity: 'syncCheck', id: pid, meta: (c) => ({ reason: c.body?.reason }) },
   { method: 'POST', path: '/admin/sync-checks/:id/recheck', action: 'sync_check.recheck', label: 'إعادة فحص وصول المبيعات', entity: 'syncCheck', id: pid },
   { method: 'POST', path: '/admin/channels/costs', action: 'channel.cost_add', label: 'إضافة تكلفة حسب القناة', entity: 'channelCost', id: rid, meta: (c) => c.body },
   { method: 'DELETE', path: '/admin/channels/costs/:id', action: 'channel.cost_delete', label: 'حذف تكلفة حسب القناة', entity: 'channelCost', id: pid },

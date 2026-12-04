@@ -60,11 +60,11 @@ export class TripsService {
     if (!t?.driverPhone) return;
     const c = await this.prisma.company.findUnique({ where: { id: t.companyId }, select: { notifySms: true, name: true } });
     if (!c?.notifySms) return;
-    await this.notify.enqueue(this.prisma, {
+    const n = await this.notify.enqueue(this.prisma, {
       companyId: t.companyId, channel: 'SMS', to: t.driverPhone, kind: 'TRIP_LINK',
       body: `${c.name}: رحلة ${t.number}. سجّل التسليم من الرابط: ${appUrl()}/driver?t=${t.driverToken}`,
     });
-    this.notify.drain().catch(() => undefined);
+    this.notify.sendNow(n.id).catch(() => undefined);
   }
 
   // ───── التخطيط ─────

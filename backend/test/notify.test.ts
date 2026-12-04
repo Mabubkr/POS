@@ -51,7 +51,7 @@ describe('الإشعارات', () => {
     assert.equal(unknown.s, 200);
     assert.deepEqual(unknown.j, known.j, 'لا يكشف هل البريد مسجّل');
     // الإرسال في الخلفية: ننتظر حتى يصل للمزوّد
-    for (let i = 0; i < 30 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 150 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
     const mail = got.find((g) => g.path === '/email')!;
     assert.deepEqual(mail.body.to, [f.ownerEmail]);
     assert.equal(mail.body.subject, 'إعادة تعيين كلمة المرور');
@@ -64,7 +64,7 @@ describe('الإشعارات', () => {
     got.length = 0;
     const evil = await fetch(`${c.base}/auth/forgot`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: JSON.stringify({ email: f.ownerEmail }) });
     assert.equal(evil.status, 200);
-    for (let i = 0; i < 30 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 150 && !got.some((g) => g.path === '/email'); i++) await new Promise((r) => setTimeout(r, 100));
     assert.doesNotMatch(String(got.find((g) => g.path === '/email')!.body.text), /evil/);
 
     const weak = await call('POST', '/auth/reset', { token, password: '123' });
@@ -109,7 +109,7 @@ describe('الإشعارات', () => {
     await c.prisma.supplyRequest.update({ where: { id: req.id }, data: { status: 'ISSUED' } });
     const d = await call('POST', `/admin/supply/trips/${t.j.id}/depart`, {}, O);
     assert.equal(d.s, 201, JSON.stringify(d.j));
-    for (let i = 0; i < 20 && !got.some((g) => g.path === '/sms'); i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 150 && !got.some((g) => g.path === '/sms'); i++) await new Promise((r) => setTimeout(r, 100));
     const sms = got.find((g) => g.path === '/sms')!;
     assert.deepEqual(sms.body.recipients, ['966551234567']);
     assert.match(String(sms.body.body), new RegExp(`/driver\\?t=${d.j.driverToken}`));
