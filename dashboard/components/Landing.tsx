@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { post } from '../lib/api';
 import Brand from './Brand';
+import { Coin, PayCard, PosTerminal, Sparkle } from './FloatArt';
 import './landing.css';
 
 const FEATURES = [
@@ -67,7 +68,17 @@ function CountUp({ to, ms = 1200 }: { to: number; ms?: number }) {
 function MockDashboard() {
   const bars = [38, 52, 44, 66, 58, 80, 72, 90, 76, 100, 84, 70];
   return (
-    <div className="lp-mock" aria-hidden>
+    <div className="lp-stage" aria-hidden>
+      <span className="lp-glow" />
+      <Sparkle className="lp-fl spark s1" />
+      <Sparkle className="lp-fl spark s2" />
+      <Coin className="lp-fl coin c1" />
+      <Coin className="lp-fl coin c2" />
+      <Coin className="lp-fl coin c3" />
+      <PayCard className="lp-fl pay k1" />
+      <PayCard className="lp-fl pay k2" />
+      <PosTerminal className="lp-fl term t1" />
+    <div className="lp-mock">
       <div className="lp-mock-bar"><i /><i /><i /><span>لوحة القيادة</span></div>
       <div className="lp-mock-body">
         <div className="lp-kpis">
@@ -85,17 +96,27 @@ function MockDashboard() {
         </div>
       </div>
     </div>
+    </div>
   );
 }
 
 function MockCashier() {
+  const items: [string, string][] = [['لاتيه', '☕'], ['أمريكانو', '🥤'], ['كابتشينو', '🥛'], ['موكا', '🍫'], ['شاي كرك', '🍵'], ['كرواسون', '🥐']];
   return (
-    <div className="lp-pad" aria-hidden>
-      <div className="lp-pad-head"><span>الكاشير</span><b className="off"><i className="lp-dot" /> دون اتصال — 3 طلبات بانتظار الإرسال</b></div>
-      <div className="lp-pad-grid">
-        {['لاتيه', 'أمريكانو', 'كابتشينو', 'موكا', 'شاي كرك', 'كرواسون'].map((p) => <div key={p}>{p}</div>)}
+    <div className="lp-pad-wrap" aria-hidden>
+      <span className="lp-glow gold" />
+      <Coin className="lp-fl coin c4" />
+      <Sparkle className="lp-fl spark s3" />
+      <div className="lp-pad">
+        <i className="lp-pad-cam" />
+        <div className="lp-pad-head"><span>الكاشير</span><b className="off"><i className="lp-dot" /> دون اتصال — 3 طلبات بانتظار الإرسال</b></div>
+        <div className="lp-pad-grid">
+          {items.map(([p, e], i) => <div key={p} className={`k${i}`}><em>{e}</em>{p}</div>)}
+        </div>
+        <div className="lp-pad-total"><span>الإجمالي شامل الضريبة</span><b>41.40</b></div>
+        <div className="lp-pad-pay"><span>نقدًا</span><span className="on">بطاقة</span><span>مختلط</span></div>
       </div>
-      <div className="lp-pad-total"><span>الإجمالي شامل الضريبة</span><b>41.40</b></div>
+      <span className="lp-pad-stand" />
     </div>
   );
 }
@@ -156,7 +177,7 @@ function ContactForm() {
       {/* فخ للروبوتات: حقل مخفي لا يراه الإنسان */}
       <div className="lp-hp" aria-hidden><label>الموقع<input tabIndex={-1} autoComplete="off" value={f.website} onChange={set('website')} /></label></div>
       {error && <div className="lp-err" role="alert">{error}</div>}
-      <button className="lp-btn primary big" disabled={busy}>{busy ? 'جارٍ الإرسال…' : 'إرسال الرسالة'}</button>
+      <button className="lp-btn primary big lp-send" disabled={busy}>{busy ? 'جارٍ الإرسال…' : 'إرسال الرسالة'}</button>
       <p className="lp-consent">بإرسال الرسالة توافق على معالجة بياناتك للرد عليك وفق <Link href="/privacy">سياسة الخصوصية</Link>.</p>
     </form>
   );
@@ -345,6 +366,11 @@ export default function Landing() {
         </section>
 
         <section className="lp-final">
+          <PosTerminal className="lp-fl term t2" />
+          <PayCard className="lp-fl pay k3" />
+          <Coin className="lp-fl coin c5" />
+          <Coin className="lp-fl coin c6" />
+          <Sparkle className="lp-fl spark s4" />
           <div className="lp-wrap">
             <h2>جرّب النظام على منشأة تجريبية جاهزة</h2>
             <p>سجّل في دقيقة، وتصفّح المنيو والتقارير والمخزون ببيانات حقيقية الشكل.</p>
