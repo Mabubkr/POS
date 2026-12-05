@@ -11,6 +11,7 @@ import 'screens/pin_screen.dart';
 import 'screens/setup_screen.dart';
 import 'sync/sync_service.dart';
 import 'core/i18n.dart';
+import 'core/app_theme.dart';
 import 'core/app_version.dart';
 
 Future<void> main() async {
@@ -51,6 +52,7 @@ class _BootState extends State<_Boot> {
     try {
       final db = await LocalDb.open();
       appLang.value = (await db.get('ui_lang')) == 'en' ? 'en' : 'ar';
+      await loadAppTheme(db);
       final cfg = await DeviceConfigStore(db).load();
       // خدمة المزامنة تُنشأ مرة واحدة فقط طوال عمر التطبيق
       final sync = cfg == null ? null : (SyncService(db, ApiClient(cfg))..start());
@@ -109,11 +111,14 @@ class PosApp extends StatelessWidget {
     // تغيير اللغة يعيد بناء التطبيق من شاشة الدخول (الزر في شاشتي الدخول والإعداد فقط)
     return ValueListenableBuilder<String>(
       valueListenable: appLang,
-      builder: (context, lang, _) => _app(lang),
+      builder: (context, lang, _) => ValueListenableBuilder<String>(
+        valueListenable: appTheme,
+        builder: (context, themeName, _) => _app(lang, themeName),
+      ),
     );
   }
 
-  Widget _app(String lang) {
+  Widget _app(String lang, String themeName) {
     return MaterialApp(
       key: ValueKey(lang),
       title: tr('نقاط البيع'),
@@ -125,11 +130,7 @@ class PosApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF0F766E),
-        useMaterial3: true,
-        visualDensity: VisualDensity.comfortable,
-      ),
+      theme: themeName == 'violet' ? violetTheme() : lightTheme(),
       home: (sync ?? runningSync) == null ? SetupScreen(db: db) : PinScreen(sync: (sync ?? runningSync)!),
       // نسخة أقدم مما تسمح به المنشأة: يتوقف البيع حتى التحديث، والمزامنة تكمل رفع المحفوظ في الخلفية
       builder: (context, child) => ValueListenableBuilder<int?>(

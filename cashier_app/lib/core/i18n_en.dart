@@ -218,6 +218,8 @@ const enStrings = <String, String>{
   'بانتظار التسليم ({0}) — اضغط عند التسليم': 'Awaiting handover ({0}) — tap when handed over',
   'رقم السيارة': 'Car plate',
   'المعلّقة': 'Held',
+  'الثيم الفاتح': 'Light theme',
+  'الثيم البنفسجي': 'Violet theme',
   'توصيل خاص': 'Own delivery',
   'اختر الطاولة': 'Choose table',
   'قبل الخصم': 'Before discount',

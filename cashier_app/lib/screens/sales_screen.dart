@@ -22,6 +22,7 @@ import 'shift_summary.dart';
 import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
 import '../core/icon3d.dart';
+import '../core/app_theme.dart';
 
 part 'sales/sales_view.dart';
 part 'sales/item_dialogs.dart';
@@ -735,6 +736,15 @@ class _SalesScreenState extends State<SalesScreen> {
                       }),
               onPressed: _zatcaLink,
             ),
+          // تبديل الثيم (فاتح / بنفسجي): يُحفظ على الجهاز ويسري فورًا
+          ValueListenableBuilder<String>(
+            valueListenable: appTheme,
+            builder: (_, name, __) => IconButton(
+              tooltip: name == 'violet' ? tr('الثيم الفاتح') : tr('الثيم البنفسجي'),
+              icon: Icon(name == 'violet' ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+              onPressed: () => setAppTheme(widget.sync.db, name == 'violet' ? 'light' : 'violet'),
+            ),
+          ),
           IconButton(
             tooltip: tr('إغلاق الوردية'),
             padding: const EdgeInsets.all(3),
@@ -745,11 +755,17 @@ class _SalesScreenState extends State<SalesScreen> {
       ),
       body: menu == null
           ? Center(child: Text(tr('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله')))
-          : Row(children: [
-              Expanded(flex: 3, child: _menuPanel(menu)),
-              const VerticalDivider(width: 1),
-              SizedBox(width: 360, child: _cartPanel(menu)),
-            ]),
+          : DecoratedBox(
+              decoration: BoxDecoration(gradient: PosColors.of(context).pageBg),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(children: [
+                  Expanded(flex: 3, child: _menuPanel(menu)),
+                  const SizedBox(width: 12),
+                  SizedBox(width: 372, child: _cartCard(_cartPanel(menu))),
+                ]),
+              ),
+            ),
     );
   }
 

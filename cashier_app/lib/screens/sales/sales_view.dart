@@ -29,59 +29,76 @@ extension _SalesView on _SalesScreenState {
     } else {
       products = menu.gridProducts.where((p) => p.categoryId == catId).toList();
     }
+    final pc = PosColors.of(context);
+    // شريحة قسم بشكل التصميم الجديد: مستديرة، الفعّالة بلون الثيم (ذهبي في البنفسجي)
+    Widget pill({required Widget label, required bool selected, required VoidCallback onTap, Widget? avatar}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: ChoiceChip(
+            avatar: avatar,
+            label: label,
+            selected: selected,
+            showCheckmark: false,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            labelStyle: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: selected ? pc.pillOnText : pc.pillOffText),
+            backgroundColor: pc.pillOffBg,
+            selectedColor: pc.pillOnBg,
+            side: BorderSide(color: selected ? Colors.transparent : pc.pillBorder),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            onSelected: (_) => onTap(),
+          ),
+        );
     return Column(children: [
       SizedBox(
-        height: 56,
+        height: 60,
         child: ListView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
           children: [
             SizedBox(
-              width: 190,
+              width: 210,
               child: TextField(
                 controller: _search,
                 onChanged: (_) => _update(() {}),
+                style: TextStyle(color: pc.pillOffText),
                 decoration: InputDecoration(
                   isDense: true,
+                  filled: true,
+                  fillColor: pc.pillOffBg,
                   hintText: tr('بحث عن صنف'),
-                  prefixIcon: const Icon(Icons.search, size: 20),
+                  hintStyle: TextStyle(color: pc.pillOffText.withValues(alpha: 0.7)),
+                  prefixIcon: Icon(Icons.search, size: 20, color: pc.pillOffText),
                   suffixIcon: _search.text.isEmpty
                       ? null
                       : IconButton(
-                          icon: const Icon(Icons.close, size: 18),
+                          icon: Icon(Icons.close, size: 18, color: pc.pillOffText),
                           onPressed: () => _update(_search.clear),
                         ),
-                  border: const OutlineInputBorder(),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: pc.pillBorder)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: pc.pillBorder)),
                 ),
               ),
             ),
             const SizedBox(width: 4),
             if (hasFav)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  avatar: const Icon(Icons.star, size: 18, color: Colors.amber),
-                  label: Text(tr('المفضلة')),
-                  selected: q.isEmpty && catId == _SalesScreenState._fav,
-                  onSelected: (_) => _update(() {
-                    _categoryId = _SalesScreenState._fav;
-                    _search.clear();
-                  }),
-                ),
+              pill(
+                avatar: const Icon(Icons.star, size: 18, color: Colors.amber),
+                label: Text(tr('المفضلة')),
+                selected: q.isEmpty && catId == _SalesScreenState._fav,
+                onTap: () => _update(() {
+                  _categoryId = _SalesScreenState._fav;
+                  _search.clear();
+                }),
               ),
             for (final c in menu.categories)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  label: Text(c.label),
-                  selected: q.isEmpty && c.id == catId,
-                  selectedColor: _hexColor(c.color)?.withValues(alpha: 0.25),
-                  side: _hexColor(c.color) == null ? null : BorderSide(color: _hexColor(c.color)!),
-                  onSelected: (_) => _update(() {
-                    _categoryId = c.id;
-                    _search.clear();
-                  }),
-                ),
+              pill(
+                // لون القسم من الإعدادات يظهر كنقطة صغيرة بجانب اسمه
+                avatar: _hexColor(c.color) == null ? null : CircleAvatar(radius: 5, backgroundColor: _hexColor(c.color)),
+                label: Text(c.label),
+                selected: q.isEmpty && c.id == catId,
+                onTap: () => _update(() {
+                  _categoryId = c.id;
+                  _search.clear();
+                }),
               ),
           ],
         ),
@@ -96,11 +113,11 @@ extension _SalesView on _SalesScreenState {
       else
       Expanded(
         child: GridView.extent(
-          maxCrossAxisExtent: 170,
-          padding: const EdgeInsets.all(8),
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 0.85,
+          maxCrossAxisExtent: 190,
+          padding: const EdgeInsets.all(4),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 0.86,
           children: [
             for (final p in products) _productCard(p, menu),
           ],
@@ -116,43 +133,76 @@ extension _SalesView on _SalesScreenState {
           child: Text(p.label.characters.first,
               style: TextStyle(fontSize: 40, color: Theme.of(context).colorScheme.outline)),
         );
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _addProduct(p, menu),
-        // ضغطة مطوّلة: تثبيت الصنف في المفضلة أو إزالته
-        onLongPress: () => _togglePin(p),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(
-            child: Stack(fit: StackFit.expand, children: [
-              p.imageUrl == null
-                  ? fallback()
-                  : Image.network(
-                      widget.sync.api.fileUrl(p.imageUrl!),
-                      fit: BoxFit.cover,
-                      // بدون إنترنت: تظهر الحرف الأول بدل الصورة، والبيع مستمر
-                      errorBuilder: (_, __, ___) => fallback(),
-                    ),
-              if (_pinned.contains(p.id))
-                const PositionedDirectional(
-                  top: 4,
-                  end: 4,
-                  child: Icon(Icons.star, color: Colors.amber, size: 22, shadows: [Shadow(blurRadius: 3)]),
+    // مربع الصنف بشكل التصميم الجديد: بطاقة مستديرة، الصورة داخل إطار مستدير، الاسم والسعر تحتها
+    final pc = PosColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: pc.tile,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: pc.tileBorder),
+        boxShadow: pc.tileShadow,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _addProduct(p, menu),
+          // ضغطة مطوّلة: تثبيت الصنف في المفضلة أو إزالته
+          onLongPress: () => _togglePin(p),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Stack(fit: StackFit.expand, children: [
+                    p.imageUrl == null
+                        ? fallback()
+                        : Image.network(
+                            widget.sync.api.fileUrl(p.imageUrl!),
+                            fit: BoxFit.cover,
+                            // بدون إنترنت: تظهر الحرف الأول بدل الصورة، والبيع مستمر
+                            errorBuilder: (_, __, ___) => fallback(),
+                          ),
+                    if (_pinned.contains(p.id))
+                      const PositionedDirectional(
+                        top: 4,
+                        end: 4,
+                        child: Icon(Icons.star, color: Colors.amber, size: 22, shadows: [Shadow(blurRadius: 3)]),
+                      ),
+                  ]),
                 ),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-            child: Column(children: [
-              Text(p.label,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              Text(_cardPrice(p, menu), style: TextStyle(color: Theme.of(context).colorScheme.primary)),
-            ]),
-          ),
-        ]),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(children: [
+                Text(p.label,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pc.tileText)),
+                const SizedBox(height: 2),
+                Text(_cardPrice(p, menu), style: TextStyle(color: pc.tilePrice, fontWeight: FontWeight.w700, fontSize: 15)),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// بطاقة لوحة الطلب (سلة + إجمالي + دفع): مستديرة بحدّ وظل بلون الثيم
+  Widget _cartCard(Widget child) {
+    final pc = PosColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), boxShadow: pc.panelShadow),
+      child: Material(
+        color: pc.panel,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: pc.panelBorder)),
+        child: child,
       ),
     );
   }
@@ -357,8 +407,12 @@ extension _SalesView on _SalesScreenState {
       Expanded(
         child: ListView(children: [
           for (final l in cart.lines)
-            ListTile(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              child: ListTile(
               dense: true,
+              tileColor: PosColors.of(context).lineBg,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               title: Text(l.label),
               subtitle: _lineSubtitle(l),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -377,6 +431,7 @@ extension _SalesView on _SalesScreenState {
                   onPressed: () => _update(() => l.quantity++),
                 ),
               ]),
+            ),
             ),
         ]),
       ),
@@ -398,7 +453,17 @@ extension _SalesView on _SalesScreenState {
           ],
           _totalRow(tr('الصافي'), cart.subtotal),
           _totalRow(taxLabel(), cart.vat),
-          _totalRow(tr('الإجمالي'), cart.total, bold: true),
+          // صندوق الإجمالي بارز بلون الثيم (ذهبي على الليلي في البنفسجي)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: PosColors.of(context).totalBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: PosColors.of(context).totalBorder),
+            ),
+            child: _totalRow(tr('الإجمالي'), cart.total, bold: true, color: PosColors.of(context).totalText),
+          ),
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
@@ -432,9 +497,17 @@ extension _SalesView on _SalesScreenState {
       final child = FittedBox(child: Text(label ?? t.label));
       final icon = Icon(_tenderIcons[t.kind] ?? Icons.payment, size: 20);
       final onPressed = off ? null : () => _payWith(t, menu);
+      final pc = PosColors.of(context);
+      final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
       return primary
-          ? FilledButton.icon(icon: icon, label: child, onPressed: onPressed)
-          : FilledButton.tonalIcon(icon: icon, label: child, onPressed: onPressed);
+          ? FilledButton.icon(
+              icon: icon,
+              label: child,
+              onPressed: onPressed,
+              // الذهبي لزر الدفع الأساسي في الثيم البنفسجي؛ الفاتح يبقى بلون الثيم
+              style: FilledButton.styleFrom(shape: shape, backgroundColor: pc.payBg, foregroundColor: pc.payText),
+            )
+          : FilledButton.tonalIcon(icon: icon, label: child, onPressed: onPressed, style: FilledButton.styleFrom(shape: shape));
     }
     final buttons = <Widget>[
       if (cart.provider != null && online != null) btn(online, primary: true, label: tr('عبر {0}', [cart.provider!.name])),
@@ -479,7 +552,7 @@ extension _SalesView on _SalesScreenState {
 
   Widget _totalRow(String label, int amount, {bool bold = false, Color? color}) {
     final style = bold
-        ? const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)
+        ? TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)
         : (color != null ? TextStyle(color: color) : null);
     return Row(children: [
       Text(label, style: style),
