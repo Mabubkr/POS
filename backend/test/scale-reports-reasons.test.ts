@@ -4,6 +4,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { bearer, cleanup, client, Ctx, Fixture, paidOrder, seed, settle, shift, startApp } from './helpers';
+import { businessDateOf, ymd } from '../src/org/business-day';
 
 describe('قوائم الأسباب والإقفال الجماعي والتقارير الجديدة', () => {
   let c: Ctx;
@@ -11,11 +12,10 @@ describe('قوائم الأسباب والإقفال الجماعي والتقا
   let call: ReturnType<typeof client>;
   let O: Record<string, string>;
   let eggs: string, supplier: string, po: string;
-  const lastMonth = (() => {
-    const d = new Date(Date.now() + 3 * 3600_000);
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
-  })();
-  const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  // يوم العمل لا اليوم التقويمي: قبل الرابعة فجرًا (حد اليوم الافتراضي 240 دقيقة) تُحسب الطلبات على اليوم السابق
+  const bizDay = businessDateOf(new Date(), 240);
+  const lastMonth = new Date(Date.UTC(bizDay.getUTCFullYear(), bizDay.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  const today = ymd(bizDay);
 
   before(async () => {
     c = await startApp();
