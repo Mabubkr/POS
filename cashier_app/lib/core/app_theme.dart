@@ -149,6 +149,9 @@ ThemeData violetTheme() {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
     ),
+    // البنفسجي الأساسي غامق على الخلفية الليلية: النصوص والإطارات تستعمل بنفسجيًا فاتحًا
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: const Color(0xFFDDD6FE))),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDDD6FE))),
     dialogTheme: const DialogThemeData(backgroundColor: Color(0xFF22103F), surfaceTintColor: Colors.transparent),
     extensions: const [PosColors.violet],
   );

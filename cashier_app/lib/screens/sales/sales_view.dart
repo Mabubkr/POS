@@ -81,7 +81,8 @@ extension _SalesView on _SalesScreenState {
             const SizedBox(width: 4),
             if (hasFav)
               pill(
-                avatar: const Icon(Icons.star, size: 18, color: Colors.amber),
+                // النجمة بلون النص عند التحديد حتى لا تضيع فوق الخلفية الذهبية
+                avatar: Icon(Icons.star, size: 18, color: q.isEmpty && catId == _SalesScreenState._fav ? pc.pillOnText : Colors.amber),
                 label: Text(tr('المفضلة')),
                 selected: q.isEmpty && catId == _SalesScreenState._fav,
                 onTap: () => _update(() {
