@@ -152,7 +152,7 @@ class _SalesScreenState extends State<SalesScreen> {
         icon: Icon(Icons.warning_amber_rounded, color: Theme.of(ctx).colorScheme.error, size: 36),
         title: Text(tr('الوردية مفتوحة من يوم سابق')),
         content: Text(tr(
-            'هذه الوردية فُتحت في {0}/{1}. ما تبيعه الآن يُسجَّل على ذلك اليوم ولن يظهر في مبيعات اليوم في لوحة القيادة. أغلق الوردية (Z) وافتح وردية جديدة.',
+            'هذه الوردية فُتحت في {0}/{1}. ما تبيعه الآن يُسجَّل على ذلك اليوم ولن يظهر في مبيعات اليوم في لوحة القيادة. أغلق الوردية وافتح وردية جديدة.',
             [opened.day, opened.month])),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('حسنًا')))],
       ),
