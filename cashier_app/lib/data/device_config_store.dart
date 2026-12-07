@@ -39,6 +39,20 @@ class DeviceConfigStore {
     await db.set(_key, jsonEncode(ok ? {'serverUrl': c.serverUrl, 'deviceId': c.deviceId} : c.toJson()));
   }
 
+  /// فصل الجهاز: يحذف رمزه من المخزن الآمن وإعداد الربط من القاعدة (تغيير الفرع أو الخادم أو بيع الجهاز)
+  Future<void> clear() async {
+    final raw = await db.get(_key);
+    if (raw != null) {
+      try {
+        final id = (jsonDecode(raw) as Map<String, dynamic>)['deviceId'] as String?;
+        if (id != null) await store.delete(_tokenKey(id));
+      } catch (e, st) {
+        ErrorReporter.add(e, st, screen: 'device-token');
+      }
+    }
+    await db.delete(_key);
+  }
+
   Future<bool> _secure(String deviceId, String token) async {
     try {
       await store.write(_tokenKey(deviceId), token);

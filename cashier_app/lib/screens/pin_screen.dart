@@ -8,6 +8,7 @@ import '../core/money.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import 'lang_button.dart';
+import 'relink.dart';
 import 'sales_screen.dart';
 import '../core/i18n.dart';
 import '../core/pin.dart';
@@ -216,7 +217,9 @@ class _PinScreenState extends State<PinScreen> {
         automaticallyImplyLeading: false,
         actions: [Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: LangButton(db: widget.sync.db))],
       ),
-      body: Focus(
+      body: Column(children: [
+        DeviceRejectedBanner(sync: widget.sync),
+        Expanded(child: Focus(
         autofocus: true,
         onKeyEvent: _onKey,
         child: Center(
@@ -259,7 +262,8 @@ class _PinScreenState extends State<PinScreen> {
           ],
         ),
       ),
-      ),
+      )),
+      ]),
     );
   }
 }

@@ -10,6 +10,7 @@ import '../models/cart.dart';
 import '../models/cash.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
+import 'relink.dart';
 import '../printing/escpos.dart';
 import '../printing/receipt.dart';
 import '../payments/terminal.dart';
@@ -753,7 +754,9 @@ class _SalesScreenState extends State<SalesScreen> {
           ),
         ],
       ),
-      body: menu == null
+      body: Column(children: [
+        DeviceRejectedBanner(sync: widget.sync, action: false),
+        Expanded(child: menu == null
           ? Center(child: Text(tr('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله')))
           : DecoratedBox(
               decoration: BoxDecoration(gradient: PosColors.of(context).pageBg),
@@ -765,7 +768,8 @@ class _SalesScreenState extends State<SalesScreen> {
                   SizedBox(width: 372, child: _cartCard(_cartPanel(menu))),
                 ]),
               ),
-            ),
+            )),
+      ]),
     );
   }
 
