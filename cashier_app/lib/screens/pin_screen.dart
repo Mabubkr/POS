@@ -27,7 +27,18 @@ class _PinScreenState extends State<PinScreen> {
   String? _error;
 
   // إعادة الرسم عند وصول المنيو أو الشعار من الخادم
-  void _refresh() => setState(() {});
+  bool _unlinking = false;
+
+  void _refresh() {
+    setState(() {});
+    // فك الارتباط من اللوحة اكتمل: مسح بيانات الفرع والعودة لشاشة الربط (إن تعذّر يبقى «ربط من جديد»)
+    if (widget.sync.unlinked && !_unlinking) {
+      _unlinking = true;
+      completeUnlink(context, widget.sync).then((done) {
+        if (!done && mounted) setState(() => _unlinking = false);
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -114,6 +125,11 @@ class _PinScreenState extends State<PinScreen> {
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => SalesScreen(sync: widget.sync, user: staff, shift: own.last),
       ));
+      return;
+    }
+    // طلب فك الارتباط من اللوحة: لا ورديات جديدة (الوردية المفتوحة تُستأنف لإغلاقها)
+    if (widget.sync.unlinkRequested) {
+      setState(() => _error = tr('الجهاز قيد فك الارتباط من لوحة التحكم — لا يمكن فتح وردية جديدة'));
       return;
     }
     final openingCash = await _askOpeningCash();
@@ -219,6 +235,7 @@ class _PinScreenState extends State<PinScreen> {
       ),
       body: Column(children: [
         DeviceRejectedBanner(sync: widget.sync),
+        UnlinkRequestBanner(sync: widget.sync),
         Expanded(child: Focus(
         autofocus: true,
         onKeyEvent: _onKey,

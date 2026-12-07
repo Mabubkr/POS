@@ -37,6 +37,16 @@ class SyncService extends ChangeNotifier {
   int _rejects = 0;
   bool get deviceRejected => rejectCode != null;
 
+  /// المدير طلب فك ارتباط الجهاز من اللوحة: لا ورديات جديدة، ويظهر [unlinkCode] بعد الإغلاق ورفع كل شيء
+  bool unlinkRequested = false;
+  String? unlinkCode;
+  DateTime? unlinkCodeExpires;
+  /// سبب تعذّر إصدار الرمز (وردية مفتوحة، عمليات لم تُرفع)
+  String? unlinkWaiting;
+
+  /// اكتمل فك الارتباط من اللوحة (DEVICE_UNLINKED): شاشة الدخول تمسح بيانات الفرع وتعود لشاشة الربط
+  bool get unlinked => rejectCode == 'DEVICE_UNLINKED';
+
   void _authOk() {
     _rejects = 0;
     rejectCode = null;
@@ -44,6 +54,11 @@ class SyncService extends ChangeNotifier {
 
   void _authFailed(Object e) {
     if (e is! ApiException || e.status != 401) return; // انقطاع أو خطأ آخر: لا يغيّر شيئًا
+    // فك ارتباط مقصود من اللوحة بعد طلب ورمز: لا ينتظر رفضًا ثانيًا
+    if (e.code == 'DEVICE_UNLINKED') {
+      rejectCode = 'DEVICE_UNLINKED';
+      return;
+    }
     _rejects++;
     if (_rejects >= 2) rejectCode = e.code ?? 'DEVICE_UNKNOWN';
   }
@@ -312,6 +327,7 @@ class SyncService extends ChangeNotifier {
       }
       state = SyncState.online;
       _authOk();
+      await _syncUnlink(res['unlinkRequested'] == true);
       await ErrorReporter.flush(api);
       await uploadPettyReceipts();
       await uploadCartRemovals();
@@ -323,6 +339,40 @@ class SyncService extends ChangeNotifier {
       pending = await db.pendingCount();
       _busy = false;
       notifyListeners();
+    }
+  }
+
+  /// بعد كل دفعة: طلب الفصل ساري؟ إن لم يبق على الجهاز شيء يُطلب الرمز (ويُجدد عند انتهائه)
+  Future<void> _syncUnlink(bool requested) async {
+    unlinkRequested = requested;
+    if (!requested) {
+      unlinkCode = null;
+      unlinkCodeExpires = null;
+      unlinkWaiting = null;
+      return;
+    }
+    if (unlinkCode != null && unlinkCodeExpires != null && DateTime.now().isBefore(unlinkCodeExpires!.subtract(const Duration(seconds: 30)))) return;
+    final open = (await db.openShifts()).length;
+    final n = await db.unsentCounts();
+    final pending = n.orders + n.cash + n.shifts;
+    unlinkCode = null;
+    if (open > 0) {
+      unlinkWaiting = tr('أغلق الوردية المفتوحة على هذا الجهاز');
+      return;
+    }
+    if (pending > 0) {
+      unlinkWaiting = tr('جارٍ رفع {0} عملية للخادم', [pending]);
+      return;
+    }
+    try {
+      final r = await api.unlinkCode(pending: 0, openShifts: 0);
+      unlinkCode = r['code'] as String?;
+      unlinkCodeExpires = DateTime.tryParse(r['expiresAt'] as String? ?? '');
+      unlinkWaiting = null;
+    } on ApiException catch (e) {
+      unlinkWaiting = e.message;
+    } catch (_) {
+      // لا اتصال: يُعاد في الدفعة التالية
     }
   }
 

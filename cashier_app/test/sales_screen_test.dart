@@ -12,11 +12,12 @@ import 'support/fake_sync.dart';
 
 const supervisorPin = '741852';
 
-Menu testMenu({bool blind = false}) => Menu.fromJson(jsonDecode(jsonEncode({
+Menu testMenu({bool blind = false, Map<String, dynamic> store = const {}, List<Map<String, dynamic>> users = const []}) => Menu.fromJson(jsonDecode(jsonEncode({
       'store': {
         'blindCashCount': blind,
         'companyName': 'كيان', 'vatNumber': '310874375800003', 'branchName': 'فرع العليا',
         'orderTypes': ['DRIVE_THRU', 'TAKEAWAY'], 'invoiceTemplate': 'RYD-01-1-{SEQ}',
+        ...store,
       },
       'categories': [
         {'id': 'coffee', 'name': 'قهوة'},
@@ -38,6 +39,7 @@ Menu testMenu({bool blind = false}) => Menu.fromJson(jsonDecode(jsonEncode({
       'users': [
         {'id': 'sup', 'name': 'المشرف خالد', 'pinHash': sha256.convert(utf8.encode(supervisorPin)).toString(),
           'role': {'permissions': ['orders.discount', 'orders.void', 'orders.refund', 'shift.cash']}},
+        ...users,
       ],
       'tenders': [
         {'id': 't-cash', 'code': 'CASH', 'name': 'نقدًا', 'kind': 'CASH'},
@@ -63,13 +65,13 @@ void ignoreTextOverflow() {
 }
 
 /// يفتح شاشة البيع بوردية نقدها الافتتاحي 500 ريال
-Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false, Map<String, String> kv = const {}, Size size = const Size(1400, 900)}) async {
+Future<FakeDb> openSales(WidgetTester tester, {StaffUser? user, bool blind = false, Map<String, String> kv = const {}, Size size = const Size(1400, 900), Map<String, dynamic> store = const {}, List<Map<String, dynamic>> users = const []}) async {
   ignoreTextOverflow();
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final db = FakeDb()..kv.addAll(kv);
-  final sync = fakeSync(testMenu(blind: blind), db: db);
+  final sync = fakeSync(testMenu(blind: blind, store: store, users: users), db: db);
   final shift = {'id': 'shift-1', 'userId': (user ?? manager).id, 'openedAt': DateTime.now().toUtc().toIso8601String(), 'openingCash': 50000};
   // شاشة البيع فوق «شاشة الدخول» كما في التطبيق: إغلاق الوردية يرجع إليها
   final nav = GlobalKey<NavigatorState>();

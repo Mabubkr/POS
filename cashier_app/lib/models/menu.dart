@@ -155,6 +155,10 @@ class StoreInfo {
   final ZatcaStoreInfo? zatca;
   /// العدّ الأعمى: لا يُعرض النقد المتوقع عند إغلاق الوردية قبل إدخال المعدود
   final bool blindCashCount;
+  /// قناة البيع تبقى على آخر اختيار بعد الطلب (false: ترجع للافتراضية)
+  final bool keepOrderType;
+  /// الدرايف ثرو: رقم السيارة إلزامي قبل الدفع
+  final bool driveThruPlateRequired;
   /// بلد الفرع: العملة ومنازلها والضريبة، وهل تُصدر فواتير الهيئة
   final StoreCountry country;
   StoreInfo.fromJson(Map<String, dynamic>? j)
@@ -174,6 +178,8 @@ class StoreInfo {
         lastInvoiceSeq = j?['lastInvoiceSeq'] ?? 0,
         zatca = ZatcaStoreInfo.fromJson(j?['zatca'] as Map<String, dynamic>?),
         blindCashCount = j?['blindCashCount'] == true,
+        keepOrderType = j?['keepOrderType'] == true,
+        driveThruPlateRequired = j?['driveThruPlateRequired'] == true,
         country = StoreCountry.fromJson(j?['country'] as Map<String, dynamic>?);
 }
 

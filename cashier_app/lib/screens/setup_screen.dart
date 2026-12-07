@@ -11,8 +11,11 @@ import '../core/i18n.dart';
 
 /// الإعداد الأول للجهاز: عنوان الخادم ومعرّف الجهاز ورمزه (من npm run seed أو لوحة التحكم)
 class SetupScreen extends StatefulWidget {
-  const SetupScreen({super.key, required this.db, this.relink});
+  const SetupScreen({super.key, required this.db, this.relink, this.initialUrl});
   final LocalDb db;
+
+  /// عنوان الخادم بعد فك الارتباط (يبقى كما كان)
+  final String? initialUrl;
 
   /// «ربط من جديد» لجهاز مربوط من قبل (null = الإعداد الأول)
   final Relink? relink;
@@ -24,7 +27,7 @@ class SetupScreen extends StatefulWidget {
 class _SetupScreenState extends State<SetupScreen> {
   /// عنوان الخادم الافتراضي يُحدَّد عند بناء نسخة التثبيت (--dart-define=SERVER_URL=...)
   late final _url = TextEditingController(
-      text: widget.relink?.serverUrl ?? const String.fromEnvironment('SERVER_URL', defaultValue: 'http://localhost:3000/api/v1'));
+      text: widget.relink?.serverUrl ?? widget.initialUrl ?? const String.fromEnvironment('SERVER_URL', defaultValue: 'http://localhost:3000/api/v1'));
   late final _id = TextEditingController(text: widget.relink?.sameDeviceId ?? '');
   final _token = TextEditingController();
   String? _error;

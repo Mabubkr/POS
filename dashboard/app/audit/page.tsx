@@ -19,7 +19,7 @@ const FIELDS: Record<string, string> = {
   calories: 'السعرات', kitchenStation: 'قسم المطبخ', imageUrl: 'الصورة', permissions: 'الصلاحيات', role: 'الدور', email: 'البريد',
   branches: 'الفروع', passwordHash: 'كلمة المرور', pinHash: 'رمز PIN', locale: 'اللغة', code: 'الكود', status: 'الحالة', ownership: 'الملكية',
   region: 'المنطقة', franchisee: 'شركة الامتياز', vatNumber: 'الرقم الضريبي', crNumber: 'السجل التجاري', address: 'العنوان', phone: 'الجوال',
-  dayCutoffMinutes: 'بداية يوم العمل', orderTypes: 'أنواع الطلب', pricesIncludeVat: 'الأسعار شاملة الضريبة', zatcaMode: 'وضع الفوترة',
+  dayCutoffMinutes: 'بداية يوم العمل', orderTypes: 'أنواع الطلب', keepOrderType: 'بقاء نوع الطلب بعد البيع', driveThruPlateRequired: 'رقم السيارة إلزامي (درايف ثرو)', pricesIncludeVat: 'الأسعار شاملة الضريبة', zatcaMode: 'وضع الفوترة',
   zatcaEnv: 'بيئة الفوترة', menuNote: 'ملاحظة المنيو', kind_: 'التصنيف', glAccount: 'حساب SAP', requiresRef: 'يطلب رقم العملية',
   minSelect: 'الحد الأدنى', maxSelect: 'الحد الأقصى', baseUnit: 'وحدة الاستهلاك', purchaseUnit: 'وحدة الشراء', purchaseFactor: 'معامل الشراء',
   storageUnit: 'وحدة التخزين', storageFactor: 'معامل التخزين', reorderLevel: 'حد إعادة الطلب', type: 'النوع', costCenter: 'مركز التكلفة',

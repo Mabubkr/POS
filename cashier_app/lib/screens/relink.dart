@@ -33,6 +33,7 @@ String rejectReason(String? code) => switch (code) {
       'DEVICE_UNKNOWN' => tr('الخادم لا يعرف هذا الجهاز (قاعدة بيانات جديدة أو خادم آخر)'),
       'DEVICE_DISABLED' => tr('الجهاز موقوف من لوحة التحكم، أو فرعه مغلق'),
       'DEVICE_TOKEN_INVALID' => tr('رمز الجهاز تغيّر من لوحة التحكم'),
+      'DEVICE_UNLINKED' => tr('فُك ارتباط الجهاز من لوحة التحكم'),
       _ => tr('بيانات ربط الجهاز غير مقبولة'),
     };
 
@@ -93,6 +94,71 @@ class DeviceRejectedBanner extends StatelessWidget {
       },
     );
   }
+}
+
+/// طلب فك الارتباط من اللوحة: شريط كهرماني، والرمز بخط كبير حين يصدر.
+/// [showCode] في شاشة الدخول فقط (شاشة البيع تذكّر بإغلاق الوردية).
+class UnlinkRequestBanner extends StatelessWidget {
+  const UnlinkRequestBanner({super.key, required this.sync, this.showCode = true});
+  final SyncService sync;
+  final bool showCode;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: sync,
+      builder: (context, _) {
+        if (!sync.unlinkRequested || sync.unlinked) return const SizedBox.shrink();
+        final code = sync.unlinkCode;
+        return Material(
+          color: const Color(0xFFB45309),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(children: [
+              const Icon(Icons.link_off, color: Colors.white),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  code != null && showCode
+                      ? tr('مطلوب فك ارتباط هذا الجهاز من لوحة التحكم. اكتب هذا الرمز في اللوحة للتأكيد:')
+                      : '${tr('مطلوب فك ارتباط هذا الجهاز من لوحة التحكم: لا يمكن فتح وردية جديدة.')} ${sync.unlinkWaiting ?? ''}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+              if (code != null && showCode)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+                  child: Text(
+                    '${code.substring(0, 3)} ${code.substring(3)}',
+                    key: const ValueKey('unlink-code'),
+                    textDirection: TextDirection.ltr,
+                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 4, color: Color(0xFF7C2D12)),
+                  ),
+                ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// اكتمل فك الارتباط من اللوحة: كل شيء رُفع (شرط إصدار الرمز)، فتُمسح بيانات الفرع ويعود الجهاز لشاشة الربط.
+/// إن وُجد على الجهاز ما لم يُرفع (لا يُفترض) لا يُمسح شيء ويبقى مسار «ربط من جديد».
+Future<bool> completeUnlink(BuildContext context, SyncService sync) async {
+  final n = await sync.db.unsentCounts();
+  if (n.orders + n.cash + n.shifts > 0 || (await sync.db.openShifts()).isNotEmpty) return false;
+  final url = sync.api.config.serverUrl;
+  sync.dispose();
+  if (identical(runningSync, sync)) runningSync = null;
+  await unlinkDevice(sync.db);
+  if (!context.mounted) return true;
+  await Navigator.of(context).pushAndRemoveUntil(
+    MaterialPageRoute(builder: (_) => SetupScreen(db: sync.db, initialUrl: url)),
+    (_) => false,
+  );
+  return true;
 }
 
 Future<void> _info(BuildContext context, String title, String body) => showDialog<void>(

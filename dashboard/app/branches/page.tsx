@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import CashierVersions from '../../components/CashierVersions';
 import OwnershipModal from '../../components/OwnershipModal';
+import DeviceUnlink from '../../components/DeviceUnlink';
 import SearchSelect from '../../components/SearchSelect';
 import {
   API_ORIGIN, BRANCH_STATUS, Branch, Franchisee, OWNERSHIP, REGION_LEVEL, Region, RegionLevel, api, del, getSession, post, put, regionTree,
@@ -658,10 +659,16 @@ export default function BranchesPage() {
               <li key={d.id} className={d.active ? '' : 'dim'}>
                 <div>
                   <strong>{d.name}</strong> <span className="muted small">{d.type === 'KDS' ? 'شاشة مطبخ' : 'كاشير'}</span>
-                  <div className="muted small">{d.active ? fmtSeen(d.lastSeenAt) : 'موقوف'}{d.active && d.appVersion && <span dir="ltr"> · {d.appVersion}</span>}</div>
+                  <div className="muted small">{d.active ? fmtSeen(d.lastSeenAt) : d.unlinkedAt ? 'فُك ارتباطه' : 'موقوف'}{d.active && d.appVersion && <span dir="ltr"> · {d.appVersion}</span>}</div>
+                  {d.active && d.unlinkRequested && <DeviceUnlink deviceId={d.id} name={d.name} onDone={load} />}
                 </div>
                 <div className="row-actions">
                   <button className="btn ghost small" onClick={() => resetToken(d.id, d.name)}>{d.active ? 'رمز جديد' : 'تفعيل'}</button>
+                  {d.active && d.type === 'CASHIER' && !d.unlinkRequested && (
+                    <button className="btn ghost small" title="لنقل الجهاز لفرع آخر أو تسليمه: يتأكد أنه هذا الجهاز وأن كل عملياته وصلت"
+                      onClick={() => confirm(`فك ارتباط "${d.name}"؟\n\nيتوقف الجهاز عن فتح ورديات جديدة. بعد إغلاق الوردية ورفع العمليات يظهر على شاشته رمز تكتبه هنا للتأكيد.`)
+                        && run(() => post(`/admin/devices/${d.id}/unlink`, {}))}>فك الارتباط</button>
+                  )}
                   {d.active && (
                     <button className="btn ghost small" onClick={() =>
                       confirm(`إيقاف "${d.name}"؟`) && run(() => del(`/admin/devices/${d.id}`))}>إيقاف</button>

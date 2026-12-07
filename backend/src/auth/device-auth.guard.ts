@@ -9,11 +9,14 @@ import {
 import { createHash, timingSafeEqual } from 'crypto';
 import { companySuspended } from './admin-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
+import { unlinkActive } from '../org/device-unlink';
 
 export interface DeviceContext {
   deviceId: string;
   branchId: string;
   companyId: string;
+  /** المدير طلب فك ارتباط الجهاز من اللوحة (الطلب ساري) */
+  unlinkRequested?: boolean;
 }
 
 /**
@@ -21,9 +24,10 @@ export interface DeviceContext {
  * - DEVICE_MISSING: الطلب بلا معرّف أو رمز
  * - DEVICE_UNKNOWN: لا يوجد جهاز بهذا المعرّف (قاعدة بيانات جديدة، أو خادم آخر)
  * - DEVICE_DISABLED: الجهاز مُوقَف من لوحة التحكم، أو فرعه مُغلق
+ * - DEVICE_UNLINKED: فُك ارتباطه من اللوحة بالرمز: الكاشير يمسح بيانات الفرع ويعود لشاشة الربط
  * - DEVICE_TOKEN_INVALID: الرمز لا يطابق (أُنشئ رمز جديد للجهاز من لوحة التحكم)
  */
-export type DeviceRejectCode = 'DEVICE_MISSING' | 'DEVICE_UNKNOWN' | 'DEVICE_DISABLED' | 'DEVICE_TOKEN_INVALID';
+export type DeviceRejectCode = 'DEVICE_MISSING' | 'DEVICE_UNKNOWN' | 'DEVICE_DISABLED' | 'DEVICE_UNLINKED' | 'DEVICE_TOKEN_INVALID';
 const reject = (code: DeviceRejectCode, message: string) =>
   new UnauthorizedException({ statusCode: 401, error: 'Unauthorized', message, code });
 
@@ -56,6 +60,7 @@ export class DeviceAuthGuard implements CanActivate {
       include: { branch: { include: { company: { select: { cashierMinBuild: true } } } } },
     });
     if (!device) throw reject('DEVICE_UNKNOWN', 'Unknown device');
+    if (!device.apiTokenHash && device.unlinkedAt) throw reject('DEVICE_UNLINKED', 'Device unlinked');
     if (!device.apiTokenHash || !device.branch.isActive) throw reject('DEVICE_DISABLED', 'Device disabled');
     // الكاشير يستمر في البيع دون اتصال؛ المزامنة تتوقف حتى إعادة تفعيل المنشأة
     if (await companySuspended(this.prisma, device.branch.companyId)) {
@@ -72,6 +77,7 @@ export class DeviceAuthGuard implements CanActivate {
       deviceId: device.id,
       branchId: device.branchId,
       companyId: device.branch.companyId,
+      unlinkRequested: unlinkActive(device.unlinkRequestedAt),
     } satisfies DeviceContext;
 
     // نسخة التطبيق: تُسجَّل للجهاز، والخادم يخبر الكاشير بأقل نسخة مسموحة (يتوقف البيع في الأقدم، والرفع مستمر)

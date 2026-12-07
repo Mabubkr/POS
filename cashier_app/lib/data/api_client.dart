@@ -99,6 +99,15 @@ class ApiClient {
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
 
+  /// رمز فك الارتباط (بعد طلب المدير من اللوحة): يُصدر فقط بلا وردية مفتوحة ولا عمليات غير مرفوعة
+  Future<Map<String, dynamic>> unlinkCode({required int pending, required int openShifts}) async {
+    final r = await http
+        .post(_u('/sync/unlink-code'), headers: _headers, body: jsonEncode({'pending': pending, 'openShifts': openShifts}))
+        .timeout(_timeout);
+    if (r.statusCode != 200) throw ApiException(r.statusCode, r.body);
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
   /// حالة ربط هذا الجهاز بالهيئة (وهل يظهر خيار الربط)
   Future<Map<String, dynamic>> zatcaStatus() async {
     final r = await http.get(_u('/sync/zatca/status'), headers: _headers).timeout(_timeout);

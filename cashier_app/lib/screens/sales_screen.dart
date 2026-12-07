@@ -54,6 +54,19 @@ class _SalesScreenState extends State<SalesScreen> {
   List<Map<String, dynamic>> _awaiting = [];
   /// يتغير مع كل سلة جديدة (لإعادة تهيئة حقول السيارة والجوال)
   int _cartGen = 0;
+  /// الدفع رُفض لأن رقم السيارة مطلوب ولم يُدخل: يُظهر الخطأ تحت الحقل
+  bool _plateError = false;
+
+  bool get _plateRequired =>
+      cart.type == OrderType.DRIVE_THRU && (widget.sync.menu?.store.driveThruPlateRequired ?? false);
+
+  /// إعداد المنشأة «رقم السيارة إلزامي»: يمنع الدفع حتى يُدخل
+  bool _plateOk() {
+    if (!_plateRequired || cart.carPlate.trim().isNotEmpty) return true;
+    setState(() => _plateError = true);
+    _snack(tr('رقم السيارة مطلوب في الدرايف ثرو'));
+    return false;
+  }
   Timer? _tick;
 
   @override
@@ -82,6 +95,16 @@ class _SalesScreenState extends State<SalesScreen> {
     widget.sync.removeListener(_onSync);
     _tick?.cancel();
     super.dispose();
+  }
+
+  /// الموظف الداخل بصلاحياته الحالية: تعديل دوره في اللوحة يصل مع المنيو ويسري فورًا بلا خروج ودخول.
+  /// إن لم يعد في قائمة الفرع (حُذف أو نُقل) تبقى صلاحيات لحظة دخوله حتى يقفل الشاشة.
+  StaffUser get _user {
+    final id = widget.user.id;
+    for (final u in widget.sync.menu?.users ?? const <StaffUser>[]) {
+      if (u.id == id) return u;
+    }
+    return widget.user;
   }
 
   void _onSync() {
@@ -124,6 +147,7 @@ class _SalesScreenState extends State<SalesScreen> {
   void _applyOrderTypes() {
     final types = _types;
     cart.defaultType = types.first;
+    cart.keepType = widget.sync.menu?.store.keepOrderType ?? false;
     cart.promotions = widget.sync.menu?.promotions ?? const [];
     // سلة فارغة: إن عُطّل النوع الحالي يُستخدم الافتراضي
     if (cart.isEmpty && !types.contains(cart.type)) cart.setChannel(types.first, null);
@@ -252,8 +276,8 @@ class _SalesScreenState extends State<SalesScreen> {
       'id': _uuid.v7(),
       'label': name,
       'createdAt': DateTime.now().toIso8601String(),
-      'userId': widget.user.id,
-      'userName': widget.user.name,
+      'userId': _user.id,
+      'userName': _user.name,
       'total': cart.total,
       'count': cart.lines.fold<int>(0, (s, l) => s + l.quantity),
       'tableName': cart.table?.name,
@@ -266,6 +290,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _held = list;
       cart.clear();
       _cartGen++;
+      _plateError = false;
     });
     _snack(tr('عُلّق الطلب{0} — السلة جاهزة لعميل جديد', [name.isEmpty ? '' : ' «$name»']));
   }
@@ -274,7 +299,7 @@ class _SalesScreenState extends State<SalesScreen> {
   void _logRemoval(CartLine l) {
     unawaited(widget.sync.logCartRemoval({
       'id': _uuid.v4(),
-      'userId': widget.user.id,
+      'userId': _user.id,
       'shiftId': widget.shift['id'],
       'productId': l.product.id,
       'name': l.title,
@@ -308,6 +333,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _held = list;
       missing = cart.restore((picked['cart'] as Map).cast<String, dynamic>(), menu);
       _cartGen++;
+      _plateError = false;
     });
     if (missing.isNotEmpty) _snack(tr('أصناف لم تعد في المنيو ولم تُسترجع: {0}', [missing.join('، ')]));
   }
@@ -346,14 +372,14 @@ class _SalesScreenState extends State<SalesScreen> {
 
   /// ضغطة على طريقة: تدفع الإجمالي كاملًا بها، إلا إن طلبت رقم العملية فتفتح نافذة الدفع
   Future<void> _payWith(Tender t, Menu menu) async {
-    if (cart.isEmpty) return;
+    if (cart.isEmpty || !_plateOk()) return;
     if (t.requiresRef || (t.kind == 'CARD' && _terminal != null)) return _split(menu, only: t);
     await _pay([t.payment(_uuid.v7(), cart.total, DateTime.now().toUtc().toIso8601String())]);
   }
 
   /// تقسيم الدفع على أكثر من طريقة، مع النقد المستلم والباقي
   Future<void> _split(Menu menu, {Tender? only}) async {
-    if (cart.isEmpty) return;
+    if (cart.isEmpty || !_plateOk()) return;
     final pays = await showDialog<List<Map<String, dynamic>>>(
       context: context,
       barrierDismissible: _terminal == null,
@@ -382,7 +408,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final orderNumber = await widget.sync.db.nextOrderNumber();
     final invoice = await widget.sync.nextInvoice();
     final order = paidOrderMap(
-      cart: cart, id: _uuid.v7(), invoice: invoice, shiftId: widget.shift['id'], userId: widget.user.id,
+      cart: cart, id: _uuid.v7(), invoice: invoice, shiftId: widget.shift['id'], userId: _user.id,
       orderNumber: orderNumber, payments: payments, now: now, phone: phone,
     );
     final change = payments.fold<int>(0, (s, p) => s + ((p['tendered'] as int?) ?? (p['amount'] as int)) - (p['amount'] as int));
@@ -395,6 +421,7 @@ class _SalesScreenState extends State<SalesScreen> {
     setState(() {
       cart.clear();
       _cartGen++;
+      _plateError = false;
     });
     _loadQuick();
     if (change > 0) _snack(tr('الباقي للعميل: {0}', [formatSar(change)]));
@@ -406,7 +433,7 @@ class _SalesScreenState extends State<SalesScreen> {
       builder: (_) => ReceiptDialog(
         order: order,
         store: widget.sync.menu!.store,
-        cashierName: widget.user.name,
+        cashierName: _user.name,
         tableName: tableName,
         logo: widget.sync.logo,
         printer: _printer,
@@ -461,7 +488,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final approver = await authorize(
       context,
       sync: widget.sync,
-      current: widget.user,
+      current: _user,
       permission: Perm.discount,
       action: result.percent != null
           ? tr('خصم {0}%', [result.percent])
@@ -489,7 +516,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final approver = await authorize(
       context,
       sync: widget.sync,
-      current: widget.user,
+      current: _user,
       permission: Perm.cashMove,
       action: '${cashReasons[m['reason']]} ${formatSar(m['amount'] as int)}',
     );
@@ -498,8 +525,8 @@ class _SalesScreenState extends State<SalesScreen> {
       ...m,
       'id': _uuid.v7(),
       'shiftId': widget.shift['id'],
-      'userId': widget.user.id,
-      if (approver.id != widget.user.id) 'approvedById': approver.id,
+      'userId': _user.id,
+      if (approver.id != _user.id) 'approvedById': approver.id,
       'createdAt': DateTime.now().toUtc().toIso8601String(),
     };
     await widget.sync.db.saveCashMovement(move);
@@ -539,7 +566,7 @@ class _SalesScreenState extends State<SalesScreen> {
         ),
       );
       if (go != true || !mounted) return;
-      if (!cart.isEmpty) await _hold(label: tr('من وردية {0}', [widget.user.name]));
+      if (!cart.isEmpty) await _hold(label: tr('من وردية {0}', [_user.name]));
       if (!mounted) return;
     }
     final blind = widget.sync.menu?.store.blindCashCount ?? false;
@@ -683,7 +710,7 @@ class _SalesScreenState extends State<SalesScreen> {
             Text.rich(TextSpan(children: [
               if ((widget.sync.menu?.store.branchName ?? '').isNotEmpty)
                 TextSpan(text: '${widget.sync.menu!.store.branchName} · ', style: const TextStyle(fontWeight: FontWeight.w700)),
-              TextSpan(text: widget.user.name),
+              TextSpan(text: _user.name),
             ]), overflow: TextOverflow.ellipsis),
             // بداية الوردية ومدتها بخط صغير
             Text(_shiftStale ? '⚠ ${_shiftLabel()}' : _shiftLabel(),
@@ -698,7 +725,7 @@ class _SalesScreenState extends State<SalesScreen> {
             icon: const Icon3d('invoice', size: 22),
             label: Text(tr('الطلبات')),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => OrdersScreen(sync: widget.sync, user: widget.user, shift: widget.shift),
+              builder: (_) => OrdersScreen(sync: widget.sync, user: _user, shift: widget.shift),
             )),
           ),
           // على الشاشات الضيقة (آيباد عمودي، نافذة صغيرة) تُجمع الأدوات الثانوية في «المزيد»
@@ -756,6 +783,7 @@ class _SalesScreenState extends State<SalesScreen> {
       ),
       body: Column(children: [
         DeviceRejectedBanner(sync: widget.sync, action: false),
+        UnlinkRequestBanner(sync: widget.sync, showCode: false),
         Expanded(child: menu == null
           ? Center(child: Text(tr('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله')))
           : DecoratedBox(
@@ -778,16 +806,16 @@ class _SalesScreenState extends State<SalesScreen> {
 
   /// أدوات الشريط الثانوية بترتيب ثابت
   List<({IconData icon, String art, String label, Color? color, VoidCallback onTap})> _toolActions() => [
-        if (widget.user.can(Perm.supplyRequest) || widget.user.can(Perm.supplyReceive))
+        if (_user.can(Perm.supplyRequest) || _user.can(Perm.supplyReceive))
           (
             icon: Icons.local_shipping_outlined,
             art: 'truck',
             label: tr('التوريد من المستودع'),
             color: null,
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: widget.user))),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: _user))),
           ),
         (icon: Icons.currency_exchange, art: 'returns', label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
-        if (widget.user.can(Perm.cashMove))
+        if (_user.can(Perm.cashMove))
           (
             icon: Icons.shopping_basket_outlined,
             art: 'basket',
@@ -796,7 +824,7 @@ class _SalesScreenState extends State<SalesScreen> {
             onTap: () => Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => PettyPurchaseScreen(
                     sync: widget.sync,
-                    user: widget.user,
+                    user: _user,
                     shift: widget.shift,
                     openDrawer: () async {
                       if (_printer.configured) await EscPosPrinter(_printer.host!, port: _printer.port).openDrawer();

@@ -284,8 +284,17 @@ extension _SalesView on _SalesScreenState {
               key: ValueKey('plate$_cartGen'),
               initialValue: cart.carPlate,
               maxLength: 12,
-              decoration: InputDecoration(isDense: true, counterText: '', labelText: tr('رقم السيارة'), prefixIcon: Icon(Icons.directions_car, size: 18)),
-              onChanged: (v) => cart.carPlate = v,
+              decoration: InputDecoration(
+                isDense: true,
+                counterText: '',
+                labelText: _plateRequired ? '${tr('رقم السيارة')} *' : tr('رقم السيارة'),
+                errorText: _plateError && cart.carPlate.trim().isEmpty ? tr('مطلوب') : null,
+                prefixIcon: Icon(Icons.directions_car, size: 18),
+              ),
+              onChanged: (v) {
+                cart.carPlate = v;
+                if (_plateError && v.trim().isNotEmpty) _update(() => _plateError = false);
+              },
             ),
           ),
           const SizedBox(width: 8),
