@@ -490,4 +490,6 @@ const enStrings = <String, String>{
   'متابعة الفصل': 'Continue unlinking',
   'أدخل الرمز الجديد للجهاز من لوحة التحكم. الطلبات المحفوظة على الجهاز تبقى وتُرفع.': 'Enter the device\'s new token from the dashboard. Orders saved on the device stay and are uploaded.',
   'أدخل بيانات الجهاز الجديد من لوحة التحكم. بيانات الربط القديم تُمسح من الجهاز بعد نجاح الاتصال.': 'Enter the new device details from the dashboard. The old link data is erased from this device once the connection succeeds.',
+  'رقم السيارة مطلوب في الدرايف ثرو': 'A car plate is required for drive-thru',
+  'مطلوب': 'Required',
 };

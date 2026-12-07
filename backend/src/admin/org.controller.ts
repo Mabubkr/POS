@@ -71,6 +71,10 @@ class CompanyDto {
   @IsOptional() @IsString() invoiceNumberFormat?: string;
   // العدّ الأعمى عند إغلاق الوردية
   @IsOptional() @IsBoolean() blindCashCount?: boolean;
+  // قناة البيع تبقى على آخر اختيار بعد كل طلب (بدلًا من الرجوع للافتراضية)
+  @IsOptional() @IsBoolean() keepOrderType?: boolean;
+  // رقم السيارة إلزامي في الدرايف ثرو
+  @IsOptional() @IsBoolean() driveThruPlateRequired?: boolean;
   // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS | ALL
   @IsOptional() @IsIn(['OFF', 'ADMINS', 'ALL']) twoFactorPolicy?: 'OFF' | 'ADMINS' | 'ALL';
 }

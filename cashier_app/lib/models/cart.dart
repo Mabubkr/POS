@@ -52,6 +52,8 @@ class Cart {
   /// النوع الافتراضي لكل طلب جديد (أول نوع مفعّل في إعدادات المنشأة)
   OrderType defaultType = OrderType.TAKEAWAY;
   late OrderType type = defaultType;
+  /// إعداد المنشأة: القناة (والمزود) تبقى بعد الطلب بدل الرجوع للافتراضية
+  bool keepType = false;
   DiningTable? table;
 
   // ───── الدرايف ثرو ووقت الخدمة ─────
@@ -175,8 +177,10 @@ class Cart {
     lines.clear();
     clearDiscount();
     table = null;
-    provider = null;
-    type = defaultType;
+    if (!keepType) {
+      provider = null;
+      type = defaultType;
+    }
     carPlate = '';
     carColor = null;
     customerPhone = '';

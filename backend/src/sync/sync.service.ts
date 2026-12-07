@@ -156,6 +156,8 @@ export class SyncService {
         dayCutoffMinutes: branch.dayCutoffMinutes ?? branch.company.dayCutoffMinutes, // بداية يوم العمل (الفرع ثم المنشأة)
         orderTypes: branch.company.orderTypes, // أنواع الطلب المفعّلة، والأول افتراضي
         blindCashCount: branch.company.blindCashCount, // لا يُعرض النقد المتوقع قبل العدّ عند الإغلاق
+        keepOrderType: branch.company.keepOrderType, // القناة تبقى على آخر اختيار بعد الطلب
+        driveThruPlateRequired: branch.company.driveThruPlateRequired, // رقم السيارة إلزامي في الدرايف ثرو
         logoUrl: branch.company.logoUrl,
         vatNumber: sellerOf(branch).vatNumber,
         crNumber: sellerOf(branch).crNumber,

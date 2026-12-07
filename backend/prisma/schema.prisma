@@ -27,6 +27,10 @@ model Company {
   invoiceNumberFormat String @default("{BRANCH}-{DEVICE}-{SEQ}")
   /// العدّ الأعمى: الكاشير لا يرى النقد المتوقع عند إغلاق الوردية حتى يُدخل ما عدّه
   blindCashCount Boolean @default(false)
+  // قناة البيع بعد كل طلب في الكاشير: false = ترجع للافتراضية (الأولى في orderTypes)، true = تبقى على آخر اختيار
+  keepOrderType Boolean @default(false)
+  // الدرايف ثرو: رقم السيارة إلزامي قبل الدفع
+  driveThruPlateRequired Boolean @default(false)
   // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS (كل الصلاحيات أو إدارة المستخدمين والإعدادات) | ALL
   twoFactorPolicy String @default("OFF")
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
