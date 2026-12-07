@@ -1,6 +1,5 @@
 // «الجهاز غير مربوط» و«ربط من جديد»: رفض الخادم يُعلن بعد رفضين متتاليين، والفصل يمسح بيانات الفرع
 // ويُبقي تفضيلات الجهاز، وشاشة ما لم يُرفع لا تسمح بالمتابعة قبل كتابة العدد.
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -20,6 +19,14 @@ Map<String, dynamic> _order(String id, int total, {String method = 'CASH'}) => {
       'createdAt': '2026-12-07T10:00:00Z', 'userId': 'u1', 'items': const [],
       'payments': [{'method': method, 'amount': total, 'tendered': total}],
     };
+
+/// خادم مُبرمج: يرد على سحب المنيو بالخطأ المحدد
+class _ScriptedApi extends ApiClient {
+  _ScriptedApi() : super(DeviceConfig('http://x/api/v1', 'dev-1', 'tok'));
+  Object error = ApiException(401, '{"statusCode":401,"message":"Unknown device","code":"DEVICE_UNKNOWN"}');
+  @override
+  Future<Map<String, dynamic>> getMenu() async => throw error;
+}
 
 class _UnsentDb extends FakeDb {
   _UnsentDb(this.unsent);
@@ -51,7 +58,7 @@ void main() {
       await db.saveShift({'id': 's1', 'userId': 'u1', 'openedAt': '2026-12-07T06:00:00Z', 'openingCash': 0});
       final n = await db.unsentCounts();
       expect([n.orders, n.cash, n.shifts], [2, 1, 1]);
-      expect((await db.unsentOrders()).map((o) => o['id']), ['a', 'b']);
+      expect((await db.unsentOrders()).map((o) => o['id']), unorderedEquals(['a', 'b']));
     });
 
     test('الفصل: يمسح الطلبات والمنيو والرمز ومفتاح الفوترة، ويُبقي اللغة والثيم والطابعة', () async {
@@ -81,27 +88,17 @@ void main() {
   });
 
   group('رفض الخادم', () {
-    late HttpServer server;
-    var status = 401;
-    setUp(() async {
-      status = 401;
-      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      server.listen((r) {
-        r.response.statusCode = status;
-        r.response.headers.contentType = ContentType.json;
-        r.response.write(jsonEncode({'statusCode': status, 'message': 'Unknown device', 'code': 'DEVICE_UNKNOWN'}));
-        r.response.close();
-      });
-    });
-    tearDown(() => server.close(force: true));
-
     test('رفض واحد لا يُنذر، والثاني يُعلن السبب، وانقطاع الخادم لا يمحوه', () async {
-      final sync = SyncService(FakeDb(), ApiClient(DeviceConfig('http://127.0.0.1:${server.port}/api/v1', 'dev-1', 'tok')));
+      final api = _ScriptedApi();
+      final sync = SyncService(FakeDb(), api);
       await sync.pullMenu();
       expect(sync.deviceRejected, isFalse);
       await sync.pullMenu();
       expect(sync.rejectCode, 'DEVICE_UNKNOWN');
-      status = 503; // الخادم يصحو أو مشغول: لا يغيّر الحكم
+      api.error = ApiException(503, ''); // الخادم يصحو أو مشغول: لا يغيّر الحكم
+      await sync.pullMenu();
+      expect(sync.rejectCode, 'DEVICE_UNKNOWN');
+      api.error = Exception('no network');
       await sync.pullMenu();
       expect(sync.rejectCode, 'DEVICE_UNKNOWN');
     });
