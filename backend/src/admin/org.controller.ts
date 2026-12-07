@@ -5,6 +5,7 @@ import { checkInvoiceFormat, DEFAULT_INVOICE_FORMAT, nextDeviceNumber } from '..
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -47,6 +48,7 @@ import { PERMISSION_GROUPS, PERMISSIONS, normalizePermissions } from '../auth/pe
 import { hashToken } from '../auth/device-auth.guard';
 import { forgetUser } from '../auth/access';
 import { forgetCutoffs } from '../org/cutoff';
+import { CLEAR_UNLINK, codeActive, hashUnlinkCode, unlinkActive, UNLINK_MAX_ATTEMPTS, UNLINK_SEEN_MS } from '../org/device-unlink';
 import { TFA_OFF } from '../auth/two-factor';
 import { COUNTRIES, countryOf, validTimezone } from '../org/countries';
 
@@ -128,6 +130,10 @@ class BranchDto {
   @IsOptional() @IsString() timezone?: string;
   /** نسبة الضريبة بنقاط الأساس (500 = 5%)، إلزامية خارج السعودية؛ null = نسبة الصنف */
   @IsOptional() @IsInt() @Min(0) @Max(5000) taxRateBp?: number | null;
+}
+
+class UnlinkConfirmDto {
+  @Matches(/^\d{6}$/, { message: 'الرمز 6 أرقام' }) code: string;
 }
 
 class DeviceDto {
@@ -280,7 +286,7 @@ export class OrgAdminController {
       orderBy: { createdAt: 'asc' },
       include: {
         devices: {
-          select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true, appVersion: true, appBuild: true },
+          select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true, appVersion: true, appBuild: true, unlinkRequestedAt: true, unlinkedAt: true },
           orderBy: { createdAt: 'asc' },
         },
         tables: { orderBy: { name: 'asc' } },
@@ -291,7 +297,7 @@ export class OrgAdminController {
       list.map((b) => ({
         ...b,
         hasOrders: sold.has(b.id),
-        devices: b.devices.map(({ apiTokenHash, ...d }) => ({ ...d, active: !!apiTokenHash })),
+        devices: b.devices.map(({ apiTokenHash, unlinkRequestedAt, ...d }) => ({ ...d, active: !!apiTokenHash, unlinkRequested: !!apiTokenHash && unlinkActive(unlinkRequestedAt) })),
       })),
     );
   }
@@ -492,8 +498,80 @@ export class OrgAdminController {
   async resetToken(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
     await this.ownDevice(a, id);
     const token = randomBytes(24).toString('hex');
-    await this.prisma.device.update({ where: { id }, data: { apiTokenHash: hashToken(token) } });
+    await this.prisma.device.update({ where: { id }, data: { apiTokenHash: hashToken(token), unlinkedAt: null, ...CLEAR_UNLINK } });
     return { id, token };
+  }
+
+  // ───── فك ارتباط الجهاز (org/device-unlink.ts) ─────
+
+  /** طلب فك الارتباط: الكاشير يتوقف عن فتح ورديات جديدة، ويعرض رمزًا بعد الإغلاق ورفع كل شيء */
+  @RequirePermission('org.branches')
+  @Post('devices/:id/unlink')
+  async requestUnlink(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    const d = await this.ownDevice(a, id);
+    if (!d.apiTokenHash) throw new BadRequestException('الجهاز موقوف أو غير مربوط');
+    if (d.type !== 'CASHIER') throw new BadRequestException('فك الارتباط بالرمز لأجهزة الكاشير؛ أوقف هذا الجهاز بدلًا من ذلك');
+    const u = await this.prisma.user.findUnique({ where: { id: a.userId }, select: { name: true } });
+    await this.prisma.device.update({ where: { id }, data: { ...CLEAR_UNLINK, unlinkRequestedAt: new Date(), unlinkRequestedBy: u?.name ?? null } });
+    return this.unlinkStatus(id);
+  }
+
+  /** حالة الطلب للوحة: هل وصل للجهاز، وهل ظهر الرمز عليه، وما المعلّق */
+  @RequirePermission('org.branches')
+  @Get('devices/:id/unlink')
+  async getUnlink(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownDevice(a, id);
+    return this.unlinkStatus(id);
+  }
+
+  /** إلغاء الطلب: الجهاز يعود للعمل كالمعتاد */
+  @RequirePermission('org.branches')
+  @Delete('devices/:id/unlink')
+  async cancelUnlink(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownDevice(a, id);
+    await this.prisma.device.update({ where: { id }, data: CLEAR_UNLINK });
+    return this.unlinkStatus(id);
+  }
+
+  /** تأكيد بالرمز الظاهر على الكاشير: يُلغى رمز الجهاز، وطلباته السابقة تبقى */
+  @RequirePermission('org.branches')
+  @Post('devices/:id/unlink/confirm')
+  async confirmUnlink(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UnlinkConfirmDto) {
+    const d = await this.ownDevice(a, id);
+    if (!d.apiTokenHash || !unlinkActive(d.unlinkRequestedAt)) throw new BadRequestException('لا يوجد طلب فك ارتباط ساري لهذا الجهاز — اطلبه من جديد');
+    if (!d.unlinkCodeHash || !codeActive(d.unlinkCodeAt)) throw new BadRequestException('لم يظهر رمز على الكاشير بعد، أو انتهت صلاحيته (يتجدد تلقائيًا على الكاشير)');
+    if (d.unlinkAttempts >= UNLINK_MAX_ATTEMPTS) throw new BadRequestException('محاولات كثيرة — انتظر رمزًا جديدًا على الكاشير');
+    if (hashUnlinkCode(id, dto.code) !== d.unlinkCodeHash) {
+      const n = d.unlinkAttempts + 1;
+      // بعد آخر محاولة يُلغى الرمز فيُصدر الكاشير غيره
+      await this.prisma.device.update({ where: { id }, data: n >= UNLINK_MAX_ATTEMPTS ? { unlinkAttempts: 0, unlinkCodeHash: null, unlinkCodeAt: null } : { unlinkAttempts: n } });
+      throw new BadRequestException('الرمز غير صحيح — تأكد أنه الظاهر على هذا الجهاز');
+    }
+    // الشروط تُعاد على الخادم: متصل الآن، لا معلّق، لا وردية مفتوحة
+    if (!d.lastSeenAt || Date.now() - d.lastSeenAt.getTime() > UNLINK_SEEN_MS) throw new ConflictException('الجهاز غير متصل الآن — شغّله واتصل بالإنترنت ثم أعد المحاولة');
+    if (d.pendingCount > 0) throw new ConflictException(`على الجهاز ${d.pendingCount} عملية لم تصل للخادم بعد`);
+    if (await this.prisma.shift.count({ where: { deviceId: id, closedAt: null } })) throw new ConflictException('توجد وردية مفتوحة على الجهاز');
+    await this.prisma.device.update({ where: { id }, data: { ...CLEAR_UNLINK, apiTokenHash: null, unlinkedAt: new Date() } });
+    return { id, unlinked: true };
+  }
+
+  private async unlinkStatus(id: string) {
+    const d = await this.prisma.device.findUniqueOrThrow({
+      where: { id },
+      select: { unlinkRequestedAt: true, unlinkRequestedBy: true, unlinkCodeAt: true, pendingCount: true, lastSeenAt: true, unlinkedAt: true },
+    });
+    const openShifts = await this.prisma.shift.count({ where: { deviceId: id, closedAt: null } });
+    const requested = unlinkActive(d.unlinkRequestedAt);
+    return {
+      requested,
+      requestedAt: requested ? d.unlinkRequestedAt : null,
+      requestedBy: requested ? d.unlinkRequestedBy : null,
+      codeShown: requested && codeActive(d.unlinkCodeAt),
+      pending: d.pendingCount,
+      openShifts,
+      online: !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() <= UNLINK_SEEN_MS,
+      unlinkedAt: d.unlinkedAt,
+    };
   }
 
   /** نسخ تطبيق الكاشير على الأجهزة الفعّالة، وأقل نسخة مسموحة */
@@ -535,7 +613,7 @@ export class OrgAdminController {
   @Delete('devices/:id')
   async disableDevice(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
     await this.ownDevice(a, id);
-    await this.prisma.device.update({ where: { id }, data: { apiTokenHash: null } });
+    await this.prisma.device.update({ where: { id }, data: { apiTokenHash: null, ...CLEAR_UNLINK } });
     return { id, active: false };
   }
 

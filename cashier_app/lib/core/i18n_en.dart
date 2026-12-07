@@ -492,4 +492,10 @@ const enStrings = <String, String>{
   'أدخل بيانات الجهاز الجديد من لوحة التحكم. بيانات الربط القديم تُمسح من الجهاز بعد نجاح الاتصال.': 'Enter the new device details from the dashboard. The old link data is erased from this device once the connection succeeds.',
   'رقم السيارة مطلوب في الدرايف ثرو': 'A car plate is required for drive-thru',
   'مطلوب': 'Required',
+  'فُك ارتباط الجهاز من لوحة التحكم': 'The device was unlinked from the dashboard',
+  'مطلوب فك ارتباط هذا الجهاز من لوحة التحكم. اكتب هذا الرمز في اللوحة للتأكيد:': 'Unlinking this device was requested from the dashboard. Type this code in the dashboard to confirm:',
+  'مطلوب فك ارتباط هذا الجهاز من لوحة التحكم: لا يمكن فتح وردية جديدة.': 'Unlinking this device was requested from the dashboard: no new shift can be opened.',
+  'الجهاز قيد فك الارتباط من لوحة التحكم — لا يمكن فتح وردية جديدة': 'This device is being unlinked from the dashboard — no new shift can be opened',
+  'أغلق الوردية المفتوحة على هذا الجهاز': 'Close the open shift on this device',
+  'جارٍ رفع {0} عملية للخادم': 'Uploading {0} operations to the server',
 };

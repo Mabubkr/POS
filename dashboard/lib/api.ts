@@ -250,6 +250,10 @@ export interface Device {
   lastSeenAt: string | null;
   appVersion?: string | null;
   active: boolean;
+  /** طلب فك ارتباط ساري (30 دقيقة) */
+  unlinkRequested?: boolean;
+  /** فُك ارتباطه بالرمز */
+  unlinkedAt?: string | null;
 }
 
 export interface Branch {

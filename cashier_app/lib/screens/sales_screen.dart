@@ -783,6 +783,7 @@ class _SalesScreenState extends State<SalesScreen> {
       ),
       body: Column(children: [
         DeviceRejectedBanner(sync: widget.sync, action: false),
+        UnlinkRequestBanner(sync: widget.sync, showCode: false),
         Expanded(child: menu == null
           ? Center(child: Text(tr('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله')))
           : DecoratedBox(

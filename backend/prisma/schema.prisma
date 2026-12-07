@@ -346,6 +346,13 @@ model Device {
   lastSyncAt      DateTime?
   pendingCount    Int       @default(0) // طلبات على الجهاز لم تصل للخادم بعد
   oldestPendingAt DateTime?             // وقت أقدم طلب معلّق
+  // فك الارتباط من لوحة التحكم: طلب (صالح 30 دقيقة) ← رمز يظهر على الكاشير بعد إغلاق الوردية ورفع كل شيء ← يُدخل في اللوحة
+  unlinkRequestedAt DateTime?
+  unlinkRequestedBy String?   // اسم من طلب الفصل
+  unlinkCodeHash    String?   // رمز الكاشير (6 أرقام) مجزّأ
+  unlinkCodeAt      DateTime? // وقت إصدار الرمز (صالح 10 دقائق)
+  unlinkAttempts    Int       @default(0)
+  unlinkedAt        DateTime? // فُك ارتباطه (رمزه أُلغي): الكاشير يمسح بيانات الفرع ويعود لشاشة الربط
   createdAt   DateTime   @default(now())
 
   branch      Branch     @relation(fields: [branchId], references: [id])
