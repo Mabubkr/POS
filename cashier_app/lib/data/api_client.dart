@@ -23,6 +23,17 @@ class ApiException implements Exception {
   @override
   String toString() => 'API $status: $body';
 
+  /// رمز السبب من الخادم (code) إن وُجد، مثل DEVICE_UNKNOWN
+  String? get code {
+    try {
+      final m = jsonDecode(body);
+      final v = m is Map ? m['code'] : null;
+      return v is String ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// رسالة الخطأ من الخادم (message) إن وُجدت
   String get message {
     try {

@@ -56,6 +56,7 @@ class _BootState extends State<_Boot> {
       final cfg = await DeviceConfigStore(db).load();
       // خدمة المزامنة تُنشأ مرة واحدة فقط طوال عمر التطبيق
       final sync = cfg == null ? null : (SyncService(db, ApiClient(cfg))..start());
+      runningSync = sync;
       if (!mounted) return;
       setState(() {
         _db = db;
@@ -131,7 +132,8 @@ class PosApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       theme: themeName == 'violet' ? violetTheme() : lightTheme(),
-      home: (sync ?? runningSync) == null ? SetupScreen(db: db) : PinScreen(sync: (sync ?? runningSync)!),
+      // بعد «ربط من جديد» تتغير خدمة المزامنة: runningSync هي الحالية دائمًا
+      home: (runningSync ?? sync) == null ? SetupScreen(db: db) : PinScreen(sync: (runningSync ?? sync)!),
       // نسخة أقدم مما تسمح به المنشأة: يتوقف البيع حتى التحديث، والمزامنة تكمل رفع المحفوظ في الخلفية
       builder: (context, child) => ValueListenableBuilder<int?>(
         valueListenable: minAppBuild,

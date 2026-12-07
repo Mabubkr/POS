@@ -6,12 +6,16 @@ import '../data/local_db.dart';
 import '../sync/sync_service.dart';
 import 'lang_button.dart';
 import 'pin_screen.dart';
+import 'relink.dart';
 import '../core/i18n.dart';
 
 /// الإعداد الأول للجهاز: عنوان الخادم ومعرّف الجهاز ورمزه (من npm run seed أو لوحة التحكم)
 class SetupScreen extends StatefulWidget {
-  const SetupScreen({super.key, required this.db});
+  const SetupScreen({super.key, required this.db, this.relink});
   final LocalDb db;
+
+  /// «ربط من جديد» لجهاز مربوط من قبل (null = الإعداد الأول)
+  final Relink? relink;
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -19,8 +23,9 @@ class SetupScreen extends StatefulWidget {
 
 class _SetupScreenState extends State<SetupScreen> {
   /// عنوان الخادم الافتراضي يُحدَّد عند بناء نسخة التثبيت (--dart-define=SERVER_URL=...)
-  final _url = TextEditingController(text: const String.fromEnvironment('SERVER_URL', defaultValue: 'http://localhost:3000/api/v1'));
-  final _id = TextEditingController();
+  late final _url = TextEditingController(
+      text: widget.relink?.serverUrl ?? const String.fromEnvironment('SERVER_URL', defaultValue: 'http://localhost:3000/api/v1'));
+  late final _id = TextEditingController(text: widget.relink?.sameDeviceId ?? '');
   final _token = TextEditingController();
   String? _error;
   bool _loading = false;
@@ -33,13 +38,21 @@ class _SetupScreenState extends State<SetupScreen> {
     final cfg = DeviceConfig(_url.text.trim(), _id.text.trim(), _token.text.trim());
     final api = ApiClient(cfg);
     try {
-      await api.getMenu(); // اختبار الاتصال والمصادقة
+      await api.getMenu(); // اختبار الاتصال والمصادقة — البيانات القديمة لا تُمس قبل نجاحه
+      final relink = widget.relink;
+      if (relink != null) {
+        runningSync?.dispose();
+        runningSync = null;
+        // جهاز آخر أو فرع آخر: تُمسح بيانات الفرع القديم (نفس الجهاز برمز جديد: تبقى وتُرفع)
+        if (relink.sameDeviceId == null) await unlinkDevice(widget.db);
+      }
       await DeviceConfigStore(widget.db).save(cfg);
       if (!mounted) return;
       final sync = SyncService(widget.db, api)..start();
       runningSync = sync;
-      Navigator.of(context).pushReplacement(
+      Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => PinScreen(sync: sync)),
+        (_) => false,
       );
     } catch (e) {
       setState(() => _error = tr('تعذّر الاتصال: {0}', [e]));
@@ -54,7 +67,7 @@ class _SetupScreenState extends State<SetupScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        automaticallyImplyLeading: false,
+        automaticallyImplyLeading: widget.relink != null,
         actions: [Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: LangButton(db: widget.db))],
       ),
       body: Center(
@@ -70,11 +83,20 @@ class _SetupScreenState extends State<SetupScreen> {
                 const SizedBox(height: 10),
                 Image.asset('assets/brand/zimam-word.png', height: 36, fit: BoxFit.contain),
                 const SizedBox(height: 24),
-                Text(tr('إعداد جهاز الكاشير'),
+                Text(widget.relink == null ? tr('إعداد جهاز الكاشير') : tr('ربط الجهاز من جديد'),
                     style: Theme.of(context).textTheme.headlineSmall),
+                if (widget.relink != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.relink!.sameDeviceId != null
+                        ? tr('أدخل الرمز الجديد للجهاز من لوحة التحكم. الطلبات المحفوظة على الجهاز تبقى وتُرفع.')
+                        : tr('أدخل بيانات الجهاز الجديد من لوحة التحكم. بيانات الربط القديم تُمسح من الجهاز بعد نجاح الاتصال.'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
                 const SizedBox(height: 24),
                 TextField(controller: _url, decoration: InputDecoration(labelText: tr('عنوان الخادم'))),
-                TextField(controller: _id, decoration: const InputDecoration(labelText: 'DEVICE_ID')),
+                TextField(controller: _id, readOnly: widget.relink?.sameDeviceId != null, decoration: const InputDecoration(labelText: 'DEVICE_ID')),
                 TextField(controller: _token, decoration: const InputDecoration(labelText: 'DEVICE_TOKEN')),
                 const SizedBox(height: 16),
                 if (_error != null)

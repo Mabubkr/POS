@@ -28,6 +28,25 @@ class SyncService extends ChangeNotifier {
   final ApiClient api;
 
   SyncState state = SyncState.offline;
+
+  /// الخادم يرفض هذا الجهاز (401) برمز السبب: DEVICE_UNKNOWN (قاعدة جديدة أو خادم آخر)،
+  /// DEVICE_DISABLED (موقوف من اللوحة)، DEVICE_TOKEN_INVALID (رمز جديد من اللوحة).
+  /// يُعلن بعد رفضين متتاليين (لا إنذار من رد عابر)، ويزول مع أول اتصال ناجح.
+  /// يظهر شريط «الجهاز غير مربوط» وزر «ربط من جديد»؛ البيع لا يتوقف.
+  String? rejectCode;
+  int _rejects = 0;
+  bool get deviceRejected => rejectCode != null;
+
+  void _authOk() {
+    _rejects = 0;
+    rejectCode = null;
+  }
+
+  void _authFailed(Object e) {
+    if (e is! ApiException || e.status != 401) return; // انقطاع أو خطأ آخر: لا يغيّر شيئًا
+    _rejects++;
+    if (_rejects >= 2) rejectCode = e.code ?? 'DEVICE_UNKNOWN';
+  }
   int pending = 0;
   DateTime? lastSync;
   Menu? menu;
@@ -139,9 +158,11 @@ class SyncService extends ChangeNotifier {
       await db.bumpInvoiceSeq(menu!.store.lastInvoiceSeq);
       await _syncLogo(menu!.store.logoUrl);
       state = SyncState.online;
+      _authOk();
     } catch (e) {
       debugPrint('menu pull failed: $e');
       state = SyncState.offline;
+      _authFailed(e);
     } finally {
       _menuPulling = false;
     }
@@ -290,12 +311,14 @@ class SyncService extends ChangeNotifier {
         lastSync = DateTime.now();
       }
       state = SyncState.online;
+      _authOk();
       await ErrorReporter.flush(api);
       await uploadPettyReceipts();
       await uploadCartRemovals();
     } catch (e) {
       debugPrint('push failed (will retry): $e');
       state = SyncState.offline;
+      _authFailed(e);
     } finally {
       pending = await db.pendingCount();
       _busy = false;

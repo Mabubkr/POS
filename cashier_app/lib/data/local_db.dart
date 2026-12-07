@@ -255,6 +255,42 @@ class LocalDb implements SignerStorage {
     return r.first['c'] as int;
   }
 
+  // ───── تغيير ربط الجهاز (فرع آخر، خادم جديد، بيع الجهاز) ─────
+
+  /// ما لم يصل الخادم بعد: طلبات معلّقة أو مرفوضة، حركات نقد معلّقة، ورديات لم تُرسل
+  Future<({int orders, int cash, int shifts})> unsentCounts() async {
+    Future<int> n(String sql) async => (await db.rawQuery(sql)).first['c'] as int;
+    return (
+      orders: await n('SELECT COUNT(*) c FROM orders WHERE synced IN (0, -1)'),
+      cash: await n('SELECT COUNT(*) c FROM cash_movements WHERE synced = 0'),
+      shifts: await n('SELECT COUNT(*) c FROM shifts WHERE synced = 0'),
+    );
+  }
+
+  /// الطلبات التي لم تصل الخادم (معلّقة أو مرفوضة) — تُعرض وتُطبع قبل فصل الجهاز
+  Future<List<Map<String, dynamic>>> unsentOrders() async {
+    final r = await db.query('orders', where: 'synced IN (0, -1)', orderBy: 'created_at');
+    return [for (final o in r) jsonDecode(o['payload'] as String) as Map<String, dynamic>];
+  }
+
+  /// مفاتيح تفضيلات الجهاز التي تبقى بعد تغيير الربط: اللغة والثيم والطابعة والجهاز الطرفي
+  static const _devicePrefs = ['ui_', 'printer_', 'terminal_'];
+
+  /// يمسح بيانات الفرع القديم (الطلبات والورديات والمنيو وإعداد الربط) ويُبقي تفضيلات الجهاز
+  Future<void> wipeBranchData() async {
+    await db.transaction((t) async {
+      await t.delete('orders');
+      await t.delete('cash_movements');
+      await t.delete('shifts');
+      final keys = await t.query('kv', columns: ['key']);
+      for (final r in keys) {
+        final k = r['key'] as String;
+        if (_devicePrefs.any(k.startsWith)) continue;
+        await t.delete('kv', where: 'key = ?', whereArgs: [k]);
+      }
+    });
+  }
+
   // ───── حركات النقد في الوردية ─────
 
   Future<void> saveCashMovement(Map<String, dynamic> m) => db.insert(

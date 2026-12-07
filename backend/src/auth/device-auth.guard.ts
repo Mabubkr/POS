@@ -16,6 +16,17 @@ export interface DeviceContext {
   companyId: string;
 }
 
+/**
+ * سبب رفض الجهاز (يقرأه الكاشير ليعرض تنبيه «الجهاز غير مربوط» ويسمح بإعادة الربط):
+ * - DEVICE_MISSING: الطلب بلا معرّف أو رمز
+ * - DEVICE_UNKNOWN: لا يوجد جهاز بهذا المعرّف (قاعدة بيانات جديدة، أو خادم آخر)
+ * - DEVICE_DISABLED: الجهاز مُوقَف من لوحة التحكم، أو فرعه مُغلق
+ * - DEVICE_TOKEN_INVALID: الرمز لا يطابق (أُنشئ رمز جديد للجهاز من لوحة التحكم)
+ */
+export type DeviceRejectCode = 'DEVICE_MISSING' | 'DEVICE_UNKNOWN' | 'DEVICE_DISABLED' | 'DEVICE_TOKEN_INVALID';
+const reject = (code: DeviceRejectCode, message: string) =>
+  new UnauthorizedException({ statusCode: 401, error: 'Unauthorized', message, code });
+
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -35,16 +46,17 @@ export class DeviceAuthGuard implements CanActivate {
     const auth: string | undefined = req.headers['authorization'];
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
     if (typeof deviceId !== 'string' || !token) {
-      throw new UnauthorizedException('Missing device credentials');
+      throw reject('DEVICE_MISSING', 'Missing device credentials');
     }
 
+    // معرّف بصيغة غير UUID لا يطابق جهازًا (ويمنع خطأ خادم من القاعدة)
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deviceId)) throw reject('DEVICE_UNKNOWN', 'Unknown device');
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
       include: { branch: { include: { company: { select: { cashierMinBuild: true } } } } },
     });
-    if (!device?.apiTokenHash || !device.branch.isActive) {
-      throw new UnauthorizedException('Unknown device');
-    }
+    if (!device) throw reject('DEVICE_UNKNOWN', 'Unknown device');
+    if (!device.apiTokenHash || !device.branch.isActive) throw reject('DEVICE_DISABLED', 'Device disabled');
     // الكاشير يستمر في البيع دون اتصال؛ المزامنة تتوقف حتى إعادة تفعيل المنشأة
     if (await companySuspended(this.prisma, device.branch.companyId)) {
       throw new ForbiddenException('حساب المنشأة موقوف — تواصل مع مزوّد النظام');
@@ -53,7 +65,7 @@ export class DeviceAuthGuard implements CanActivate {
     const given = Buffer.from(hashToken(token), 'hex');
     const stored = Buffer.from(device.apiTokenHash, 'hex');
     if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
-      throw new UnauthorizedException('Invalid device token');
+      throw reject('DEVICE_TOKEN_INVALID', 'Invalid device token');
     }
 
     req.device = {

@@ -15,6 +15,8 @@ class Perm {
   static const zatcaManage = 'zatca.manage';
   static const supplyRequest = 'supply.request';
   static const supplyReceive = 'supply.receive';
+  /// تغيير ربط الجهاز بفرع أو خادم آخر: «الفروع والأجهزة» في لوحة التحكم
+  static const deviceRelink = 'org.branches';
 }
 
 /// يتحقق أن العملية مسموحة:
@@ -39,6 +41,19 @@ Future<StaffUser?> authorize(
     ),
   );
 }
+
+/// موافقة مدير بلا مستخدم داخل (من شاشة الدخول): رمز موظف يملك [permission]
+Future<StaffUser?> askManager(
+  BuildContext context, {
+  required SyncService sync,
+  required String permission,
+  required String action,
+}) =>
+    showDialog<StaffUser>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ApprovalDialog(menu: sync.menu, permission: permission, action: action),
+    );
 
 class _ApprovalDialog extends StatefulWidget {
   const _ApprovalDialog({required this.menu, required this.permission, required this.action});
