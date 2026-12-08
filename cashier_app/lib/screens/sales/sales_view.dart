@@ -462,7 +462,7 @@ extension _SalesView on _SalesScreenState {
                 title: Text(l.label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
                 subtitle: _lineSubtitle(l),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  _qtyButton(Icons.remove, tr('تقليل الكمية'), () {
+                  _qtyButton(Icons.remove_circle_outline, tr('تقليل الكمية'), () {
                     _logRemoval(l);
                     _update(() {
                       if (--l.quantity == 0) cart.lines.remove(l);
@@ -472,7 +472,7 @@ extension _SalesView on _SalesScreenState {
                     width: 36,
                     child: Text('${l.quantity}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                   ),
-                  _qtyButton(Icons.add, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
+                  _qtyButton(Icons.add_circle_outline, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
                   const SizedBox(width: 10),
                   SizedBox(
                     width: 72,

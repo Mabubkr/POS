@@ -156,7 +156,7 @@ void main() {
     await openSales(tester);
     final searchBox = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'بحث عن صنف');
     final grid = find.byType(GridView);
-    expect(find.descendant(of: grid, matching: find.text('كرواسون')), findsNothing, reason: 'في تصنيف آخر');
+    expect(find.descendant(of: grid, matching: find.text('كرواسون')), findsOneWidget, reason: 'تبويب «الكل» هو الافتراضي ويعرض كل الأصناف');
     await tester.enterText(searchBox, 'كرواسون');
     await tester.pumpAndSettle();
     expect(find.descendant(of: grid, matching: find.text('كرواسون')), findsOneWidget);
