@@ -691,8 +691,28 @@ class _SalesScreenState extends State<SalesScreen> {
 
   // ───── الواجهة ─────
 
+  /// التصميم مرسوم على لوحة 1920 بكسل. على الشاشات الأضيق (مثل ويندوز بتكبير 125% فيصير العرض المنطقي 1536)
+  /// نرسم الشاشة على لوحة 1920 ثم نصغّرها بنسبة واحدة فتبقى كل الأحجام بنفس نسب التصميم.
   @override
   Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final w = mq.size.width, h = mq.size.height;
+    final s = w >= 1400 ? (w / 1920).clamp(0.7, 1.0) : 1.0;
+    if (s > 0.999) return _scaffold(context);
+    final vw = w / s, vh = h / s;
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.fill,
+        child: SizedBox(
+          width: vw,
+          height: vh,
+          child: MediaQuery(data: mq.copyWith(size: Size(vw, vh)), child: Builder(builder: _scaffold)),
+        ),
+      ),
+    );
+  }
+
+  Widget _scaffold(BuildContext context) {
     final menu = widget.sync.menu;
     final d = PosDesign.of(context);
     final pc = PosColors.of(context);
