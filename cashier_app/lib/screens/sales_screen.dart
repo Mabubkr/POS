@@ -12,6 +12,7 @@ import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import 'lang_button.dart';
 import '../core/flat_icon.dart';
+import '../core/svg_icon.dart';
 import 'relink.dart';
 import '../printing/escpos.dart';
 import '../printing/receipt.dart';
@@ -693,43 +694,61 @@ class _SalesScreenState extends State<SalesScreen> {
   @override
   Widget build(BuildContext context) {
     final menu = widget.sync.menu;
+    final d = PosDesign.of(context);
+    final pc = PosColors.of(context);
+    final wide = !_compactBar(context);
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 76,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        flexibleSpace: DecoratedBox(decoration: BoxDecoration(gradient: pc.pageBg)),
         // الرجوع لشاشة الرمز لتبديل الكاشير؛ الوردية لا تُغلق (الإغلاق من زر القفل)
-        leading: IconButton(
+        leadingWidth: 76,
+        leading: FlatIconButton(
+          bare: true,
+          svg: PosSvg.back,
+          strokeWidth: 2,
           tooltip: tr('تبديل الكاشير — الوردية تبقى مفتوحة'),
-          icon: const BackButtonIcon(),
           onPressed: () => Navigator.maybePop(context),
         ),
+        titleSpacing: 0,
         title: Row(children: [
           if (widget.sync.logo != null) ...[
             Image.memory(widget.sync.logo!, height: 36, fit: BoxFit.contain),
             const SizedBox(width: 12),
           ],
-          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            // الفرع ثم الكاشير: في المكتب الواحد عدة أجهزة لفروع مختلفة أحيانًا
-            Text.rich(TextSpan(children: [
-              if ((widget.sync.menu?.store.branchName ?? '').isNotEmpty)
-                TextSpan(text: '${widget.sync.menu!.store.branchName} · ', style: const TextStyle(fontWeight: FontWeight.w700)),
-              TextSpan(text: _user.name),
-            ]), overflow: TextOverflow.ellipsis),
-            // بداية الوردية ومدتها بخط صغير
-            Text(_shiftStale ? '⚠ ${_shiftLabel()}' : _shiftLabel(),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: _shiftStale ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.outline,
-                    fontWeight: _shiftStale ? FontWeight.w700 : null)),
-          ]),
+          Flexible(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              // الفرع ثم الكاشير: في المكتب الواحد عدة أجهزة لفروع مختلفة أحيانًا
+              Text.rich(
+                TextSpan(children: [
+                  if ((widget.sync.menu?.store.branchName ?? '').isNotEmpty) TextSpan(text: '${widget.sync.menu!.store.branchName} • '),
+                  TextSpan(text: _user.name),
+                ]),
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: wide ? 26 : 18, fontWeight: FontWeight.w700, color: d.text),
+              ),
+              // بداية الوردية ومدتها بخط صغير
+              Text(_shiftStale ? '⚠ ${_shiftLabel()}' : _shiftLabel(),
+                  style: TextStyle(fontSize: 15, color: _shiftStale ? Theme.of(context).colorScheme.error : d.sub, fontWeight: _shiftStale ? FontWeight.w700 : null)),
+            ]),
+          ),
         ]),
         actions: [
           _SyncBadge(sync: widget.sync),
-          // «الطلبات» أيقونة مثل باقي أدوات الشريط (الاسم في التلميح)
+          // «الطلبات» مع عدّاد الطلبات المعلّقة للرفع
           FlatIconButton(
             tooltip: tr('الطلبات'),
-            icon: Icons.receipt_long_outlined,
+            svg: PosSvg.orders,
+            badge: widget.sync.pending,
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: _user, shift: widget.shift),
             )),
           ),
+          const BarDivider(),
           // على الشاشات الضيقة (آيباد عمودي، نافذة صغيرة) تُجمع الأدوات الثانوية في «المزيد»
           // حتى لا يُقص منها شيء؛ حالة الهيئة تبقى ظاهرة لأنها تنبيه
           if (_compactBar(context))
@@ -744,42 +763,42 @@ class _SalesScreenState extends State<SalesScreen> {
               onSelected: (fn) => fn(),
               itemBuilder: (_) => [
                 for (final a in _toolActions())
-                  PopupMenuItem(value: a.onTap, child: ListTile(leading: Icon(a.icon), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
+                  PopupMenuItem(value: a.onTap, child: ListTile(leading: SvgIcon(a.svg, size: 24, color: d.text), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
               ],
             )
-          else
-            for (final a in _toolActions())
-              FlatIconButton(tooltip: a.label, icon: a.icon, dot: a.color, onPressed: a.onTap),
+          else ...[
+            // التوريد، حركة النقد، المشتريات | جهاز الشبكة، الطابعة (بنقاط الحالة)
+            for (final a in _toolActions().where((a) => !a.status)) FlatIconButton(tooltip: a.label, svg: a.svg, onPressed: a.onTap),
+            const BarDivider(),
+            for (final a in _toolActions().where((a) => a.status)) FlatIconButton(tooltip: a.label, svg: a.svg, dot: a.color, onPressed: a.onTap),
+          ],
           if (_zatca?.enabled == true)
             FlatIconButton(
               tooltip: _zatca!.certLevel != null
                   ? tr('شهادة الهيئة تحتاج تجديدًا — اضغط لإعادة الربط')
                   : _zatca!.linked ? tr('الجهاز مربوط بالهيئة') : tr('ربط الجهاز بالهيئة (فاتورة)'),
-              icon: _zatca!.certLevel == null && _zatca!.linked ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined,
+              svg: _zatca!.certLevel == null && _zatca!.linked ? PosSvg.shield : PosSvg.shieldWarn,
               dot: _zatca!.certLevel == null && _zatca!.linked
-                  ? Colors.green.shade600
+                  ? const Color(0xFF22C55E)
                   : switch (_zatca!.certLevel) {
-                      'expired' || 'urgent' => Colors.red.shade600,
-                      _ => Colors.orange,
+                      'expired' || 'urgent' => const Color(0xFFEF4444),
+                      _ => const Color(0xFFF59E0B),
                     },
               onPressed: _zatcaLink,
             ),
-          // تبديل لغة الواجهة داخل الشاشة (يُحفظ على الجهاز)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: LangButton(db: widget.sync.db, compact: true),
-          ),
-          // تبديل الثيم (فاتح / بنفسجي): يُحفظ على الجهاز ويسري فورًا
+          const BarDivider(),
+          // تبديل الثيم ثم اللغة ثم قفل الوردية (بترتيب التصميم)
           ValueListenableBuilder<String>(
             valueListenable: appTheme,
             builder: (_, name, __) => FlatIconButton(
               tooltip: name == 'violet' ? tr('الثيم الفاتح') : tr('الثيم البنفسجي'),
-              icon: name == 'violet' ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              svg: name == 'violet' ? PosSvg.sun : PosSvg.moon,
               onPressed: () => setAppTheme(widget.sync.db, name == 'violet' ? 'light' : 'violet'),
             ),
           ),
-          FlatIconButton(tooltip: tr('إغلاق الوردية'), icon: Icons.lock_outline, onPressed: _closeShift),
-          const SizedBox(width: 4),
+          LangButton(db: widget.sync.db, compact: true),
+          FlatIconButton(tooltip: tr('إغلاق الوردية'), svg: PosSvg.lock, onPressed: _closeShift),
+          const SizedBox(width: 18),
         ],
       ),
       body: Column(children: [
@@ -789,24 +808,23 @@ class _SalesScreenState extends State<SalesScreen> {
           ? Center(child: Text(tr('لا يوجد منيو محفوظ بعد — اتصل بالإنترنت مرة واحدة لتحميله')))
           : DecoratedBox(
               decoration: BoxDecoration(gradient: PosColors.of(context).pageBg),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(children: [
-                  Expanded(
+              child: Column(children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
                     child: LayoutBuilder(builder: (context, c) {
-                      // السلة نحو 29% من العرض (بين 372 و 580) لتظهر أصنافها بخط مريح
-                      final cartW = (c.maxWidth * 0.29).clamp(372.0, 580.0);
+                      // السلة 580 بكسل في 1920 (نحو 31%)، وتضيق حتى 372 على الشاشات الصغيرة
+                      final cartW = (c.maxWidth * 0.31).clamp(372.0, 580.0);
                       return Row(children: [
                         Expanded(child: _menuPanel(menu)),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 20),
                         SizedBox(width: cartW, child: _cartCard(_cartPanel(menu))),
                       ]);
                     }),
                   ),
-                  const SizedBox(height: 10),
-                  _payBar(menu),
-                ]),
-              ),
+                ),
+                _payBar(menu),
+              ]),
             )),
       ]),
     );
@@ -816,20 +834,20 @@ class _SalesScreenState extends State<SalesScreen> {
   bool _compactBar(BuildContext context) => MediaQuery.sizeOf(context).width < 1200;
 
   /// أدوات الشريط الثانوية بترتيب ثابت
-  List<({IconData icon, String art, String label, Color? color, VoidCallback onTap})> _toolActions() => [
+  List<({IconData icon, SvgIconData svg, bool status, String label, Color? color, VoidCallback onTap})> _toolActions() => [
         if (_user.can(Perm.supplyRequest) || _user.can(Perm.supplyReceive))
           (
             icon: Icons.local_shipping_outlined,
-            art: 'truck',
+            svg: PosSvg.truck, status: false,
             label: tr('التوريد من المستودع'),
             color: null,
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SupplyScreen(sync: widget.sync, user: _user))),
           ),
-        (icon: Icons.currency_exchange, art: 'returns', label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
+        (icon: Icons.currency_exchange, svg: PosSvg.cashMove, status: false, label: tr('حركة نقد: إيداع، مصروف نثري، فكة'), color: null, onTap: _cashMove),
         if (_user.can(Perm.cashMove))
           (
             icon: Icons.shopping_basket_outlined,
-            art: 'basket',
+            svg: PosSvg.basket, status: false,
             label: tr('مشتريات نقدية للفرع (بقالة)'),
             color: null,
             onTap: () => Navigator.of(context).push(MaterialPageRoute(
@@ -843,8 +861,8 @@ class _SalesScreenState extends State<SalesScreen> {
                   ),
                 )),
           ),
-        (icon: Icons.contactless_outlined, art: 'nfc', label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade600, onTap: _terminalSetup),
-        (icon: Icons.print_outlined, art: 'printer', label: tr('إعدادات الطابعة'), color: _printer.configured ? Colors.green.shade600 : Colors.orange, onTap: _printerSettings),
+        (icon: Icons.contactless_outlined, svg: PosSvg.terminal, status: true, label: tr('جهاز الشبكة'), color: _terminal == null ? null : const Color(0xFF22C55E), onTap: _terminalSetup),
+        (icon: Icons.print_outlined, svg: PosSvg.printer, status: true, label: tr('إعدادات الطابعة'), color: _printer.configured ? const Color(0xFF22C55E) : const Color(0xFFF59E0B), onTap: _printerSettings),
       ];
 
   /// setState للعرض في sales/sales_view.dart (setState محمي لا يُستدعى من extension)

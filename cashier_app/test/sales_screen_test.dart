@@ -204,7 +204,7 @@ void main() {
   testWidgets('تعليق الطلب باسم العميل ثم استرجاعه كما كان', (tester) async {
     final db = await openSales(tester);
     await tapProduct(tester, 'إسبريسو');
-    await tester.tap(find.widgetWithText(OutlinedButton, 'تعليق'));
+    await tester.tap(find.text('تعليق'));
     await tester.pumpAndSettle();
     await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'أحمد');
     await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('تعليق')));
@@ -213,7 +213,7 @@ void main() {
     expect(db.held.single['label'], 'أحمد');
     expect(db.orders, isEmpty, reason: 'المعلّق ليس بيعًا');
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'المعلّقة'));
+    await tester.tap(find.text('المعلّقة'));
     await tester.pumpAndSettle();
     await tapText(tester, 'أحمد');
     expect(totalShown(tester), '10.00 ر.س');
@@ -225,7 +225,7 @@ void main() {
     await tapProduct(tester, 'إسبريسو');
     expect(find.byTooltip('مسح الطلب'), findsNothing);
     expect(find.byIcon(Icons.delete_sweep_outlined), findsNothing);
-    expect(find.widgetWithText(OutlinedButton, 'تعليق'), findsOneWidget);
+    expect(find.text('تعليق'), findsOneWidget);
   });
 
   testWidgets('حذف وحدة من طلب لم يُدفع يُسجَّل للرقابة: من، ماذا، وإجمالي السلة قبل الحذف؛ والإضافة لا تُسجَّل', (tester) async {
@@ -264,7 +264,7 @@ void main() {
     final db = await openSales(tester);
     await tapProduct(tester, 'إسبريسو');
     await tapProduct(tester, 'إسبريسو');
-    await tester.tap(find.widgetWithText(OutlinedButton, 'خصم'));
+    await tester.tap(find.text('خصم'));
     await tester.pumpAndSettle();
     await tapText(tester, '10%');
     expect(find.text('الخصم 10%'), findsOneWidget);
@@ -280,7 +280,7 @@ void main() {
   testWidgets('كاشير بلا صلاحية الخصم: يلزم رمز المشرف، والرمز الخاطئ لا يمرّ', (tester) async {
     final db = await openSales(tester, user: cashier);
     await tapProduct(tester, 'إسبريسو');
-    await tester.tap(find.widgetWithText(OutlinedButton, 'خصم'));
+    await tester.tap(find.text('خصم'));
     await tester.pumpAndSettle();
     await tapText(tester, '10%');
     expect(find.text('موافقة المشرف'), findsOneWidget);

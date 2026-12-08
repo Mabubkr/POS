@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../core/app_theme.dart';
+import '../core/flat_icon.dart';
 import '../core/i18n.dart';
 import '../data/local_db.dart';
 
@@ -20,23 +20,7 @@ class LangButton extends StatelessWidget {
       appLang.value = next;
     }
     if (compact) {
-      final pc = PosColors.of(context);
-      return Tooltip(
-        message: isEn ? 'العربية' : 'English',
-        child: Material(
-          color: pc.pillOffBg,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13), side: BorderSide(color: pc.pillBorder)),
-          child: InkWell(
-            customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-            onTap: toggle,
-            child: SizedBox(
-              width: 46,
-              height: 46,
-              child: Center(child: Text(isEn ? 'ع' : 'EN', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pc.tileText))),
-            ),
-          ),
-        ),
-      );
+      return FlatIconButton(label: isEn ? 'ع' : 'EN', tooltip: isEn ? 'العربية' : 'English', onPressed: toggle);
     }
     return OutlinedButton.icon(
       icon: const Icon(Icons.language, size: 18),
