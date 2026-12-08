@@ -183,6 +183,8 @@ ThemeData lightTheme() {
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
+    fontFamily: 'Inter',
+    fontFamilyFallback: const ['IBMPlexSansArabic'],
     visualDensity: VisualDensity.comfortable,
     scaffoldBackgroundColor: const Color(0xFFF3F3FA),
     extensions: const [PosColors.light],
@@ -215,6 +217,8 @@ ThemeData violetTheme() {
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
+    fontFamily: 'Inter',
+    fontFamilyFallback: const ['IBMPlexSansArabic'],
     visualDensity: VisualDensity.comfortable,
     scaffoldBackgroundColor: const Color(0xFF130529),
     appBarTheme: const AppBarTheme(
