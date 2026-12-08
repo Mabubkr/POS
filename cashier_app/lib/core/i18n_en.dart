@@ -498,4 +498,8 @@ const enStrings = <String, String>{
   'الجهاز قيد فك الارتباط من لوحة التحكم — لا يمكن فتح وردية جديدة': 'This device is being unlinked from the dashboard — no new shift can be opened',
   'أغلق الوردية المفتوحة على هذا الجهاز': 'Close the open shift on this device',
   'جارٍ رفع {0} عملية للخادم': 'Uploading {0} operations to the server',
+  'الكل': 'All',
+  'تقليل الكمية': 'Decrease quantity',
+  'زيادة الكمية': 'Increase quantity',
+  'لون السيارة': 'Car color',
 };

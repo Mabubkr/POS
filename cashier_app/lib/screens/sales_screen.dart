@@ -10,6 +10,7 @@ import '../models/cart.dart';
 import '../models/cash.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
+import 'lang_button.dart';
 import 'relink.dart';
 import '../printing/escpos.dart';
 import '../printing/receipt.dart';
@@ -46,6 +47,7 @@ class _SalesScreenState extends State<SalesScreen> {
   final cart = Cart();
   String? _categoryId;
   static const _fav = '__fav';
+  static const _all = '__all';
   final _search = TextEditingController();
   List<Map<String, dynamic>> _held = [];
   List<String> _pinned = [];
@@ -227,8 +229,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _held = held;
       _pinned = pinned;
       _top = top;
-      // تبدأ الشاشة بالمفضلة إن وُجدت
-      _categoryId ??= (pinned.isNotEmpty || top.isNotEmpty) ? _fav : null;
+      // تبدأ الشاشة بتبويب «الكل» (يُحسب في لوحة المنيو حين يكون _categoryId فارغًا)
     });
   }
 
@@ -721,9 +722,11 @@ class _SalesScreenState extends State<SalesScreen> {
         ]),
         actions: [
           _SyncBadge(sync: widget.sync),
-          TextButton.icon(
-            icon: const Icon3d('invoice', size: 22),
-            label: Text(tr('الطلبات')),
+          // «الطلبات» أيقونة مثل باقي أدوات الشريط (الاسم في التلميح)
+          IconButton(
+            tooltip: tr('الطلبات'),
+            padding: const EdgeInsets.all(3),
+            icon: const Icon3d('invoice'),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: _user, shift: widget.shift),
             )),
@@ -764,6 +767,11 @@ class _SalesScreenState extends State<SalesScreen> {
                       }),
               onPressed: _zatcaLink,
             ),
+          // تبديل لغة الواجهة داخل الشاشة (يُحفظ على الجهاز)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: LangButton(db: widget.sync.db, compact: true),
+          ),
           // تبديل الثيم (فاتح / بنفسجي): يُحفظ على الجهاز ويسري فورًا
           ValueListenableBuilder<String>(
             valueListenable: appTheme,
@@ -790,10 +798,20 @@ class _SalesScreenState extends State<SalesScreen> {
               decoration: BoxDecoration(gradient: PosColors.of(context).pageBg),
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Row(children: [
-                  Expanded(flex: 3, child: _menuPanel(menu)),
-                  const SizedBox(width: 12),
-                  SizedBox(width: 372, child: _cartCard(_cartPanel(menu))),
+                child: Column(children: [
+                  Expanded(
+                    child: LayoutBuilder(builder: (context, c) {
+                      // السلة نحو 29% من العرض (بين 372 و 580) لتظهر أصنافها بخط مريح
+                      final cartW = (c.maxWidth * 0.29).clamp(372.0, 580.0);
+                      return Row(children: [
+                        Expanded(child: _menuPanel(menu)),
+                        const SizedBox(width: 12),
+                        SizedBox(width: cartW, child: _cartCard(_cartPanel(menu))),
+                      ]);
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  _payBar(menu),
                 ]),
               ),
             )),

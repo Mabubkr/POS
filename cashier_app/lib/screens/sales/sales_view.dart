@@ -12,8 +12,9 @@ extension _SalesView on _SalesScreenState {
 
   Widget _menuPanel(Menu menu) {
     final hasFav = _pinned.isNotEmpty || _top.isNotEmpty;
-    var catId = _categoryId ?? (menu.categories.isEmpty ? null : menu.categories.first.id);
-    if (catId == _SalesScreenState._fav && !hasFav) catId = menu.categories.isEmpty ? null : menu.categories.first.id;
+    // التبويب الافتراضي «الكل»؛ والمفضلة إن اختفت (لا مثبّتة ولا مبيعات) نرجع للكل
+    var catId = _categoryId ?? _SalesScreenState._all;
+    if (catId == _SalesScreenState._fav && !hasFav) catId = _SalesScreenState._all;
     final q = _norm(_search.text.trim());
     final List<Product> products;
     if (q.isNotEmpty) {
@@ -26,6 +27,8 @@ extension _SalesView on _SalesScreenState {
         for (final id in [..._pinned, ..._top])
           if (menu.shown(id) case final p? when seen.add(p.id)) p
       ];
+    } else if (catId == _SalesScreenState._all) {
+      products = menu.gridProducts.toList();
     } else {
       products = menu.gridProducts.where((p) => p.categoryId == catId).toList();
     }
@@ -39,7 +42,7 @@ extension _SalesView on _SalesScreenState {
             selected: selected,
             showCheckmark: false,
             labelPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            labelStyle: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: selected ? pc.pillOnText : pc.pillOffText),
+            labelStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: selected ? pc.pillOnText : pc.pillOffText),
             backgroundColor: pc.pillOffBg,
             selectedColor: pc.pillOnBg,
             side: BorderSide(color: selected ? Colors.transparent : pc.pillBorder),
@@ -49,7 +52,7 @@ extension _SalesView on _SalesScreenState {
         );
     return Column(children: [
       SizedBox(
-        height: 60,
+        height: 64,
         child: ListView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
@@ -79,6 +82,15 @@ extension _SalesView on _SalesScreenState {
               ),
             ),
             const SizedBox(width: 4),
+            pill(
+              avatar: Icon(Icons.grid_view_rounded, size: 18, color: q.isEmpty && catId == _SalesScreenState._all ? pc.pillOnText : pc.pillOffText),
+              label: Text(tr('الكل')),
+              selected: q.isEmpty && catId == _SalesScreenState._all,
+              onTap: () => _update(() {
+                _categoryId = _SalesScreenState._all;
+                _search.clear();
+              }),
+            ),
             if (hasFav)
               pill(
                 // النجمة بلون النص عند التحديد حتى لا تضيع فوق الخلفية الذهبية
@@ -272,13 +284,64 @@ extension _SalesView on _SalesScreenState {
     );
   }
 
-  /// بيانات الدرايف ثرو: رقم السيارة ولونها وجوال العميل (اختيارية)
-  Widget _driveThruFields() {
+  /// زر لون السيارة: دائرة اللون المختار، والضغط يفتح قائمة الألوان (بدل صف ألوان دائم يأخذ مساحة السلة)
+  Widget _carColorButton() {
     final theme = Theme.of(context);
+    final sel = cart.carColor;
+    return PopupMenuButton<String>(
+      tooltip: sel == null ? tr('لون السيارة') : '${tr('لون السيارة')}: ${tr(sel)}',
+      onSelected: (v) => _update(() => cart.carColor = cart.carColor == v ? null : v),
+      itemBuilder: (_) => [
+        for (final e in _carColors.entries)
+          PopupMenuItem(
+            value: e.key,
+            child: Row(children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: e.value,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                ),
+                child: cart.carColor == e.key
+                    ? Icon(Icons.check, size: 16, color: e.value.computeLuminance() > 0.5 ? Colors.black : Colors.white)
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Text(tr(e.key)),
+            ]),
+          ),
+      ],
+      child: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+        ),
+        alignment: Alignment.center,
+        child: sel == null
+            ? Icon(Icons.palette_outlined, color: theme.colorScheme.outline)
+            : Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: _carColors[sel],
+                  shape: BoxShape.circle,
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                ),
+              ),
+      ),
+    );
+  }
+
+  /// بيانات الدرايف ثرو: رقم السيارة وجوال العميل ولونها في صف واحد (اختيارية)
+  Widget _driveThruFields() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
       child: Column(children: [
-        Row(children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
           Expanded(
             child: TextFormField(
               key: ValueKey('plate$_cartGen'),
@@ -308,36 +371,8 @@ extension _SalesView on _SalesScreenState {
               onChanged: (v) => cart.customerPhone = v,
             ),
           ),
-        ]),
-        const SizedBox(height: 6),
-        Wrap(spacing: 6, runSpacing: 4, children: [
-          for (final e in _carColors.entries)
-            Tooltip(
-              message: tr(e.key),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => _update(() => cart.carColor = cart.carColor == e.key ? null : e.key),
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: e.value,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: cart.carColor == e.key ? theme.colorScheme.primary : theme.colorScheme.outlineVariant,
-                      width: cart.carColor == e.key ? 3 : 1,
-                    ),
-                  ),
-                  child: cart.carColor == e.key
-                      ? Icon(Icons.check, size: 16, color: e.value.computeLuminance() > 0.5 ? Colors.black : Colors.white)
-                      : null,
-                ),
-              ),
-            ),
-          if (cart.carColor != null) Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(cart.carColor!, style: theme.textTheme.bodySmall),
-          ),
+          const SizedBox(width: 8),
+          _carColorButton(),
         ]),
       ]),
     );
@@ -378,6 +413,7 @@ extension _SalesView on _SalesScreenState {
         padding: const EdgeInsets.all(8),
         child: SegmentedButton<OrderType>(
           showSelectedIcon: false,
+          style: const ButtonStyle(textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
           segments: [
             for (final t in {...types, cart.type}) ButtonSegment(value: t, label: Text(tr(orderTypeLabels[t]!))),
           ],
@@ -420,28 +456,32 @@ extension _SalesView on _SalesScreenState {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               child: ListTile(
-              dense: true,
-              tileColor: PosColors.of(context).lineBg,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              title: Text(l.label),
-              subtitle: _lineSubtitle(l),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                  icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: () {
+                minVerticalPadding: 6,
+                tileColor: PosColors.of(context).lineBg,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                title: Text(l.label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                subtitle: _lineSubtitle(l),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  _qtyButton(Icons.remove, tr('تقليل الكمية'), () {
                     _logRemoval(l);
                     _update(() {
                       if (--l.quantity == 0) cart.lines.remove(l);
                     });
-                  },
-                ),
-                Text('${l.quantity}'),
-                IconButton(
-                  icon: const Icon(Icons.add_circle_outline),
-                  onPressed: () => _update(() => l.quantity++),
-                ),
-              ]),
-            ),
+                  }),
+                  SizedBox(
+                    width: 36,
+                    child: Text('${l.quantity}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                  ),
+                  _qtyButton(Icons.add, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 72,
+                    child: Text(formatSar(l.lineGross - (cart.promo.byLine[l.id] ?? 0)),
+                        textAlign: TextAlign.end,
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: PosColors.of(context).tilePrice)),
+                  ),
+                ]),
+              ),
             ),
         ]),
       ),
@@ -474,17 +514,6 @@ extension _SalesView on _SalesScreenState {
             ),
             child: _totalRow(tr('الإجمالي'), cart.total, bold: true, color: PosColors.of(context).totalText),
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.percent),
-              label: Text(cart.hasManualDiscount ? tr('تعديل الخصم') : tr('خصم')),
-              onPressed: cart.isEmpty || cart.grossAfterPromo <= 0 ? null : _discount,
-            ),
-          ),
-          const SizedBox(height: 8),
-          _payButtons(menu),
         ]),
       ),
     ]);
@@ -497,61 +526,95 @@ extension _SalesView on _SalesScreenState {
     'OTHER': Icons.card_giftcard,
   };
 
-  /// أزرار الدفع: الطرق المفعّلة (ضغطة = الإجمالي كاملًا) + تقسيم الدفع
-  Widget _payButtons(Menu menu) {
+  /// زر كمية (+/−) بمساحة لمس 44 بكسل
+  Widget _qtyButton(IconData icon, String tip, VoidCallback onTap) => IconButton(
+        tooltip: tip,
+        icon: Icon(icon, size: 24),
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: PosColors.of(context).panelBorder)),
+        ),
+        onPressed: onTap,
+      );
+
+  /// شريط الدفع السفلي بعرض الشاشة: طرق الدفع المفعّلة (ضغطة = الإجمالي كاملًا) + تقسيم الدفع + الخصم
+  Widget _payBar(Menu menu) {
     final off = cart.isEmpty;
+    final pc = PosColors.of(context);
     // أونلاين يظهر فقط لطلب مزود توصيل (المبلغ يُحصَّل عبر التطبيق)
     final shown = menu.tenders.where((t) => t.kind != 'ONLINE').toList();
     final online = menu.tenders.where((t) => t.kind == 'ONLINE').firstOrNull;
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
     Widget btn(Tender t, {bool primary = false, String? label}) {
-      final child = FittedBox(child: Text(label ?? t.label));
-      final icon = Icon(_tenderIcons[t.kind] ?? Icons.payment, size: 20);
+      final text = label ?? t.label;
+      final icon = Icon(_tenderIcons[t.kind] ?? Icons.payment, size: primary ? 30 : 26);
       final onPressed = off ? null : () => _payWith(t, menu);
-      final pc = PosColors.of(context);
-      final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
-      return primary
-          ? FilledButton.icon(
-              icon: icon,
-              label: child,
-              onPressed: onPressed,
-              // الذهبي لزر الدفع الأساسي في الثيم البنفسجي؛ الفاتح يبقى بلون الثيم
-              style: FilledButton.styleFrom(shape: shape, backgroundColor: pc.payBg, foregroundColor: pc.payText),
-            )
-          : FilledButton.tonalIcon(icon: icon, label: child, onPressed: onPressed, style: FilledButton.styleFrom(shape: shape));
+      if (primary) {
+        // الأساسي (الأول) يحمل المبلغ ليُرى قبل الضغط، وهو الأعرض
+        return FilledButton.icon(
+          icon: icon,
+          label: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(text, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+              const SizedBox(width: 18),
+              Text(formatSar(cart.total), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+            ]),
+          ),
+          onPressed: onPressed,
+          // الذهبي لزر الدفع الأساسي في الثيم البنفسجي؛ الفاتح يبقى بلون الثيم
+          style: FilledButton.styleFrom(shape: shape, backgroundColor: pc.payBg, foregroundColor: pc.payText),
+        );
+      }
+      return FilledButton.tonalIcon(
+        icon: icon,
+        label: FittedBox(fit: BoxFit.scaleDown, child: Text(text, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(shape: shape),
+      );
     }
-    final buttons = <Widget>[
-      if (cart.provider != null && online != null) btn(online, primary: true, label: tr('عبر {0}', [cart.provider!.name])),
-      for (final (i, t) in shown.indexed) btn(t, primary: i == 0 && cart.provider == null),
-      OutlinedButton.icon(
-        icon: const Icon(Icons.call_split, size: 20),
-        label: FittedBox(child: Text(tr('تقسيم الدفع'))),
-        onPressed: off ? null : () => _split(menu),
+    final buttons = <(Widget, int)>[
+      if (cart.provider != null && online != null) (btn(online, primary: true, label: tr('عبر {0}', [cart.provider!.name])), 5),
+      for (final (i, t) in shown.indexed) (btn(t, primary: i == 0 && cart.provider == null), i == 0 && cart.provider == null ? 5 : 3),
+      (
+        OutlinedButton.icon(
+          icon: const Icon(Icons.call_split, size: 26),
+          label: FittedBox(fit: BoxFit.scaleDown, child: Text(tr('تقسيم الدفع'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
+          onPressed: off ? null : () => _split(menu),
+          style: OutlinedButton.styleFrom(shape: shape),
+        ),
+        3
+      ),
+      (
+        OutlinedButton.icon(
+          icon: const Icon(Icons.percent, size: 22),
+          label: FittedBox(fit: BoxFit.scaleDown, child: Text(cart.hasManualDiscount ? tr('تعديل الخصم') : tr('خصم'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+          onPressed: cart.isEmpty || cart.grossAfterPromo <= 0 ? null : _discount,
+          style: OutlinedButton.styleFrom(shape: shape),
+        ),
+        2
       ),
     ];
-    // صفوف من زرّين أو ثلاثة حسب العدد
-    final perRow = buttons.length <= 4 ? 2 : 3;
-    return Column(children: [
-      for (var r = 0; r < buttons.length; r += perRow)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Row(children: [
-            for (var k = r; k < r + perRow; k++) ...[
-              if (k > r) const SizedBox(width: 6),
-              Expanded(child: k < buttons.length ? SizedBox(height: 44, child: buttons[k]) : const SizedBox()),
-            ],
-          ]),
-        ),
-    ]);
+    return SizedBox(
+      height: 76,
+      child: Row(children: [
+        for (final (k, (w, flex)) in buttons.indexed) ...[
+          if (k > 0) const SizedBox(width: 10),
+          Expanded(flex: flex, child: SizedBox.expand(child: w)),
+        ],
+      ]),
+    );
   }
 
   /// سعر الوحدة، وتحته اسم العرض المطبّق على السطر وقيمة خصمه
   Widget _lineSubtitle(CartLine l) {
     final d = cart.promo.byLine[l.id] ?? 0;
-    if (d <= 0) return Text(formatSar(l.unitGross));
+    if (d <= 0) return Text(formatSar(l.unitGross), style: const TextStyle(fontSize: 15));
     final names = (cart.promo.namesByLine[l.id] ?? const <String>[]).join(isEn ? ', ' : '، ');
     final green = Colors.green.shade700;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(formatSar(l.unitGross)),
+      Text(formatSar(l.unitGross), style: const TextStyle(fontSize: 15)),
       Row(children: [
         Icon(Icons.local_offer, size: 13, color: green),
         const SizedBox(width: 4),
@@ -562,8 +625,8 @@ extension _SalesView on _SalesScreenState {
 
   Widget _totalRow(String label, int amount, {bool bold = false, Color? color}) {
     final style = bold
-        ? TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)
-        : (color != null ? TextStyle(color: color) : null);
+        ? TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: color)
+        : TextStyle(fontSize: 17, color: color);
     return Row(children: [
       Text(label, style: style),
       const Spacer(),
@@ -578,18 +641,28 @@ class _SyncBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // أيقونة واي فاي بدل كلمة «متصل»: خضراء متصل، زرقاء مزامنة، برتقالية بلا إنترنت (الحالة في التلميح)
     final (icon, label, color) = switch (sync.state) {
-      SyncState.online => (Icons.cloud_done, tr('متصل'), Colors.green),
+      SyncState.online => (Icons.wifi, tr('متصل'), Colors.green),
       SyncState.syncing => (Icons.sync, tr('مزامنة…'), Colors.blue),
-      SyncState.offline => (Icons.cloud_off, tr('بدون إنترنت'), Colors.orange),
+      SyncState.offline => (Icons.wifi_off, tr('بدون إنترنت'), Colors.orange),
     };
     final skew = sync.clockSkew;
+    final tip = sync.pending > 0 ? tr('{0} · {1} معلّق', [label, sync.pending]) : label;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(children: [
-        Icon(icon, color: color),
-        const SizedBox(width: 4),
-        Text(sync.pending > 0 ? tr('{0} · {1} معلّق', [label, sync.pending]) : label),
+        Tooltip(
+          message: tip,
+          child: Semantics(
+            label: tip,
+            child: Badge(
+              isLabelVisible: sync.pending > 0,
+              label: Text('${sync.pending}'),
+              child: Icon(icon, color: color, size: 28),
+            ),
+          ),
+        ),
         // ساعة الجهاز خاطئة: مبيعات الوردية قد تُحسب ليوم آخر وتظهر الفاتورة بوقت خاطئ
         if (sync.clockWrong && skew != null) ...[
           const SizedBox(width: 8),
