@@ -11,6 +11,7 @@ import '../models/cash.dart';
 import '../models/menu.dart';
 import '../sync/sync_service.dart';
 import 'lang_button.dart';
+import '../core/flat_icon.dart';
 import 'relink.dart';
 import '../printing/escpos.dart';
 import '../printing/receipt.dart';
@@ -23,7 +24,6 @@ import 'petty_purchase_screen.dart';
 import 'shift_summary.dart';
 import 'zatca_link_dialog.dart';
 import '../core/i18n.dart';
-import '../core/icon3d.dart';
 import '../core/app_theme.dart';
 
 part 'sales/sales_view.dart';
@@ -723,10 +723,9 @@ class _SalesScreenState extends State<SalesScreen> {
         actions: [
           _SyncBadge(sync: widget.sync),
           // «الطلبات» أيقونة مثل باقي أدوات الشريط (الاسم في التلميح)
-          IconButton(
+          FlatIconButton(
             tooltip: tr('الطلبات'),
-            padding: const EdgeInsets.all(3),
-            icon: const Icon3d('invoice'),
+            icon: Icons.receipt_long_outlined,
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OrdersScreen(sync: widget.sync, user: _user, shift: widget.shift),
             )),
@@ -745,26 +744,24 @@ class _SalesScreenState extends State<SalesScreen> {
               onSelected: (fn) => fn(),
               itemBuilder: (_) => [
                 for (final a in _toolActions())
-                  PopupMenuItem(value: a.onTap, child: ListTile(leading: Icon3d(a.art, size: 22, dot: a.color), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
+                  PopupMenuItem(value: a.onTap, child: ListTile(leading: Icon(a.icon), title: Text(a.label), dense: true, contentPadding: EdgeInsets.zero)),
               ],
             )
           else
             for (final a in _toolActions())
-              IconButton(tooltip: a.label, padding: const EdgeInsets.all(3), icon: Icon3d(a.art, dot: a.color), onPressed: a.onTap),
+              FlatIconButton(tooltip: a.label, icon: a.icon, dot: a.color, onPressed: a.onTap),
           if (_zatca?.enabled == true)
-            IconButton(
+            FlatIconButton(
               tooltip: _zatca!.certLevel != null
                   ? tr('شهادة الهيئة تحتاج تجديدًا — اضغط لإعادة الربط')
                   : _zatca!.linked ? tr('الجهاز مربوط بالهيئة') : tr('ربط الجهاز بالهيئة (فاتورة)'),
-              icon: _zatca!.certLevel == null && _zatca!.linked
-                  ? const Icon3d('verified')
-                  : Icon(
-                      _zatca!.certLevel != null ? Icons.gpp_maybe : Icons.shield_outlined,
-                      color: switch (_zatca!.certLevel) {
-                        'expired' || 'urgent' => Colors.red.shade700,
-                        'soon' => Colors.orange,
-                        _ => Colors.orange,
-                      }),
+              icon: _zatca!.certLevel == null && _zatca!.linked ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined,
+              dot: _zatca!.certLevel == null && _zatca!.linked
+                  ? Colors.green.shade600
+                  : switch (_zatca!.certLevel) {
+                      'expired' || 'urgent' => Colors.red.shade600,
+                      _ => Colors.orange,
+                    },
               onPressed: _zatcaLink,
             ),
           // تبديل لغة الواجهة داخل الشاشة (يُحفظ على الجهاز)
@@ -775,18 +772,14 @@ class _SalesScreenState extends State<SalesScreen> {
           // تبديل الثيم (فاتح / بنفسجي): يُحفظ على الجهاز ويسري فورًا
           ValueListenableBuilder<String>(
             valueListenable: appTheme,
-            builder: (_, name, __) => IconButton(
+            builder: (_, name, __) => FlatIconButton(
               tooltip: name == 'violet' ? tr('الثيم الفاتح') : tr('الثيم البنفسجي'),
-              icon: Icon(name == 'violet' ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+              icon: name == 'violet' ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
               onPressed: () => setAppTheme(widget.sync.db, name == 'violet' ? 'light' : 'violet'),
             ),
           ),
-          IconButton(
-            tooltip: tr('إغلاق الوردية'),
-            padding: const EdgeInsets.all(3),
-            icon: const Icon3d('dayclose'),
-            onPressed: _closeShift,
-          ),
+          FlatIconButton(tooltip: tr('إغلاق الوردية'), icon: Icons.lock_outline, onPressed: _closeShift),
+          const SizedBox(width: 4),
         ],
       ),
       body: Column(children: [
@@ -850,8 +843,8 @@ class _SalesScreenState extends State<SalesScreen> {
                   ),
                 )),
           ),
-        (icon: Icons.contactless, art: 'nfc', label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade700, onTap: _terminalSetup),
-        (icon: Icons.print, art: 'printer', label: tr('إعدادات الطابعة'), color: _printer.configured ? null : Colors.orange, onTap: _printerSettings),
+        (icon: Icons.contactless_outlined, art: 'nfc', label: tr('جهاز الشبكة'), color: _terminal == null ? null : Colors.green.shade600, onTap: _terminalSetup),
+        (icon: Icons.print_outlined, art: 'printer', label: tr('إعدادات الطابعة'), color: _printer.configured ? Colors.green.shade600 : Colors.orange, onTap: _printerSettings),
       ];
 
   /// setState للعرض في sales/sales_view.dart (setState محمي لا يُستدعى من extension)

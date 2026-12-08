@@ -49,7 +49,7 @@ void main() {
       await openWithTheme(tester, theme);
       expect(theme.extension<PosColors>(), isNotNull);
       await tapProduct(tester, 'إسبريسو');
-      expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
+      expect(find.byIcon(Icons.remove), findsOneWidget);
       expect(find.text('الإجمالي'), findsOneWidget);
     });
   }

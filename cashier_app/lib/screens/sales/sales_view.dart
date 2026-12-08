@@ -462,7 +462,7 @@ extension _SalesView on _SalesScreenState {
                 title: Text(l.label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
                 subtitle: _lineSubtitle(l),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  _qtyButton(Icons.remove_circle_outline, tr('تقليل الكمية'), () {
+                  _qtyButton(Icons.remove, tr('تقليل الكمية'), () {
                     _logRemoval(l);
                     _update(() {
                       if (--l.quantity == 0) cart.lines.remove(l);
@@ -472,7 +472,7 @@ extension _SalesView on _SalesScreenState {
                     width: 36,
                     child: Text('${l.quantity}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                   ),
-                  _qtyButton(Icons.add_circle_outline, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
+                  _qtyButton(Icons.add, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
                   const SizedBox(width: 10),
                   SizedBox(
                     width: 72,
@@ -520,8 +520,8 @@ extension _SalesView on _SalesScreenState {
   }
 
   static const _tenderIcons = {
-    'CASH': Icons.payments,
-    'CARD': Icons.credit_card,
+    'CASH': Icons.payments_outlined,
+    'CARD': Icons.credit_card_outlined,
     'ONLINE': Icons.phone_iphone,
     'OTHER': Icons.card_giftcard,
   };
@@ -548,7 +548,16 @@ extension _SalesView on _SalesScreenState {
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
     Widget btn(Tender t, {bool primary = false, String? label}) {
       final text = label ?? t.label;
-      final icon = Icon(_tenderIcons[t.kind] ?? Icons.payment, size: primary ? 30 : 26);
+      final isMada = t.label.contains('مدى') || t.label.toLowerCase().contains('mada');
+      final icon = Icon(isMada ? Icons.contactless_outlined : (_tenderIcons[t.kind] ?? Icons.payment), size: primary ? 30 : 26);
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      // مدى: تعبئة بنفسجية واضحة في الوضعين؛ بقية الطرق: حدود قوية بلا تعبئة باهتة
+      final tenderStyle = isMada
+          ? FilledButton.styleFrom(shape: shape, backgroundColor: dark ? const Color(0xFF3A2A8A) : const Color(0xFF2D1B78), foregroundColor: const Color(0xFFF4F1FF))
+          : FilledButton.styleFrom(
+              shape: shape.copyWith(side: BorderSide(color: pc.panelBorder, width: 1.5)),
+              backgroundColor: dark ? const Color(0x1AFFFFFF) : Colors.white,
+              foregroundColor: pc.tileText);
       final onPressed = off ? null : () => _payWith(t, menu);
       if (primary) {
         // الأساسي (الأول) يحمل المبلغ ليُرى قبل الضغط، وهو الأعرض
@@ -567,11 +576,11 @@ extension _SalesView on _SalesScreenState {
           style: FilledButton.styleFrom(shape: shape, backgroundColor: pc.payBg, foregroundColor: pc.payText),
         );
       }
-      return FilledButton.tonalIcon(
+      return FilledButton.icon(
         icon: icon,
         label: FittedBox(fit: BoxFit.scaleDown, child: Text(text, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
         onPressed: onPressed,
-        style: FilledButton.styleFrom(shape: shape),
+        style: tenderStyle,
       );
     }
     final buttons = <(Widget, int)>[

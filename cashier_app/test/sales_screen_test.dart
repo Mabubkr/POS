@@ -238,9 +238,9 @@ void main() {
     await tapProduct(tester, 'إسبريسو'); // الكمية 2
     expect(logs(), isEmpty, reason: 'الإضافة ليست حذفًا');
 
-    await tester.tap(find.byIcon(Icons.remove_circle_outline)); // 2 → 1
+    await tester.tap(find.byIcon(Icons.remove)); // 2 → 1
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.remove_circle_outline)); // 1 → اختفى السطر
+    await tester.tap(find.byIcon(Icons.remove)); // 1 → اختفى السطر
     await tester.pumpAndSettle();
     expect(totalShown(tester), '0.00 ر.س');
 
