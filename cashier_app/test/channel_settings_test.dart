@@ -37,7 +37,7 @@ void main() {
     await tapText(tester, 'نقدًا');
     expect(db.orders, isEmpty);
     expect(find.text('رقم السيارة مطلوب في الدرايف ثرو'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextFormField, 'رقم السيارة *'), 'أ ب ح 1234');
+    await tester.enterText(find.widgetWithText(TextFormField, 'مطلوب'), 'أ ب ح 1234');
     await tester.pump();
     await tapText(tester, 'نقدًا');
     expect(onlyOrder(db)['carPlate'], 'أ ب ح 1234');

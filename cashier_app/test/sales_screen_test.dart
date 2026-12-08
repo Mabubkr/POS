@@ -309,7 +309,7 @@ void main() {
 
   testWidgets('نافذة ضيقة (آيباد): الأدوات الثانوية في «المزيد» ولا يُفقد منها شيء', (tester) async {
     await openSales(tester, size: const Size(1050, 800));
-    expect(find.textContaining('فرع العليا · '), findsOneWidget, reason: 'اسم الفرع في الشريط');
+    expect(find.textContaining('فرع العليا • '), findsOneWidget, reason: 'اسم الفرع في الشريط');
     expect(find.byTooltip('جهاز الشبكة'), findsNothing);
     expect(find.byTooltip('إغلاق الوردية'), findsOneWidget);
     await tester.tap(find.byTooltip('المزيد'));
