@@ -2,8 +2,20 @@ import { BadRequestException } from '@nestjs/common';
 import { MovementType, Prisma } from '@prisma/client';
 import { Applied, Level, adjustTo, issueAtAverage, issueAtCost, receive } from './costing';
 import { Fx } from './fx';
+import { businessDateOf } from '../org/business-day';
+import { branchCutoffs } from '../org/cutoff';
+import type { PrismaService } from '../prisma/prisma.service';
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * تاريخ يوم العمل لقيد يحدث الآن (أو في وقت معيّن)، ببداية يوم الفرع ومنطقته من الإعدادات.
+ * قيود الدفتر تُؤرَّخ بيوم العمل (منتصف ليل UTC) مثل المستندات، فيطابق ميزانُ المراجعة تقاريرَ المبيعات وإقفالَ اليوم.
+ */
+export async function businessDay(tx: Tx, companyId: string, branchId: string | null | undefined, at: Date = new Date()) {
+  const c = await branchCutoffs(tx as unknown as PrismaService, companyId);
+  return branchId ? businessDateOf(at, c.of(branchId), c.tz(branchId)) : businessDateOf(at, c.company);
+}
 
 /** دليل الحسابات المستخدم في قيود المخزون والمشتريات */
 export const ACCOUNTS: Record<string, string> = {

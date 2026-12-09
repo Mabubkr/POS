@@ -1,5 +1,6 @@
 Title: [المخزون/المحاسبة] ميزان المراجعة يقرّب كل حساب وحده فقد يُظهر قيدًا متوازنًا «غير متوازن»
 Severity: Low (latent: does not happen with current data)
+Status: **Fixed** on branch `test/trial-balance-scrum-6` (PR #5): `trialBalance()` now totals the exact sums and rounds once. `journal()` was left unchanged on purpose: making it throw on a fraction could block order posting in production.
 Found by: testing agents run on SCRUM-6 (`backend/test/trial-balance.test.ts`, case B3)
 
 Steps to reproduce:

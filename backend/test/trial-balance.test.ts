@@ -9,6 +9,8 @@ import { randomUUID } from 'crypto';
 import { bearer, cleanup, client, Ctx, Fixture, paidOrder, seed, shift, startApp } from './helpers';
 import { signJwt } from '../src/auth/crypto';
 import { StockService } from '../src/inventory/stock.service';
+import { businessDay as ledgerDay } from '../src/inventory/ledger';
+import { forgetCutoffs } from '../src/org/cutoff';
 
 type Line = { account: string; debit?: string; credit?: string; branchId?: string | null };
 
@@ -80,9 +82,8 @@ describe('ميزان المراجعة', () => {
     assert.equal(b1.rows.some((x: { account: string }) => x.account === '2100'), false);
   });
 
-  // B3 حالة كامنة لا حية: journal() يكتب هللات صحيحة اليوم (لا كسور في 912 ألف سطر محليًا)، لكن لا شيء يفرض ذلك،
-  // والتقرير يقرّب كل حساب وحده فيظهر قيد متوازن «غير متوازن». تُفعّل بعد الإصلاح: docs/bugs/2026-12-09-trial-balance-rounding.md
-  it('B3: قيد متوازن بكسور الهللة يبقى متوازنًا في الإجمالي', { todo: 'ينتظر إصلاح التقريب في trialBalance' }, async () => {
+  // B3: الإجماليات من المجاميع الدقيقة، لا من الحسابات بعد تقريب كل منها (docs/bugs/2026-12-09-trial-balance-rounding.md)
+  it('B3: قيد متوازن بكسور الهللة يبقى متوازنًا في الإجمالي', async () => {
     const r = (await tb('from=2025-11-01&to=2025-11-30')).j;
     assert.equal(r.totalDebit, r.totalCredit, `مدين ${r.totalDebit} ≠ دائن ${r.totalCredit}: ${JSON.stringify(r.rows)}`);
   });
@@ -168,7 +169,7 @@ describe('ميزان المراجعة ويوم العمل', () => {
     await c.close();
   });
 
-  it('B8: تكلفة طلب 3:30 ص تظهر في يوم عمله لا في اليوم التقويمي', { todo: 'docs/bugs/2026-12-09-trial-balance-business-day.md' }, async () => {
+  it('B8: تكلفة طلب 3:30 ص تظهر في يوم عمله لا في اليوم التقويمي', async () => {
     // الافتراض: الخادم يضع الطلب في يوم العمل السابق (كما تراه تقارير المبيعات)
     const o = await c.prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { businessDate: true } });
     assert.equal(day(o.businessDate!), businessDay);
@@ -178,5 +179,16 @@ describe('ميزان المراجعة ويوم العمل', () => {
     };
     assert.equal(await cogs(businessDay), 100, `تكلفة الطلب ليست في يوم عمله ${businessDay}`);
     assert.equal(await cogs(calendarDay), 0, `تكلفة الطلب ظهرت في اليوم التقويمي ${calendarDay}`);
+  });
+
+  it('B9: قيود التوريد والاستلام تُؤرَّخ بيوم عمل الفرع، وإعداد الفرع يغلب إعداد المنشأة', async () => {
+    // 03:30 ص بالرياض: بإعداد المنشأة (4:00 ص) يتبع اليوم السابق
+    assert.equal(day(await ledgerDay(c.prisma, f.companyId, f.branchId, new Date(at))), businessDay);
+    // فرع يبدأ يومه منتصف الليل: الوقت نفسه يتبع اليوم التقويمي
+    await c.prisma.branch.update({ where: { id: f.branch2Id }, data: { dayCutoffMinutes: 0 } });
+    forgetCutoffs(f.companyId);
+    assert.equal(day(await ledgerDay(c.prisma, f.companyId, f.branch2Id, new Date(at))), calendarDay);
+    // تاريخ عمود DATE (منتصف ليل UTC) كبقية المستندات
+    assert.equal((await ledgerDay(c.prisma, f.companyId, f.branchId, new Date(at))).toISOString().slice(10), 'T00:00:00.000Z');
   });
 });
