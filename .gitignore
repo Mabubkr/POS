@@ -44,3 +44,6 @@ dashboard/.next-qa
 backend/scripts/load-supply-*.json
 
 db-copy/
+
+# Playwright test MCP server (testing agents): page snapshots
+.playwright-mcp/

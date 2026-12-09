@@ -53,4 +53,5 @@ These were added by the team. Re-append them after running `playwright init-agen
 - If the app now behaves differently from what the test expects, the test is probably right and the app is wrong. Mark it `test.fixme()` with a comment that says what the test expected and what the app did. Then list it under "Suspected app bugs" in your final reply so the `bug-reporter` agent can file it.
 - Never edit files outside `dashboard/e2e/`. Never edit app code in `dashboard/app`, `dashboard/components`, `dashboard/lib`, or `backend/src`.
 - Reuse `login`, `pick`, `expectOption`, `account` and `db` from `dashboard/e2e/helpers.ts`. Prefer `getByRole` and `getByLabel` with the Arabic text the user sees.
+- Common POS causes, check first: a typed space where the page has a non-breaking space before «ر.س» (use `\s`); an amount copied from an earlier demo run (demo data changes every run: match the shape, not the number).
 - End with a table: test, cause (locator / timing / data / app bug), what you changed.
