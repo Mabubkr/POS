@@ -1,6 +1,6 @@
 Title: [المخزون/المحاسبة] تكلفة طلبات ما بعد منتصف الليل تُقيَّد في اليوم التقويمي لا في يوم العمل
 Severity: Medium (accounting period mismatch: last-night cost of sales lands in the next day, and at month end in the next month)
-Status: **Fixed** on branch `test/trial-balance-scrum-6` (PR #5). New entries are dated by business day. Existing rows are not changed; see "Existing rows" below.
+Status: **Fixed** on branch `test/trial-balance-scrum-6` (PR #5). New entries are dated by business day. Existing rows are corrected by migration `20261209120000_journal_business_day` (no live data yet, so safe; locally 140,669 entries corrected, entry count and ledger balance unchanged).
 Found by: testing agents run on SCRUM-6 (`backend/test/trial-balance.test.ts`, case B8)
 
 Steps to reproduce:
