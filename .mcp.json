@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "playwright-test": {
+      "command": "node",
+      "args": [
+        "dashboard/node_modules/@playwright/test/cli.js",
+        "run-test-mcp-server",
+        "-c",
+        "dashboard/playwright.config.ts"
+      ]
+    }
+  }
+}

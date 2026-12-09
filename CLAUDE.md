@@ -33,5 +33,12 @@ Offline-first cashier. The cloud is the source of truth for menu and reports. UI
 - Do not touch `QA-tests/results`, test data prefixed `QA-`, or `.env`.
 
 ## Open items
-- SCRUM-6: single-branch trial balance shows "unbalanced" while totals balance.
+- Open bugs: `docs/bugs/` (files with `Status: Open`).
 - Render DB upgrade check planned for 8 December.
+
+## Testing agents
+- Run the whole pipeline with `/test-feature <feature | /route | docs/bugs/<file> | current change>`. Bugs are tracked in `docs/bugs/` (no external tracker).
+- Agents in `.claude/agents/`: `test-analyst` (plan to `specs/`), `test-writer` (backend + cashier tests), `playwright-test-planner` / `-generator` / `-healer` (dashboard e2e, MCP server in `.mcp.json`), `test-reviewer` (read-only gate), `bug-reporter`.
+- Agents that write tests never edit app code. A test that shows a real bug keeps its expectation, is marked `{ todo: 'docs/bugs/<file>.md' }` (runs and shows the failure, does not break CI), and goes to `bug-reporter`. The fix removes `todo`.
+- Never change an expected value to make a test pass. Healer changes to expectations and any `test.fixme()` need human approval in the PR.
+- The three `playwright-test-*` files come from `npx playwright init-agents --loop=claude -c dashboard/playwright.config.ts` (run from repo root with the dashboard Playwright). After regenerating, re-append their "POS project rules" section and restore `.mcp.json` to use `dashboard/node_modules/@playwright/test/cli.js`.
