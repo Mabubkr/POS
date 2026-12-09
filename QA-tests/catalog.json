@@ -24,11 +24,8 @@
       "mcpServer": null
     },
     "jira": {
-      "enabled": true,
-      "mcpServer": "Atlassian_MCP",
-      "project": "SCRUM",
-      "epic": "SCRUM-5",
-      "cloud": "poskayan.atlassian.net"
+      "enabled": false,
+      "mcpServer": null
     },
     "azureDevOps": {
       "enabled": false,
