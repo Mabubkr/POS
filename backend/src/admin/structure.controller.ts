@@ -1,5 +1,6 @@
 import {
   ForbiddenException, BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Transform } from 'class-transformer';
 import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min, MinLength } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
@@ -8,9 +9,12 @@ import { dupCode } from './org.controller';
 const CODE = /^[A-Za-z0-9][A-Za-z0-9-]{0,19}$/;
 const CODE_MSG = 'الكود حروف إنجليزية وأرقام وشرطة، حتى 20 خانة';
 
+/** الاسم يُقصّ قبل التحقق: مسافات فقط = فارغ فيُرفض (لا يُحفظ اسم فارغ) */
+const trimmed = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
+
 class RegionDto {
   @Matches(CODE, { message: CODE_MSG }) code: string;
-  @IsString() @MinLength(1) name: string;
+  @trimmed() @IsString() @MinLength(1) name: string;
   @IsOptional() @IsString() nameEn?: string;
   @IsOptional() @IsUUID() parentId?: string | null;
   /** مستوى العقدة لتجميع المبيعات: منطقة / مدينة / حي */
@@ -21,7 +25,7 @@ class RegionDto {
 
 class FranchiseeDto {
   @Matches(CODE, { message: CODE_MSG }) code: string;
-  @IsString() @MinLength(1) name: string;
+  @trimmed() @IsString() @MinLength(1) name: string;
   @IsOptional() @IsString() nameEn?: string;
   @IsOptional() @Matches(/^3\d{13}3$/, { message: 'الرقم الضريبي 15 رقمًا يبدأ وينتهي بـ 3' }) vatNumber?: string;
   @IsOptional() @IsString() crNumber?: string;
