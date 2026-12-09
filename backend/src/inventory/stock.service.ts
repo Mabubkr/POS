@@ -353,7 +353,7 @@ export class StockService {
     const hasReversal = consumed.some((m) => m.type === 'SALE_REVERSAL');
 
     if (order.status === 'PAID' && !hasSale) await this.consume(order);
-    if (order.status === 'VOIDED' && hasSale && !hasReversal) await this.reverse(order.id, order.companyId, order.branchId, consumed);
+    if (order.status === 'VOIDED' && hasSale && !hasReversal) await this.reverse(order.id, order.companyId, order.branchId, consumed, order.businessDate);
     if (order.status === 'REFUNDED' && order.restock && order.refundOfId && !hasReversal) await this.restock(order);
   }
 
@@ -439,7 +439,7 @@ export class StockService {
   }
 
   private async consume(order: {
-    id: string; companyId: string; branchId: string; createdAt: Date; orderNumber: number; type: OrderType; deliveryProviderId: string | null;
+    id: string; companyId: string; branchId: string; createdAt: Date; businessDate: Date; orderNumber: number; type: OrderType; deliveryProviderId: string | null;
     items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[];
   }) {
     const { need, groups } = await this.needFor(order.items, { companyId: order.companyId, type: order.type, providerId: order.deliveryProviderId });
@@ -461,13 +461,14 @@ export class StockService {
         jl.push({ account: '5100', amount: -p.counterpart, branchId: order.branchId });
       }
       await journal(tx, {
-        companyId: order.companyId, branchId: order.branchId, date: order.createdAt, refType: 'ORDER', refId: order.id,
+        // يوم عمل الطلب (لا وقت إنشائه): تكلفة طلب 3:30 ص تتبع يوم المبيعات نفسه في التقارير
+        companyId: order.companyId, branchId: order.branchId, date: order.businessDate, refType: 'ORDER', refId: order.id,
         memo: `تكلفة مبيعات الطلب ${order.orderNumber}`, lines: jl,
       });
     }, TX);
   }
 
-  private async reverse(orderId: string, companyId: string, branchId: string, consumed: { itemId: string; quantity: Prisma.Decimal; value: Prisma.Decimal; type: string }[]) {
+  private async reverse(orderId: string, companyId: string, branchId: string, consumed: { itemId: string; quantity: Prisma.Decimal; value: Prisma.Decimal; type: string }[], businessDate: Date) {
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order:' + orderId}))`;
       if (await tx.stockMovement.count({ where: { refType: 'ORDER', refId: orderId, type: 'SALE_REVERSAL' } })) return;
@@ -484,7 +485,8 @@ export class StockService {
         jl.push({ account: '5400', amount: p.variance, branchId });
         jl.push({ account: '5100', amount: -amount, branchId });
       }
-      await journal(tx, { companyId, branchId, date: new Date(), refType: 'ORDER', refId: orderId, memo: 'إلغاء طلب: إعادة المكونات', lines: jl });
+      // يوم عمل الطلب الملغى: تكلفته وعكسها في اليوم نفسه، كما يُستبعد الطلب من مبيعات يومه
+      await journal(tx, { companyId, branchId, date: businessDate, refType: 'ORDER', refId: orderId, memo: 'إلغاء طلب: إعادة المكونات', lines: jl });
     }, TX);
   }
 
@@ -493,7 +495,7 @@ export class StockService {
    * بنفس تكلفة خصمها في الطلب الأصلي، فتنخفض تكلفة المبيعات بقدرها.
    */
   private async restock(order: {
-    id: string; companyId: string; branchId: string; orderNumber: number; refundOfId: string | null;
+    id: string; companyId: string; branchId: string; businessDate: Date; orderNumber: number; refundOfId: string | null;
     items: { productId: string; quantity: number; modifiers?: Prisma.JsonValue | null }[];
   }) {
     // بلا تكلفة القناة: الاستيكر والكيس استُهلكا ولا يعودان للمخزون مع المنتج المرتجع
@@ -527,7 +529,8 @@ export class StockService {
         jl.push({ account: '5400', amount: p.variance, branchId: order.branchId });
         jl.push({ account: '5100', amount: -amount, branchId: order.branchId });
       }
-      await journal(tx, { companyId: order.companyId, branchId: order.branchId, date: new Date(), refType: 'ORDER', refId: order.id, memo: `مرتجع الطلب ${order.orderNumber}: إعادة للمخزون`, lines: jl });
+      // يوم عمل المرتجع نفسه (يوم ظهوره في تقارير المبيعات)
+      await journal(tx, { companyId: order.companyId, branchId: order.branchId, date: order.businessDate, refType: 'ORDER', refId: order.id, memo: `مرتجع الطلب ${order.orderNumber}: إعادة للمخزون`, lines: jl });
     }, TX);
   }
 
@@ -625,7 +628,9 @@ export class StockService {
       const c = Fx.of(r._sum.credit ?? 0).round();
       return { account: r.account, name: ACCOUNTS[r.account] ?? r.account, debit: d, credit: c, balance: d - c };
     });
-    return { rows: out, totalDebit: out.reduce((s, r) => s + r.debit, 0), totalCredit: out.reduce((s, r) => s + r.credit, 0) };
+    // الإجماليات من المجاميع الدقيقة ثم تقريب واحد: تقريب كل حساب وحده قد يُظهر قيدًا متوازنًا «غير متوازن» بهللة
+    const total = (k: 'debit' | 'credit') => rows.reduce((s, r) => s.add(r._sum[k] ?? 0), Fx.ZERO).round();
+    return { rows: out, totalDebit: total('debit'), totalCredit: total('credit') };
   }
 
   /** دفتر اليومية */

@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Fx } from '../inventory/fx';
-import { journal, nextNumber, revalue } from '../inventory/ledger';
+import { businessDay, journal, nextNumber, revalue } from '../inventory/ledger';
 import { PrismaService } from '../prisma/prisma.service';
 import { clearSupplyDocument, supplyLines } from '../zatca/supply-egs';
 import { flowOf, shortDecision, SupplyFlow } from './flow';
@@ -59,7 +59,7 @@ async function postCreditNote(tx: Tx, noteId: string, r: Req) {
     }
   }
   await journal(tx, {
-    companyId: r.companyId, branchId: r.sourceId, date: new Date(), refType: 'SUPPLY_CREDIT', refId: n.id,
+    companyId: r.companyId, branchId: r.sourceId, date: await businessDay(tx, r.companyId, r.sourceId), refType: 'SUPPLY_CREDIT', refId: n.id,
     memo: `إشعار دائن ${n.number} على فاتورة توريد ${r.invoiceNumber ?? ''} — ${r.number}`,
     lines: [
       { account: '4200', amount: n.netAmount, branchId: r.sourceId },

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from '../inventory/fx';
-import { JLine, journal, move, nextNumber, revalue } from '../inventory/ledger';
+import { JLine, businessDay, journal, move, nextNumber, revalue } from '../inventory/ledger';
 import { PurchasesService } from '../inventory/purchases.service';
 import { flowOf, receivePriceDecision } from './flow';
 import { Actor } from './supply.service';
@@ -270,7 +270,7 @@ export class PurchaseOrdersService {
           },
         });
       }
-      await journal(tx, { companyId: a.companyId, branchId, date: now, refType: 'PO_RECEIPT', refId: o.id, memo: `استلام أمر شراء ${o.number}`, lines: jl });
+      await journal(tx, { companyId: a.companyId, branchId, date: await businessDay(tx, a.companyId, branchId, now), refType: 'PO_RECEIPT', refId: o.id, memo: `استلام أمر شراء ${o.number}`, lines: jl });
       const left = await tx.purchaseOrderLine.count({ where: { orderId: id, receivedQty: null } });
       if (!left) await tx.purchaseOrder.update({ where: { id }, data: { status: 'RECEIVED' } });
     }, TX);
@@ -358,7 +358,7 @@ export class PurchaseOrdersService {
             userId: a.userId ?? null, note: `اعتماد سعر استلام — أمر ${l.order.number}`,
           }, diff);
           await journal(tx, {
-            companyId: a.companyId, branchId: l.branchId, date: now, refType: 'PO_RECEIPT', refId: l.orderId,
+            companyId: a.companyId, branchId: l.branchId, date: await businessDay(tx, a.companyId, l.branchId, now), refType: 'PO_RECEIPT', refId: l.orderId,
             memo: `اعتماد فرق سعر استلام — أمر شراء ${l.order.number}`,
             lines: [
               { account: '1300', amount: p.inventory, branchId: l.branchId, itemId: l.itemId },

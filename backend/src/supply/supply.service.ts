@@ -3,7 +3,7 @@ import { resolveReason } from '../org/reasons';
 import { Prisma, SupplyStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from '../inventory/fx';
-import { JLine, journal, move, nextNumber } from '../inventory/ledger';
+import { JLine, businessDay, journal, move, nextNumber } from '../inventory/ledger';
 import { lotsOnHand, pickFefo } from '../inventory/lots';
 import { countryOf } from '../org/countries';
 import { clearSupplyDocument, supplyLines } from '../zatca/supply-egs';
@@ -507,7 +507,7 @@ export class SupplyService {
         invoice = { taxRateBp, netAmount: net, vatAmount: vat, totalAmount: net + vat, invoiceNumber: await nextNumber(tx, r.companyId, 'SUPPLY_INVOICE', 'SI') };
       }
       await journal(tx, {
-        companyId: r.companyId, branchId: r.sourceId, date: new Date(), refType: 'SUPPLY', refId: r.id,
+        companyId: r.companyId, branchId: r.sourceId, date: await businessDay(tx, r.companyId, r.sourceId), refType: 'SUPPLY', refId: r.id,
         memo: `${franchise ? `فاتورة توريد ${invoice!.invoiceNumber} — طلب` : 'صرف طلب توريد'} ${r.number}`,
         lines: jl,
       });
@@ -566,7 +566,7 @@ export class SupplyService {
         jl.push({ account: franchise ? '5100' : '1310', amount: -l.issuedValue, branchId: r.sourceId });
         back.push({ lineId: l.id, itemId: l.itemId, quantity: issued, net: l.lineAmount });
       }
-      await journal(tx, { companyId: r.companyId, branchId: r.sourceId, date: new Date(), refType: 'SUPPLY_RETURN', refId: r.id, memo: `إرجاع طلب توريد ${r.number} للمستودع: ${why}`, lines: jl });
+      await journal(tx, { companyId: r.companyId, branchId: r.sourceId, date: await businessDay(tx, r.companyId, r.sourceId), refType: 'SUPPLY_RETURN', refId: r.id, memo: `إرجاع طلب توريد ${r.number} للمستودع: ${why}`, lines: jl });
       if (franchise) {
         await createCreditNote(tx, r, { source: 'SHORTAGE', status: 'APPROVED', reason: `مرتجع للمستودع (لم يُسلَّم): ${why}`, lines: back, userId: a.userId ?? null });
       }
@@ -664,7 +664,7 @@ export class SupplyService {
         });
       }
       if (!franchise) {
-        await journal(tx, { companyId: r.companyId, branchId: r.branchId, date: now, refType: 'SUPPLY_RECEIPT', refId: r.id, memo: `استلام طلب توريد ${r.number}`, lines: jl });
+        await journal(tx, { companyId: r.companyId, branchId: r.branchId, date: await businessDay(tx, r.companyId, r.branchId, now), refType: 'SUPPLY_RECEIPT', refId: r.id, memo: `استلام طلب توريد ${r.number}`, lines: jl });
       }
       // نقص الامتياز: إشعار دائن بقيمته على الفاتورة (فوري أو باعتماد المالية أو لا شيء، حسب الإعداد)
       if (franchise && shortages.length) {

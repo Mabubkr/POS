@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { Fx } from '../inventory/fx';
-import { JLine, journal, move, nextNumber } from '../inventory/ledger';
+import { JLine, businessDay, journal, move, nextNumber } from '../inventory/ledger';
 import { flowOf, pettyDecision } from './flow';
 
 type Tx = Prisma.TransactionClient;
@@ -81,6 +81,6 @@ export async function postPetty(tx: Tx, id: string, userId: string | null) {
     jl.push({ account: '5400', amount: posted.variance, branchId: p.branchId });
   }
   jl.push({ account: '1100', amount: -p.lines.reduce((s, l) => s + l.total, 0), branchId: p.branchId });
-  await journal(tx, { companyId: p.companyId, branchId: p.branchId, date: now, refType: 'PETTY_PURCHASE', refId: p.id, memo: `مشتريات نقدية ${p.number}${p.vendorName ? ` — ${p.vendorName}` : ''}`, lines: jl });
+  await journal(tx, { companyId: p.companyId, branchId: p.branchId, date: await businessDay(tx, p.companyId, p.branchId, now), refType: 'PETTY_PURCHASE', refId: p.id, memo: `مشتريات نقدية ${p.number}${p.vendorName ? ` — ${p.vendorName}` : ''}`, lines: jl });
   await tx.pettyPurchase.update({ where: { id }, data: { postedAt: now } });
 }
