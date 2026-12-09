@@ -3,7 +3,7 @@ import { login } from './helpers';
 
 /**
  * ميزان المراجعة (specs/trial-balance.md: E1، E2 — SCRUM-6):
- * عند تصفية فرع واحد يظهر «فرق تحويلات بين الفروع» مع شرحه بدل «غير متوازن»،
+ * عند تصفية فرع واحد يتوازن الميزان بصف «مخزون بالطريق» (SCRUM-6) فتظهر «متوازن» لا «غير متوازن»،
  * وعلى «كل الفروع» يتساوى المدين والدائن وتظهر «متوازن».
  * المبالغ تختلف بين تشغيل وآخر (منشأة تجريبية جديدة)، فلا تُثبَّت في الاختبار.
  */
@@ -16,13 +16,14 @@ test.describe('ميزان المراجعة', () => {
     await page.getByRole('button', { name: 'ميزان المراجعة' }).click();
   });
 
-  test('E1: فرع واحد يعرض «فرق تحويلات بين الفروع» وشرحه لا «غير متوازن»', async ({ page }) => {
+  test('E1: فرع واحد يتوازن بصف «مخزون بالطريق» لا «غير متوازن»', async ({ page }) => {
     // التصفية الافتراضية: أول فرع
     await expect(page.getByRole('button', { name: 'الفرع' })).not.toContainText('كل الفروع');
     const total = page.getByRole('row').filter({ hasText: 'الإجمالي' });
-    await expect(total.getByText(/^فرق تحويلات بين الفروع: [\d,]+\.\d{2}\sر\.س$/)).toBeVisible();
-    await expect(page.getByText('الفحص الحقيقي للتوازن يكون على «كل الفروع»')).toBeVisible();
+    await expect(total.getByRole('cell', { name: 'متوازن', exact: true })).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: 'مخزون بالطريق' })).toBeVisible();
     await expect(page.getByText('غير متوازن', { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/فرق تحويلات بين الفروع/)).toHaveCount(0);
   });
 
   test('E2: كل الفروع: المدين يساوي الدائن و«متوازن»', async ({ page }) => {

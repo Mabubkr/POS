@@ -73,11 +73,15 @@ describe('ميزان المراجعة', () => {
     assert.equal(r.j.totalCredit, 249712 + 50000);
   });
 
-  it('B2: تصفية فرع تُظهر فرق التحويل بالمبلغ نفسه ومعكوسًا', async () => {
+  // SCRUM-6: ميزان الفرع الواحد يتوازن بصف «مخزون بالطريق» (1310) يحمل فرق التحويل، فلا يظهر «غير متوازن»
+  it('B2: تصفية فرع تتوازن، وفرق التحويل في صف 1310 بالمبلغ نفسه ومعكوسًا', async () => {
     const b1 = (await tb(`from=2025-10-01&to=2025-10-31&branchId=${f.branchId}`)).j;
     const b2 = (await tb(`from=2025-10-01&to=2025-10-31&branchId=${f.branch2Id}`)).j;
-    assert.equal(b1.totalDebit - b1.totalCredit, 249712);
-    assert.equal(b2.totalDebit - b2.totalCredit, -249712);
+    assert.equal(b1.totalDebit, b1.totalCredit);
+    assert.equal(b2.totalDebit, b2.totalCredit);
+    const transit = (j: { rows: { account: string; balance: number }[] }) => j.rows.find((x) => x.account === '1310')?.balance;
+    assert.equal(transit(b1), -249712);
+    assert.equal(transit(b2), 249712);
     // السداد بلا فرع لا يظهر في أي فرع
     assert.equal(b1.rows.some((x: { account: string }) => x.account === '2100'), false);
   });
@@ -108,11 +112,12 @@ describe('ميزان المراجعة', () => {
     const own = await tb(`from=2025-10-01&to=2025-10-31&branchId=${f.branchId}`, B);
     assert.equal(own.s, 200);
     assert.equal(own.j.totalDebit, 249712);
+    assert.equal(own.j.totalCredit, 249712);
     // بلا فرع: فرعه الوحيد، لا كل المنشأة
     const none = await tb('from=2025-10-01&to=2025-10-31', B);
     assert.equal(none.s, 200);
     assert.equal(none.j.totalDebit, 249712);
-    assert.equal(none.j.totalCredit, 0);
+    assert.equal(none.j.totalCredit, 249712);
   });
 
   it('B6: مستخدم بلا صلاحية التقارير يُرفض', async () => {
