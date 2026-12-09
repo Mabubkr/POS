@@ -1,0 +1,44 @@
+# فحص دخان بعد كل نشر: ينتظر حتى تصير نسخة هذا الـ commit حيّة على Render ثم يشغّل scripts/smoke.cjs.
+# فشله يظهر ✗ على الـ commit ويرسل إشعار GitHub. لا يكتب أي بيانات على الخادم.
+name: Post-deploy smoke
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASE_URL: https://pos-dili.onrender.com/api/v1
+
+jobs:
+  smoke:
+    name: فحص الخادم الحي
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: انتظر حتى تصير نسخة هذا الـ commit حيّة
+        if: github.event_name == 'push'
+        run: |
+          echo "ننتظر $GITHUB_SHA"
+          for i in $(seq 1 90); do
+            live=$(curl -fsS --max-time 20 "$BASE_URL/health" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{console.log(JSON.parse(d).commit||"")}catch{console.log("")}})' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then echo "النسخة الجديدة حيّة بعد $((i*20)) ثانية"; exit 0; fi
+            echo "[$i] الحيّة الآن: ${live:-غير متاح}"
+            sleep 20
+          done
+          echo "::error::النسخة الجديدة لم تصبح حيّة خلال 30 دقيقة (فشل النشر أو لم يبدأ)"; exit 1
+      - name: فحص الدخان
+        env:
+          SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then export EXPECT_COMMIT="$GITHUB_SHA"; fi
+          node backend/scripts/smoke.cjs "$BASE_URL"

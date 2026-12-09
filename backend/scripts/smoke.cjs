@@ -2,7 +2,7 @@
 /**
  * اختبار دخان بعد النشر: يتأكد أن الخادم حي وأن الحماية الأساسية تعمل. لا يكتب أي بيانات.
  *   node scripts/smoke.cjs https://<host>/api/v1
- * اختياري: SMOKE_EMAIL و SMOKE_PASSWORD (من البيئة، لا تُحفظ) لفحص تسجيل الدخول وقراءة الفروع.
+ * اختياري: EXPECT_COMMIT للتأكد أن النسخة الحية هي المطلوبة، و SMOKE_EMAIL و SMOKE_PASSWORD (من البيئة، لا تُحفظ) لفحص تسجيل الدخول وقراءة الفروع.
  * يخرج برمز 1 عند أي فشل حتى يوقف خط النشر.
  */
 const base = (process.argv[2] || process.env.SMOKE_BASE || 'http://localhost:3000/api/v1').replace(/\/$/, '');
@@ -38,6 +38,7 @@ async function req(method, path, body, headers = {}) {
     ok(r.s === 200 && r.j && r.j.status === 'ok', `status ${r.s}`);
     const skew = Math.abs(Date.now() - new Date(r.j.time).getTime());
     ok(skew < 5 * 60_000, `ساعة الخادم تختلف ${Math.round(skew / 1000)} ثانية`);
+    if (process.env.EXPECT_COMMIT) ok(r.j.commit === process.env.EXPECT_COMMIT, `النسخة الحية ${r.j.commit} وليست ${process.env.EXPECT_COMMIT}`);
   });
   await step('نقطة محمية بلا رمز: 401', async () => {
     const r = await req('GET', '/admin/branches');
