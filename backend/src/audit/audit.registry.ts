@@ -21,7 +21,7 @@ export interface AuditRoute {
 
 const OMIT = new Set(['id', 'companyId', 'createdAt', 'updatedAt', 'tokenVersion', 'lastLoginAt', 'lastSeenAt', 'lastSyncAt']);
 /** حقول سرية: يُسجَّل تغيّرها فقط دون القيمة */
-export const SECRET = /hash|password|secret|token|apikey|privatekey|csr|certificate|providerkey|pin$/i;
+export const SECRET = /hash|password|secret|token|apikey|privatekey|csr|certificate|providerkey|pin$|pinsealed|totp|recovery/i;
 
 /** لقطة عامة: الحقول البسيطة للسجل دون المعرّفات والتواريخ الفنية */
 function plain(row: Record<string, unknown> | null): Snap | null {

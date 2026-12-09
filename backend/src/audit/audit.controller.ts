@@ -31,6 +31,7 @@ export class AuditController {
     @Query('q') q?: string,
     @Query('before') before?: string, // ترقيم: أحداث أقدم من هذا الوقت
   ) {
+    if (userId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) throw new BadRequestException('معرّف المستخدم غير صالح');
     const gte = from ? parse(`${from}T00:00:00+03:00`, 'from') : undefined;
     // الحد الأعلى: الأصغر بين نهاية يوم «to» و«before» (الترقيم لا يوسّع الفترة)
     const uppers = [
