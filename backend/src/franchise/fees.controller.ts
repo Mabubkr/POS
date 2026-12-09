@@ -128,6 +128,8 @@ export class FranchiseFeesController {
       where: { branchId: { in: s.branches.map((b) => b.branchId) }, date: { gte: new Date(s.start), lte: new Date(s.end) }, status: 'OPEN' },
     });
     return this.prisma.$transaction(async (tx) => {
+      // قفل على (شركة الامتياز، الفترة) حتى لا يُصدر طلبان متزامنان كشفين نشطين للفترة نفسها
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`franchise-statement:${dto.franchiseeId}:${s.period}`}))`;
       const dup = await tx.franchiseStatement.findFirst({ where: { franchiseeId: dto.franchiseeId, period: s.period, voidedAt: null } });
       if (dup) throw new BadRequestException(`صدر كشف هذه الفترة من قبل (${dup.number}); ألغِه أولًا لإعادة الإصدار`);
       const number = await nextNumber(tx, a.companyId, 'FRANCHISE_STATEMENT', 'FS');
