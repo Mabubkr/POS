@@ -738,7 +738,7 @@ function cleanPromotions(list?: { id: string; name: string; amount: number }[]):
 }
 
 /** فحص سلامة الأرقام القادمة من الجهاز قبل حفظها */
-function validateTotals(o: SyncOrderDto): string | null {
+export function validateTotals(o: SyncOrderDto): string | null {
   const itemsSum = o.items.reduce((s, i) => s + i.lineTotal, 0);
   if (itemsSum - o.discount !== o.subtotal) {
     return `subtotal mismatch: items ${itemsSum} - discount ${o.discount} != ${o.subtotal}`;

@@ -3,6 +3,7 @@ import { OrderType, Prisma, StockDocType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from './fx';
 import { ACCOUNTS, JLine, journal, move, nextNumber } from './ledger';
+import { withInterBranchRow } from './trial-balance';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
 
@@ -625,6 +626,8 @@ export class StockService {
       const c = Fx.of(r._sum.credit ?? 0).round();
       return { account: r.account, name: ACCOUNTS[r.account] ?? r.account, debit: d, credit: c, balance: d - c };
     });
+    // ميزان فرع واحد: نوازن جانب التحويلات بين الفروع (SCRUM-6)
+    if (branchId) return withInterBranchRow(out);
     return { rows: out, totalDebit: out.reduce((s, r) => s + r.debit, 0), totalCredit: out.reduce((s, r) => s + r.credit, 0) };
   }
 
