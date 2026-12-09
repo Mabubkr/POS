@@ -3,6 +3,7 @@ import { OrderType, Prisma, StockDocType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Fx } from './fx';
 import { ACCOUNTS, JLine, journal, move, nextNumber } from './ledger';
+import { withInterBranchRow } from './trial-balance';
 
 const TX = { timeout: 60_000, maxWait: 10_000 };
 
@@ -630,7 +631,10 @@ export class StockService {
     });
     // الإجماليات من المجاميع الدقيقة ثم تقريب واحد: تقريب كل حساب وحده قد يُظهر قيدًا متوازنًا «غير متوازن» بهللة
     const total = (k: 'debit' | 'credit') => rows.reduce((s, r) => s.add(r._sum[k] ?? 0), Fx.ZERO).round();
-    return { rows: out, totalDebit: total('debit'), totalCredit: total('credit') };
+    const totalDebit = total('debit'), totalCredit = total('credit');
+    // ميزان فرع واحد: التحويل بين فرعين يظهر منه جانب واحد، فنوازنه على «مخزون بالطريق» (SCRUM-6)
+    if (branchId && totalDebit !== totalCredit) return withInterBranchRow(out);
+    return { rows: out, totalDebit, totalCredit };
   }
 
   /** دفتر اليومية */
