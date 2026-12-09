@@ -11,7 +11,9 @@ Size sizeOf(WidgetTester t, Finder f) => t.getSize(f.first);
 /// أزرار الهيدر المربعة (زر الرجوع «عاري» ويأخذ عرض leading كاملًا فلا يُقاس)
 Iterable<Finder> boxedIcons(WidgetTester t) => [
       for (final e in find.byType(FlatIconButton).evaluate())
-        if (!(e.widget as FlatIconButton).bare) find.byWidget(e.widget),
+        if (!(e.widget as FlatIconButton).bare)
+          // المربع الداخلي 52×52 (الودجت نفسه يضيف هامشًا 6 على الجنبين)
+          find.descendant(of: find.byWidget(e.widget), matching: find.byWidgetPredicate((w) => w is SizedBox && w.width == 52 && w.height == 52)).first,
     ];
 
 Finder boxOfHeight(double h) => find.byWidgetPredicate((w) => w is Container && w.constraints == BoxConstraints.tightFor(height: h));
