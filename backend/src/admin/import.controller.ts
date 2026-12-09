@@ -1,4 +1,5 @@
 import { ITEM_PREFIX, nextCode } from '../org/codes';
+import { resetOwnership } from '../org/ownership';
 import { Body, Controller, Post, Query, UseGuards } from '@nestjs/common';
 import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
@@ -39,6 +40,9 @@ const bool = (v: unknown, dflt = true) => {
   if (['لا', 'no', 'n', '0', 'false', 'موقوف'].includes(s)) return false;
   throw new RowError(`قيمة غير مفهومة "${str(v)}" — استخدم نعم أو لا`);
 };
+/** العمود موجود وفيه قيمة؟ الغائب يعني «لا تغيّر» لا «صفر» */
+const has = (v: unknown) => str(v) !== '';
+const MAX_INT = 2_000_000_000;
 const int = (v: unknown, label: string, dflt?: number) => {
   const s = str(v);
   if (!s) {
@@ -47,6 +51,7 @@ const int = (v: unknown, label: string, dflt?: number) => {
   }
   const n = Number(s);
   if (!Number.isInteger(n)) throw new RowError(`${label} يجب أن يكون رقمًا صحيحًا`);
+  if (Math.abs(n) > MAX_INT) throw new RowError(`${label} كبير جدًا`);
   return n;
 };
 /** ريال → هللة */
@@ -58,6 +63,7 @@ const money = (v: unknown, label: string, required = true) => {
   }
   const n = Number(s);
   if (!isFinite(n) || n < 0) throw new RowError(`${label} غير صحيح`);
+  if (n * 100 > MAX_INT) throw new RowError(`${label} كبير جدًا`);
   return Math.round(n * 100);
 };
 const list = (v: unknown) => str(v).split(/[|،,]/).map((x) => x.trim()).filter(Boolean);
@@ -104,20 +110,36 @@ export class ImportController {
 
   @Post('branches')
   @RequirePermission('org.branches')
-  branches(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+  async branches(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
+    const company = await this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId }, select: { maxBranches: true } });
+    let active = await this.prisma.branch.count({ where: { companyId: a.companyId, isActive: true } });
+    const full = () => company.maxBranches != null && active >= company.maxBranches;
+    const limitMsg = `وصلت للحد الأقصى من الفروع في باقتك (${company.maxBranches}) — تواصل مع مزوّد النظام للترقية`;
     return this.each(dto.rows, async (r) => {
       const name = req(r.name, 'اسم الفرع');
       const data = {
         nameEn: opt(r.nameEn), city: opt(r.city), district: opt(r.district), street: opt(r.street),
         buildingNumber: digits(r.buildingNumber, 4, 'رقم المبنى'), postalCode: digits(r.postalCode, 5, 'الرمز البريدي'),
-        address: opt(r.address), isActive: bool(r.isActive),
+        address: opt(r.address),
       };
+      // التفعيل يتغير فقط إن ذُكر في الملف (الفرع المغلق لا يُعاد تشغيله بسطر عنوان)
+      const wantActive = has(r.isActive) ? bool(r.isActive) : undefined;
       const existing = await this.prisma.branch.findFirst({ where: { companyId: a.companyId, name } });
       if (existing) {
-        await this.prisma.branch.update({ where: { id: existing.id }, data });
+        if (a.branchIds && !a.branchIds.includes(existing.id)) throw new RowError('الفرع خارج نطاق صلاحياتك');
+        if (wantActive && !existing.isActive && full()) throw new RowError(limitMsg);
+        const status = wantActive === undefined ? undefined : wantActive ? (existing.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE') : 'CLOSED';
+        await this.prisma.branch.update({ where: { id: existing.id }, data: { ...data, ...(wantActive === undefined ? {} : { isActive: wantActive, status }) } });
+        if (wantActive !== undefined && wantActive !== existing.isActive) active += wantActive ? 1 : -1;
         return 'updated';
       }
-      await this.prisma.branch.create({ data: { ...data, name, companyId: a.companyId } });
+      const isActive = wantActive ?? true;
+      if (isActive && full()) throw new RowError(limitMsg);
+      await this.prisma.$transaction(async (tx) => {
+        const b = await tx.branch.create({ data: { ...data, name, companyId: a.companyId, isActive, status: isActive ? 'ACTIVE' : 'CLOSED' } });
+        await resetOwnership(tx, a.companyId, b.id, b.ownership, b.franchiseeId);
+      });
+      if (isActive) active++;
       return 'created';
     });
   }
@@ -130,13 +152,17 @@ export class ImportController {
       const name = req(r.name, 'اسم التصنيف');
       const color = opt(r.color);
       if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) throw new RowError('اللون بصيغة #RRGGBB مثل #0F766E');
-      const data = { nameEn: opt(r.nameEn), sortOrder: int(r.sortOrder, 'الترتيب', 0), color, isActive: bool(r.isActive) };
+      const data = {
+        nameEn: opt(r.nameEn), color,
+        ...(has(r.sortOrder) ? { sortOrder: int(r.sortOrder, 'الترتيب') } : {}),
+        ...(has(r.isActive) ? { isActive: bool(r.isActive) } : {}),
+      };
       const existing = await this.prisma.category.findFirst({ where: { companyId: a.companyId, name } });
       if (existing) {
         await this.prisma.category.update({ where: { id: existing.id }, data });
         return 'updated';
       }
-      await this.prisma.category.create({ data: { ...data, name, companyId: a.companyId } });
+      await this.prisma.category.create({ data: { sortOrder: 0, isActive: true, ...data, name, companyId: a.companyId } });
       return 'created';
     });
   }
@@ -148,10 +174,11 @@ export class ImportController {
     return this.each(dto.rows, async (r) => {
       const groupName = req(r.group, 'اسم المجموعة');
       const optionName = req(r.option, 'اسم الخيار');
-      const min = int(r.minSelect, 'أقل اختيار', 0);
-      const max = int(r.maxSelect, 'أكثر اختيار', 1);
-      if (max < 1 || min > max) throw new RowError('أقل/أكثر عدد اختيارات غير منطقي');
       let group = await this.prisma.modifierGroup.findFirst({ where: { companyId: a.companyId, name: groupName } });
+      // الحد الذي لم يُذكر يبقى كما في المجموعة الموجودة (الافتراضي 0 و1 للمجموعة الجديدة)
+      const min = has(r.minSelect) ? int(r.minSelect, 'أقل اختيار') : group?.minSelect ?? 0;
+      const max = has(r.maxSelect) ? int(r.maxSelect, 'أكثر اختيار') : group?.maxSelect ?? 1;
+      if (max < 1 || min < 0 || min > max) throw new RowError('أقل/أكثر عدد اختيارات غير منطقي');
       if (!group) {
         group = await this.prisma.modifierGroup.create({
           data: { companyId: a.companyId, name: groupName, nameEn: opt(r.groupEn), minSelect: min, maxSelect: max },
@@ -159,13 +186,17 @@ export class ImportController {
       } else if (str(r.minSelect) || str(r.maxSelect)) {
         await this.prisma.modifierGroup.update({ where: { id: group.id }, data: { minSelect: min, maxSelect: max } });
       }
-      const data = { nameEn: opt(r.optionEn), price: money(r.price, 'السعر', false), isActive: bool(r.isActive) };
+      const data = {
+        nameEn: opt(r.optionEn),
+        ...(has(r.price) ? { price: money(r.price, 'السعر') } : {}),
+        ...(has(r.isActive) ? { isActive: bool(r.isActive) } : {}),
+      };
       const existing = await this.prisma.modifier.findFirst({ where: { groupId: group.id, name: optionName } });
       if (existing) {
         await this.prisma.modifier.update({ where: { id: existing.id }, data });
         return 'updated';
       }
-      await this.prisma.modifier.create({ data: { ...data, name: optionName, groupId: group.id } });
+      await this.prisma.modifier.create({ data: { price: 0, isActive: true, ...data, name: optionName, groupId: group.id } });
       return 'created';
     });
   }
@@ -201,7 +232,8 @@ export class ImportController {
       const data = {
         categoryId, name, price, shortName: opt(r.shortName), sapCode: opt(r.sapCode),
         nameEn: opt(r.nameEn), description: opt(r.description), kitchenStation: opt(r.kitchenStation),
-        sortOrder: int(r.sortOrder, 'الترتيب', 0), isActive: bool(r.isActive),
+        ...(has(r.sortOrder) ? { sortOrder: int(r.sortOrder, 'الترتيب') } : {}),
+        ...(has(r.isActive) ? { isActive: bool(r.isActive) } : {}),
       };
       const existing = await this.prisma.product.findFirst({
         where: { companyId: a.companyId, ...(sku ? { sku } : { name }) },
@@ -224,6 +256,7 @@ export class ImportController {
         async (c) => (await this.prisma.product.count({ where: { companyId: a.companyId, sku: c } })) > 0);
       await this.prisma.product.create({
         data: {
+          sortOrder: 0, isActive: true,
           ...data,
           sku: code,
           companyId: a.companyId,
@@ -262,12 +295,15 @@ export class ImportController {
         : ['المستودع', 'مستودع', 'warehouse'].includes(sm) ? 'WAREHOUSE'
           : ['المورد', 'المورّد', 'مورد', 'مورّد', 'supplier'].includes(sm) ? 'SUPPLIER' : null;
       if (supplyMode === null) throw new RowError('مصدر التوريد: المستودع أو المورّد');
+      // الأعمدة الاختيارية الفارغة تُبقي القيمة الحالية عند التحديث (الوحدات والمعاملات وحد الطلب والتفعيل)
       const data = {
         ...(shelf ? { shelfLifeDays: Number(shelf) } : {}), ...(supplyMode ? { supplyMode } : {}),
         name, nameEn: opt(r.nameEn), type, group: opt(r.group), baseUnit,
-        purchaseUnit: purchaseUnit ?? null, purchaseFactor: purchaseUnit ? factor : '1',
-        storageUnit: storageUnit ?? null, storageFactor: storageUnit ? sFactor : '1', sapCode: opt(r.sapCode) ?? null,
-        reorderLevel: reorder || null, isActive: bool(r.isActive),
+        ...(purchaseUnit ? { purchaseUnit, purchaseFactor: factor } : {}),
+        ...(storageUnit ? { storageUnit, storageFactor: sFactor } : {}),
+        ...(has(r.sapCode) ? { sapCode: opt(r.sapCode) } : {}),
+        ...(reorder ? { reorderLevel: reorder } : {}),
+        ...(has(r.isActive) ? { isActive: bool(r.isActive) } : {}),
       };
       const existing = await this.prisma.inventoryItem.findFirst({ where: { companyId: a.companyId, ...(sku ? { sku } : { name }) } });
       if (existing) {
@@ -282,7 +318,9 @@ export class ImportController {
       }
       const code = sku ?? await nextCode(this.prisma, a.companyId, ITEM_PREFIX[type],
         async (c) => (await this.prisma.inventoryItem.count({ where: { companyId: a.companyId, sku: c } })) > 0);
-      await this.prisma.inventoryItem.create({ data: { ...data, sku: code, companyId: a.companyId } });
+      await this.prisma.inventoryItem.create({
+        data: { purchaseUnit: null, purchaseFactor: '1', storageUnit: null, storageFactor: '1', sapCode: null, reorderLevel: null, isActive: true, ...data, sku: code, companyId: a.companyId },
+      });
       return 'created';
     });
   }
@@ -380,16 +418,22 @@ export class ImportController {
   suppliers(@CurrentAdmin() a: AdminContext, @Body() dto: ImportDto) {
     return this.each(dto.rows, async (r) => {
       const name = req(r.name, 'اسم المورد');
+      const email = opt(r.email);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new RowError('البريد الإلكتروني غير صحيح');
+      const terms = has(r.paymentTermsDays) ? int(r.paymentTermsDays, 'مدة السداد') : undefined;
+      if (terms !== undefined && (terms < 0 || terms > 3650)) throw new RowError('مدة السداد بين 0 و3650 يومًا');
       const data = {
-        vatNumber: opt(r.vatNumber), crNumber: opt(r.crNumber), phone: opt(r.phone), email: opt(r.email),
-        address: opt(r.address), paymentTermsDays: int(r.paymentTermsDays, 'مدة السداد', 0), isActive: bool(r.isActive),
+        vatNumber: opt(r.vatNumber), crNumber: opt(r.crNumber), phone: opt(r.phone), email,
+        address: opt(r.address),
+        ...(terms !== undefined ? { paymentTermsDays: terms } : {}),
+        ...(has(r.isActive) ? { isActive: bool(r.isActive) } : {}),
       };
       const existing = await this.prisma.supplier.findFirst({ where: { companyId: a.companyId, name } });
       if (existing) {
         await this.prisma.supplier.update({ where: { id: existing.id }, data });
         return 'updated';
       }
-      await this.prisma.supplier.create({ data: { ...data, name, companyId: a.companyId } });
+      await this.prisma.supplier.create({ data: { paymentTermsDays: 0, isActive: true, ...data, name, companyId: a.companyId } });
       return 'created';
     });
   }
