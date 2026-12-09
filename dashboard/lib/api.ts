@@ -79,16 +79,22 @@ export function saveSession(token: string, session: Session) {
   }
 }
 
+/** وجهة الخروج الجاري: طلبات الصفحة المتزامنة تفشل بـ 401 معًا، وأولها يحدد الوجهة */
+let leaving: string | null = null;
+
 export function logout() {
+  // الطلب الثاني يجد الجلسة ممسوحة فكان يوجّه جلسة الدعم إلى صفحة دخول الشركة بدل «انتهت جلسة الدعم»
+  if (leaving) return;
   // جلسة الدعم الفني تنتهي إلى صفحتها (انتهاء الإذن أو إلغاؤه)، لا إلى صفحة دخول الشركة
   const support = !!getSession()?.support;
+  leaving = support ? '/support-session?ended=1' : '/login';
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
   } catch {
     /* ignore */
   }
-  window.location.href = support ? '/support-session?ended=1' : '/login';
+  window.location.href = leaving;
 }
 
 export class ApiError extends Error {
