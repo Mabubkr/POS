@@ -35,3 +35,10 @@ Offline-first cashier. The cloud is the source of truth for menu and reports. UI
 ## Open items
 - SCRUM-6: single-branch trial balance shows "unbalanced" while totals balance.
 - Render DB upgrade check planned for 8 December.
+
+## Testing agents
+- Run the whole pipeline with `/test-feature <SCRUM-123 | feature | /route | current change>`.
+- Agents in `.claude/agents/`: `test-analyst` (plan to `specs/`), `test-writer` (backend + cashier tests), `playwright-test-planner` / `-generator` / `-healer` (dashboard e2e, MCP server in `.mcp.json`), `test-reviewer` (read-only gate), `bug-reporter`.
+- Agents that write tests never edit app code. A failing test that shows a real bug stays failing and goes to `bug-reporter`.
+- Never change an expected value to make a test pass. Healer changes to expectations and any `test.fixme()` need human approval in the PR.
+- The three `playwright-test-*` files come from `npx playwright init-agents --loop=claude -c dashboard/playwright.config.ts` (run from repo root with the dashboard Playwright). After regenerating, re-append their "POS project rules" section and restore `.mcp.json` to use `dashboard/node_modules/@playwright/test/cli.js`.
