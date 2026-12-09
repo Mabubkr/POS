@@ -1,10 +1,13 @@
 # الفحص الآلي: يعمل مع كل دفع وطلب دمج. Render ينشر فقط بعد نجاحه (autoDeployTrigger: checksPass).
 name: CI
 
+# التوثيق والمواصفات لا تشغّل الفحص (توفير دقائق Actions)
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'specs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'specs/**']
 
 concurrency:
   group: ci-${{ github.ref }}

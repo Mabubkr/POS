@@ -2,9 +2,11 @@
 # فشله يظهر ✗ على الـ commit ويرسل إشعار GitHub. لا يكتب أي بيانات على الخادم.
 name: Post-deploy smoke
 
+# التوثيق والمواصفات والاختبارات لا تنتج نشرًا، فلا ننتظر نسخة جديدة (الانتظار يستهلك دقائق Actions)
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'specs/**', 'backend/test/**', 'dashboard/e2e/**']
   workflow_dispatch:
 
 concurrency:
