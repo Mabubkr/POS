@@ -8,6 +8,7 @@ export class HealthController {
   @Get()
   async check() {
     await this.prisma.$queryRaw`SELECT 1`;
-    return { status: 'ok', time: new Date().toISOString() };
+    // commit: نسخة الكود المنشورة (Render يضبط RENDER_GIT_COMMIT) ليعرف فحص ما بعد النشر أن النشر الجديد صار حيًا
+    return { status: 'ok', time: new Date().toISOString(), commit: process.env.RENDER_GIT_COMMIT ?? null };
   }
 }
