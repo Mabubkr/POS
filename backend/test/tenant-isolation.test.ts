@@ -33,7 +33,8 @@ describe('عزل الشركات', () => {
     const s = shift(b);
     const o = paidOrder(b, s.id, { extra: { companyId: a.companyId, branchId: a.branchId } });
     const r = await call('POST', '/sync/push', { shifts: [s], orders: [o] }, b.deviceHeaders);
-    assert.equal(r.s, 201, JSON.stringify(r.j));
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    assert.equal(r.j.orders[0].result, 'accepted');
     await settle(c, b.companyId);
     const saved = await c.prisma.order.findUnique({ where: { id: o.id } });
     assert.ok(saved, 'الطلب لم يُحفظ');
