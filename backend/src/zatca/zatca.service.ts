@@ -440,10 +440,10 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
     let sent = 0;
     while (Date.now() < until) {
       const claimed = await this.prisma.$queryRaw<{ id: string }[]>`
-        UPDATE "ZatcaDocument" SET "nextAttemptAt" = now() + interval '2 minutes'
+        UPDATE "ZatcaDocument" SET "nextAttemptAt" = (now() AT TIME ZONE 'UTC') + interval '2 minutes'
         WHERE id IN (
           SELECT id FROM "ZatcaDocument"
-          WHERE status = 'PENDING' AND "nextAttemptAt" <= now()
+          WHERE status = 'PENDING' AND "nextAttemptAt" <= (now() AT TIME ZONE 'UTC')
           ORDER BY "deviceId", icv
           LIMIT ${SUBMIT_BATCH}
           FOR UPDATE SKIP LOCKED)
