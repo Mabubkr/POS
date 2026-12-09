@@ -8,6 +8,12 @@ import 'sales_screen_test.dart' show openSales, tapProduct;
 
 Size sizeOf(WidgetTester t, Finder f) => t.getSize(f.first);
 
+/// أزرار الهيدر المربعة (زر الرجوع «عاري» ويأخذ عرض leading كاملًا فلا يُقاس)
+Iterable<Finder> boxedIcons(WidgetTester t) => [
+      for (final e in find.byType(FlatIconButton).evaluate())
+        if (!(e.widget as FlatIconButton).bare) find.byWidget(e.widget),
+    ];
+
 Finder boxOfHeight(double h) => find.byWidgetPredicate((w) => w is Container && w.constraints == BoxConstraints.tightFor(height: h));
 
 void main() {
@@ -15,11 +21,10 @@ void main() {
     await openSales(tester, size: const Size(1920, 1080));
     await tapProduct(tester, 'إسبريسو');
 
-    final icons = find.byType(FlatIconButton);
-    expect(icons, findsWidgets);
-    for (final e in icons.evaluate()) {
-      final s = tester.getSize(find.byWidget(e.widget));
-      expect(s, const Size(52, 52), reason: 'زر هيدر ليس 52×52');
+    final icons = boxedIcons(tester).toList();
+    expect(icons.length, greaterThan(5));
+    for (final f in icons) {
+      expect(tester.getSize(f), const Size(52, 52), reason: 'زر هيدر ليس 52×52');
     }
     expect(sizeOf(tester, find.byTooltip('زيادة الكمية')), const Size(46, 46));
     expect(sizeOf(tester, find.byTooltip('تقليل الكمية')), const Size(46, 46));
@@ -31,8 +36,8 @@ void main() {
     await openSales(tester, size: const Size(1536, 864));
     await tapProduct(tester, 'إسبريسو');
     const k = 1536 / 1920;
-    for (final e in find.byType(FlatIconButton).evaluate()) {
-      final s = tester.getSize(find.byWidget(e.widget));
+    for (final f in boxedIcons(tester)) {
+      final s = tester.getSize(f);
       expect(s.width, closeTo(52 * k, 0.5));
       expect(s.height, closeTo(52 * k, 0.5));
     }
@@ -42,16 +47,16 @@ void main() {
 
   testWidgets('1050 (آيباد): بلا تصغير، الأحجام كما هي', (tester) async {
     await openSales(tester, size: const Size(1050, 800));
-    for (final e in find.byType(FlatIconButton).evaluate()) {
-      expect(tester.getSize(find.byWidget(e.widget)), const Size(52, 52));
+    for (final f in boxedIcons(tester)) {
+      expect(tester.getSize(f), const Size(52, 52));
     }
   });
 
   testWidgets('لا يخرج أي عنصر عن حدود الشاشة على 1920 و1536', (tester) async {
     for (final w in [1920.0, 1536.0]) {
       await openSales(tester, size: Size(w, w * 9 / 16));
-      for (final e in find.byType(FlatIconButton).evaluate()) {
-        final r = tester.getRect(find.byWidget(e.widget));
+      for (final f in boxedIcons(tester)) {
+        final r = tester.getRect(f);
         expect(r.left, greaterThanOrEqualTo(-0.5));
         expect(r.right, lessThanOrEqualTo(w + 0.5), reason: 'زر خارج الشاشة عند $w');
       }
