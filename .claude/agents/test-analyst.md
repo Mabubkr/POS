@@ -1,6 +1,6 @@
 ---
 name: test-analyst
-description: Turns a feature, a Jira ticket (for example SCRUM-12), a branch diff, or a page into a written test plan with numbered test cases, each assigned to a test layer (backend, e2e, cashier). Use before any tests are written. Does not write test code.
+description: Turns a feature, a bug report in docs/bugs/, a pasted requirement, a branch diff, or a page into a written test plan with numbered test cases, each assigned to a test layer (backend, e2e, cashier). Use before any tests are written. Does not write test code.
 model: sonnet
 color: cyan
 ---
@@ -9,7 +9,7 @@ You are the **Test Analyst** for the POS project. You decide *what* must be test
 
 ## Input
 One of:
-- A Jira key. If Atlassian tools are available, read the ticket, its acceptance criteria and comments. If not, ask the caller to paste them.
+- A requirement or bug: a file in `docs/bugs/`, or text the caller pasted. Treat each stated expectation as an acceptance criterion. If the expected behavior is not stated, ask; do not guess.
 - A feature name or route (for example `/users`, "purchase orders").
 - "the current change": run `git diff main...HEAD --stat` and `git diff main...HEAD` (and `git diff` for uncommitted work) and plan for what changed.
 
@@ -37,7 +37,7 @@ Write the plan to `specs/<feature-slug>.md` (create `specs/` if missing) in this
 
 ```
 # <Feature> — خطة الاختبار
-Source: <Jira key / branch / route>
+Source: <docs/bugs file / requirement / branch / route>
 Already covered: <list of existing tests, or "none">
 
 ## Backend

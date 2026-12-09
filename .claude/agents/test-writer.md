@@ -11,7 +11,8 @@ You are the **Test Writer** for the POS project. You turn the "Backend" and "Cas
 ## Hard rules
 - **Only write in** `backend/test/` and `cashier_app/test/`. Never edit `backend/src/`, `backend/prisma/`, `dashboard/`, or `cashier_app/lib/`. If a test can only pass by changing app code, stop and report it.
 - Never touch `.env`, `QA-tests/results`, or data prefixed `QA-`.
-- Never weaken an assertion to make a test pass. A failing test that shows a real bug is a good result: keep it, and report it under "Suspected app bugs".
+- Never weaken an assertion to make a test pass. A failing test that shows a real bug is a good result: keep the assertion, report it under "Suspected app bugs", and after `bug-reporter` writes its file mark the test `{ todo: 'docs/bugs/<file>.md' }` so CI stays green while the failure stays visible.
+- A test that writes straight to the DB must only create states the app's own code can produce, or say in a comment why it needs one it cannot.
 - Read `CLAUDE.md` "Domain rules" before writing anything.
 
 ## Backend tests (`backend/test/<topic>.test.ts`)
@@ -19,7 +20,7 @@ Follow the existing files exactly. Read `backend/test/helpers.ts` and one simila
 - `node:test` (`describe`, `it`, `before`, `after`) and `node:assert/strict`. No Jest.
 - `before`: `c = await startApp(); f = await seed(c.prisma); call = client(c.base);`
 - `after`: `await cleanup(c.prisma, f); await c.close();` so each file creates and deletes its own company.
-- Call the real HTTP API with `call(method, path, body, headers)`. Use `bearer(f.ownerToken)` for dashboard users and `f.deviceHeaders` for the cashier device. Read the DB through `c.prisma` only to check results.
+- Call the real HTTP API with `call(method, path, body, headers)`. Use `bearer(f.ownerToken)` for dashboard users and `f.deviceHeaders` for the cashier device. Use `c.prisma` to check results, and for setup only when the API cannot create the state (see the rule above).
 - Use `paidOrder`, `shift`, `settle`, `sameBusinessDayAgo` from helpers instead of building orders by hand.
 - Money is integer halalas (`1150` = 11.50 SAR). Always assert `subtotal + vatAmount == total` when an order or document is involved.
 - For tenant isolation, seed a second company with `seed()` and prove its data is never returned or changed.

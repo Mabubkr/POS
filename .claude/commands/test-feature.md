@@ -1,6 +1,6 @@
 ---
-description: Plan, write, run and review tests for a feature, Jira ticket, route, or the current change, using the testing agents.
-argument-hint: "<SCRUM-123 | feature name | /route | current change> [--backend-only | --e2e-only] [--file-bugs]"
+description: Plan, write, run and review tests for a feature, a bug in docs/bugs/, a route, or the current change, using the testing agents.
+argument-hint: "<feature name | /route | docs/bugs/<file> | current change> [--backend-only | --e2e-only]"
 ---
 
 Test target: $ARGUMENTS
@@ -20,13 +20,14 @@ Run the testing pipeline below. Each step is a subagent; pass it the plan path a
 4. **Review**: run `test-reviewer` on everything that changed.
    If the verdict is CHANGES REQUESTED, send the blocking issues back to the agent that wrote those tests (one round only), then review again.
 
-5. **Bugs**: for every "Suspected app bug" from any step, run `bug-reporter`. File in Jira only if `--file-bugs` was given; otherwise save to `docs/bugs/`.
+5. **Bugs**: for every "Suspected app bug" from any step, run `bug-reporter`. It writes to `docs/bugs/`.
+   A test that proves a bug is marked `{ todo: 'docs/bugs/<file>.md' }` so it keeps running and showing the failure without breaking CI. The fix removes `todo`.
 
 6. **Report to me** in Arabic, short:
    - plan path and cases per layer
    - tests added (file, count, pass/fail)
    - reviewer verdict and score
    - anything that needs my approval (healer changed an expectation, `test.fixme`)
-   - bugs found (Jira keys or file paths)
+   - bugs found (paths in `docs/bugs/`, live or latent)
 
 Do not commit. Leave the changes for me to review.
