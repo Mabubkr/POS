@@ -1,3 +1,46 @@
+# خريطة تغطية الاختبارات في POS
+
+تاريخ الجرد: 2026-12-09. الطريقة: مسح آلي لكل `@Controller` في `backend/src` ومطابقة مساراته بنصوص اختبارات `backend/test`. التقدير تقريبي (مطابقة نصية): مسار غير مذكور في اختبار يُحسب غير مغطى، وقد يكون مغطى بشكل غير مباشر. عدّلوا الأرقام لو لقيتم تغطية فعلية.
+
+## الأرقام
+
+| الطبقة | الموجود | الملاحظة |
+|---|---|---|
+| backend (node:test) | 48 ملف | 241 من 363 مسارًا ظاهرة في اختبار (حوالي 66%) |
+| dashboard (Playwright) | 13 ملف | `crawl.spec.ts` يمر على كل الشاشات بثلاثة أدوار ويتأكد من غياب أخطاء الخادم، لكنه لا يتحقق من أي سلوك |
+| cashier (flutter_test) | 22 ملف | المال والمزامنة وZATCA والعروض مغطاة؛ شاشات الطلب الكاملة محدودة |
+
+## الفجوات مرتبة بالخطورة
+
+### P0: فلوس وضريبة وقيود محاسبية
+1. `inventory`: `POST supplier-payments` (دفعات الموردين، تنشئ قيودًا).
+2. `inventory`: `purchase-returns` (إنشاء/ترحيل/حذف مرتجع مشتريات، يعكس مخزونًا وقيودًا).
+3. `inventory`: `production/orders` (أوامر الإنتاج والإكمال، تستهلك مخزونًا وتنشئ تكلفة) و`modifier-recipes`.
+4. `franchise-fees`: كل المسارات الخمسة (إصدار رسوم الامتياز وSAP وحذفها).
+5. `zatca`: `documents`، `retry`، `run`، `settings`، `summary` (الإرسال وإعادة المحاولة؛ الجهاز مغطى والإدارة لا).
+6. `admin/reports`: `sales` و`service-time`، و`insights` (`margin`, `channels`, `franchise`, `menu`, `benchmark`).
+
+### P1: صلاحيات وعزل شركات وإعدادات تغيّر الحساب
+7. `tenders` (طرق الدفع) و`channels/providers` و`channels/prices` و`menu/products/:id/branch-price` (تغيّر أسعار البيع).
+8. `structure` (المناطق والامتياز) و`audit` و`support/access` (وصول الدعم).
+9. `platform`: `plans` و`support` و`ops` و`demo` و`contact` (عزل المنصة عن الشركات).
+10. `org`: `DELETE tables/:id`، `GET permissions`، `company/logo`.
+
+### P2: واجهة ومحتوى
+11. `menu-qr` و`menu-design` (13 مسارًا بدون أي اختبار؛ `GET /public/menu/:code` عام).
+12. `import` (`branches`, `categories`, `modifiers`, `suppliers`).
+13. صفحات الواجهة التي لا يذكرها أي اختبار سلوكي (تغطيها `crawl` فقط): `periods`, `days`, `reports`, `promotions`, `payment-methods`, `inventory/stock|purchases|recipes|production|suppliers`, `supply/petty|compliance`, `franchise-fees`, `insights`, `audit`.
+
+## ترتيب التنفيذ المقترح (`/test-feature`)
+
+1. `supplier-payments` + `purchase-returns` (مالي، طرفا القيد، تحقق من توازن الميزان بعد كل عملية).
+2. `production orders` (تكلفة ومخزون).
+3. `franchise-fees` (إصدار رسوم وضريبة).
+4. `zatca` إدارة المستندات وإعادة المحاولة.
+5. تقارير المبيعات والـ insights (مقارنة الأرقام بمجموع الطلبات الحقيقية، مع احترام بداية يوم العمل).
+6. صلاحيات `tenders`/`channels`/`branch-price` وعزل الشركات.
+
+كل بند: خطة في `specs/<feature>.md`، اختبارات، تقرير أخطاء في `docs/bugs/` إن وُجد، PR مستقل.
 
 ## ما تمت تغطيته
 
