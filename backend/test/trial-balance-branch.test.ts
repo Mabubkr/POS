@@ -13,9 +13,9 @@ describe('ميزان فرع واحد', () => {
     assert.deepEqual([t.debit, t.credit], [0, 5000]);
   });
   it('الفرع المرسل (جانب دائن فقط): يُضاف رصيد مدين', () => {
-    const r = withInterBranchRow([row('1300', 0, 3200), row('5100', 3200, 0), row('4000', 0, 0)]);
+    const r = withInterBranchRow([row('1300', 0, 3200), row('5400', 500, 0)]);
     assert.equal(r.totalDebit, r.totalCredit);
-    assert.equal(r.rows.find((x) => x.account === '1310')!.debit, 3200);
+    assert.equal(r.rows.find((x) => x.account === '1310')!.debit, 2700);
   });
   it('ميزان متوازن أصلًا لا يتغير ولا يُضاف له صف', () => {
     const rows = [row('1300', 100, 0), row('5100', 0, 100)];
