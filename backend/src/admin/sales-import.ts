@@ -17,6 +17,9 @@ type Row = Record<string, unknown>;
 export interface SalesImportResult { created: number; updated: number; errors: { row: number; message: string }[] }
 
 const SOURCE = 'FOODICS';
+/** حدود أعمدة Int في القاعدة: قيمة أكبر تُفشل الدفعة كلها، فتُرفض الفاتورة بدلًا من ذلك */
+const MAX_INT = 2_000_000_000;
+const MAX_QTY = 1_000_000;
 const str = (v: unknown) => (v == null ? '' : String(v).trim());
 class RowError extends Error {}
 
@@ -35,6 +38,7 @@ const money = (v: unknown, label: string, required = true) => {
   }
   const n = Number(s);
   if (!isFinite(n) || n < 0) throw new RowError(`${label} غير صحيح`);
+  if (n * 100 > MAX_INT) throw new RowError(`${label} كبير جدًا`);
   return Math.round(n * 100);
 };
 
@@ -100,6 +104,7 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
       const qtyS = str(r.quantity) || '1';
       const qty = Number(qtyS);
       if (!Number.isInteger(qty) || qty <= 0) throw new RowError('الكمية عدد صحيح موجب');
+      if (qty > MAX_QTY) throw new RowError('الكمية كبيرة جدًا');
       const rate = str(r.taxRate) ? Number(str(r.taxRate).replace('%', '')) : 15;
       if (!isFinite(rate) || rate < 0 || rate > 100) throw new RowError('نسبة الضريبة غير صحيحة');
       const line: Line | null = orderLevel ? null : { row, product, sku, qty, unit: money(r.unitPrice, 'سعر الوحدة شامل الضريبة'), discount: money(r.discount, 'الخصم', false), rate: Math.round(rate * 100) };
@@ -122,7 +127,9 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
           const sub = amt(r.orderSubtotal, 'المجموع'), disc = amt(r.orderDiscount, 'الخصم'), tax = amt(r.orderTaxes, 'الضريبة');
           const charges = amt(r.orderCharges, 'الرسوم');
           const rnd = Math.round(Number(str(r.rounding).replace(/,/g, '') || 0) * 100);
+          if (!isFinite(rnd) || Math.abs(rnd) > MAX_INT) throw new RowError('التقريب غير صحيح');
           const gross = sub - disc + charges + rnd + (taxInclusive ? 0 : tax);
+          if (gross + disc > MAX_INT) throw new RowError('إجمالي الفاتورة كبير جدًا');
           if (gross < 0 || tax > gross) throw new RowError('مجاميع الفاتورة غير متسقة (الضريبة أكبر من الإجمالي)');
           totals = { gross, vat: tax, discount: disc };
         }
@@ -141,6 +148,7 @@ export async function importSales(prisma: PrismaService, companyId: string, scop
         invoices.set(key, inv);
       }
       inv.rows.push(row);
+      if (line && inv.lines.reduce((s, l) => s + l.unit * l.qty, 0) + line.unit * line.qty > MAX_INT) throw new RowError('إجمالي الفاتورة كبير جدًا');
       if (line) inv.lines.push(line);
       else if (inv.lines.length || inv.rows.length > 1) throw new RowError(`الفاتورة ${ref} مكررة في ملف بلا أصناف`);
     } catch (e) {
