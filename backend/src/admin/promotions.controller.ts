@@ -105,8 +105,10 @@ export class PromotionsController {
   }
 
   /** يتحقق من المنطق ومن أن المعرّفات تخص المنشأة ويجهّز بيانات الحفظ */
-  private async build(a: AdminContext, dto: PromotionDto) {
+  private async build(a: AdminContext, dto: PromotionDto, wasActive?: boolean) {
     const kind = dto.kind;
+    // MinLength يحسب المسافات؛ الاسم بعد القص هو ما يُحفظ فيجب أن يبقى اسمًا
+    if (dto.name.trim().length < 2) throw new BadRequestException('اسم العرض مطلوب');
     if (kind === 'PERCENT' && (dto.value < 1 || dto.value > 100)) throw new BadRequestException('النسبة بين 1 و100');
     if ((kind === 'AMOUNT' || kind === 'FIXED_PRICE') && dto.value < 1) throw new BadRequestException(kind === 'AMOUNT' ? 'مبلغ الخصم مطلوب' : 'السعر مطلوب');
     if (kind === 'BUY_GET') {
@@ -148,7 +150,8 @@ export class PromotionsController {
       fromMinute: dto.fromMinute ?? null,
       toMinute: dto.toMinute ?? null,
       maxUnits: dto.maxUnits ?? null,
-      isActive: dto.isActive ?? true,
+      // التعديل بلا isActive يُبقي الحالة كما هي (لا يعيد تفعيل عرض موقوف)
+      isActive: dto.isActive ?? wasActive ?? true,
     };
   }
 
@@ -163,7 +166,7 @@ export class PromotionsController {
   async update(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PromotionDto) {
     const cur = await this.prisma.promotion.findFirst({ where: { id, companyId: a.companyId } });
     if (!cur) throw new NotFoundException();
-    const p = await this.prisma.promotion.update({ where: { id }, data: await this.build(a, dto) });
+    const p = await this.prisma.promotion.update({ where: { id }, data: await this.build(a, dto, cur.isActive) });
     return { ...p, status: this.status(p) };
   }
 
