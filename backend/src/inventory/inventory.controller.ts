@@ -360,11 +360,14 @@ export class InventoryController {
       if (!sku || !sku.startsWith(`${prefix}-`)) sku = await nextCode(this.prisma, a.companyId, prefix, (c) => this.itemSkuTaken(a.companyId, c));
     }
     const cat = await this.categoryFor(a.companyId, dto.categoryId);
-    const { companyId: _c, ...data } = this.itemData(dto, a.companyId);
+    const { companyId: _c, ...data } = this.itemData(dto, a.companyId, item.isActive);
     return this.prisma.inventoryItem.update({ where: { id }, data: { ...data, sku, categoryId: cat?.id ?? null, group: cat?.name ?? null } });
   }
 
-  private itemData(dto: ItemDto, companyId: string) {
+  private itemData(dto: ItemDto, companyId: string, wasActive?: boolean) {
+    // MinLength(1) يقبل المسافات ثم يُقصّ فيُحفظ اسم/وحدة فارغة
+    if (!dto.name.trim()) throw new BadRequestException('اسم الصنف مطلوب');
+    if (!dto.baseUnit.trim()) throw new BadRequestException('الوحدة الأساسية مطلوبة');
     if (dto.purchaseUnit && !Fx.of(dto.purchaseFactor ?? 0).isPos()) {
       throw new BadRequestException('أدخل كم وحدة أساسية في وحدة الشراء');
     }
@@ -384,7 +387,8 @@ export class InventoryController {
       franchisePolicy: dto.franchisePolicy,
       ...(dto.shelfLifeDays !== undefined ? { shelfLifeDays: dto.shelfLifeDays || null } : {}),
       reorderLevel: dto.reorderLevel ? Fx.of(dto.reorderLevel).toFixed(4) : null,
-      isActive: dto.isActive ?? true,
+      // التعديل بلا isActive يُبقي الحالة (لا يعيد تفعيل صنف موقوف)
+      isActive: dto.isActive ?? wasActive ?? true,
     };
   }
 
@@ -482,7 +486,14 @@ export class InventoryController {
   @RequirePermission('inventory.suppliers')
   @Post('suppliers')
   createSupplier(@CurrentAdmin() a: AdminContext, @Body() dto: SupplierDto) {
-    return this.prisma.supplier.create({ data: { ...dto, companyId: a.companyId } });
+    return this.prisma.supplier.create({ data: { ...dto, name: this.supplierName(dto), companyId: a.companyId } });
+  }
+
+  /** الاسم بعد القص؛ المسافات وحدها ليست اسمًا */
+  private supplierName(dto: SupplierDto) {
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('اسم المورد مطلوب');
+    return name;
   }
 
   @RequirePermission('inventory.suppliers')
@@ -490,7 +501,7 @@ export class InventoryController {
   async updateSupplier(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SupplierDto) {
     const s = await this.prisma.supplier.findFirst({ where: { id, companyId: a.companyId } });
     if (!s) throw new NotFoundException();
-    return this.prisma.supplier.update({ where: { id }, data: dto });
+    return this.prisma.supplier.update({ where: { id }, data: { ...dto, name: this.supplierName(dto) } });
   }
 
   @RequirePermission('inventory.suppliers', 'inventory.payments')
