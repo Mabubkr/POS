@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin } from '../auth/admin-auth.guard';
 import { can } from '../auth/permissions';
 import { CurrentPlatform, PlatformCtx, PlatformGuard, PlatformRoles } from '../platform/platform.guard';
+import { assertTeamMember } from '../platform/team-member';
 
 const CATEGORIES = ['QUESTION', 'PROBLEM', 'REQUEST', 'BILLING'];
 const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
@@ -81,15 +82,19 @@ export class SupportController {
   @UseGuards(AdminAuthGuard)
   @Post('support/tickets')
   async open(@CurrentAdmin() a: AdminContext, @Body() dto: OpenDto) {
-    const recent = await this.prisma.supportTicket.count({ where: { companyId: a.companyId, createdAt: { gte: new Date(Date.now() - 3600_000) } } });
-    if (recent >= 10) throw new BadRequestException('فتحت تذاكر كثيرة خلال ساعة — أضف ما تريد كرد في تذكرة مفتوحة');
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: a.userId }, select: { name: true } });
-    const t = await this.prisma.supportTicket.create({ data: {
+    // العدّ والإنشاء تحت قفل المنشأة: طلبات متزامنة كانت تتجاوز الحد (15 طلبًا معًا فتحت 13 تذكرة)
+    const t = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('support.open:' || ${a.companyId}))`;
+      const recent = await tx.supportTicket.count({ where: { companyId: a.companyId, createdAt: { gte: new Date(Date.now() - 3600_000) } } });
+      if (recent >= 10) throw new BadRequestException('فتحت تذاكر كثيرة خلال ساعة — أضف ما تريد كرد في تذكرة مفتوحة');
+      return tx.supportTicket.create({ data: {
       companyId: a.companyId, createdById: a.userId, createdByName: user.name,
       subject: dto.subject.trim(), category: dto.category, priority: dto.priority,
       context: (dto.context ?? undefined) as Prisma.InputJsonValue | undefined,
       messages: { create: { authorKind: 'USER', authorId: a.userId, authorName: user.name, body: dto.body.trim() } },
-    } });
+      } });
+    });
     return { id: t.id, number: t.number };
   }
 
@@ -201,6 +206,7 @@ export class SupportController {
   @HttpCode(200)
   async pSet(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PlatformSetDto) {
     if (!(await this.prisma.supportTicket.findUnique({ where: { id } }))) throw new NotFoundException();
+    await assertTeamMember(this.prisma, dto.assignedToId, ['OWNER', 'MANAGER', 'SUPPORT']);
     await this.prisma.supportTicket.update({ where: { id }, data: {
       ...(dto.status ? { status: dto.status, ...(dto.status === 'CLOSED' || dto.status === 'RESOLVED' ? { closedAt: new Date() } : {}) } : {}),
       ...(dto.priority ? { priority: dto.priority } : {}),
