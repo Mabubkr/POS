@@ -14,7 +14,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # يحدد ما تغيّر ليشغّل كل وظيفة عند الحاجة فقط (توفير دقائق Actions: اختبارات المتصفح وحدها ~18 دقيقة).
+  # الوظائف المتخطاة تُعدّ ناجحة عند GitHub فلا يتعطل الدمج ولا نشر Render.
+  # أي خطأ في الحساب (قاعدة مقارنة مفقودة، دفع بالقوة...) يشغّل كل شيء.
+  changes:
+    name: تحديد ما تغيّر
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.f.outputs.backend }}
+      dashboard: ${{ steps.f.outputs.dashboard }}
+      e2e: ${{ steps.f.outputs.e2e }}
+      cashier: ${{ steps.f.outputs.cashier }}
+      live: ${{ steps.f.outputs.live }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          BASE="$PUSH_BEFORE"
+          [ "$EVENT" = "pull_request" ] && BASE="$PR_BASE"
+          ALL=0
+          if [ -z "$BASE" ] || echo "$BASE" | grep -qE '^0+$' || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then ALL=1; fi
+          FILES=""
+          if [ "$ALL" = 0 ]; then FILES=$(git diff --name-only "$BASE" "$HEAD_SHA") || ALL=1; fi
+          echo "الملفات المتغيرة:"; echo "$FILES"; echo "الكل: $ALL"
+          check() { if [ "$ALL" = 1 ]; then echo true; elif echo "$FILES" | grep -qE "$1"; then echo true; else echo false; fi; }
+          SRV='backend/(src|prisma)/|backend/package(-lock)?\.json'
+          {
+            echo "backend=$(check '^backend/')"
+            echo "dashboard=$(check '^dashboard/')"
+            echo "e2e=$(check "^(dashboard/|$SRV)")"
+            echo "cashier=$(check '^cashier_app/')"
+            echo "live=$(check "^(cashier_app/|$SRV|backend/test/live-cashier\\.ts)")"
+          } | tee -a "$GITHUB_OUTPUT"
+
   backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     name: الخادم (بناء + اختبارات تكامل)
     runs-on: ubuntu-latest
     services:
@@ -53,6 +95,8 @@ jobs:
         run: npm test
 
   dashboard:
+    needs: changes
+    if: needs.changes.outputs.dashboard == 'true'
     name: لوحة التحكم (أنواع + بناء)
     runs-on: ubuntu-latest
     defaults:
@@ -73,6 +117,8 @@ jobs:
           NEXT_PUBLIC_SAME_ORIGIN: '1'
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     name: لوحة التحكم (اختبارات المتصفح)
     runs-on: ubuntu-latest
     services:
@@ -124,6 +170,8 @@ jobs:
           retention-days: 7
 
   cashier:
+    needs: changes
+    if: needs.changes.outputs.cashier == 'true'
     name: الكاشير (تحليل + اختبارات)
     runs-on: ubuntu-latest
     defaults:
@@ -143,6 +191,8 @@ jobs:
       - run: flutter test
 
   cashier-live:
+    needs: changes
+    if: needs.changes.outputs.live == 'true'
     name: الكاشير مع الخادم الحقيقي (مزامنة وانقطاع وإغلاق وردية)
     runs-on: ubuntu-latest
     services:
