@@ -47,3 +47,4 @@ db-copy/
 
 # Playwright test MCP server (testing agents): page snapshots
 .playwright-mcp/
+.local-ci/ 
