@@ -9,6 +9,7 @@ import { hashPassword, signJwt } from '../auth/crypto';
 import { AdminAuthGuard, AdminContext, CurrentAdmin } from '../auth/admin-auth.guard';
 import { forgetCompany } from '../auth/access';
 import { PlatformGuard, PlatformRoles } from '../platform/platform.guard';
+import { assertTeamMember } from '../platform/team-member';
 import { recordError } from '../platform/errors';
 import { seedCoffeeDemo } from './seed';
 
@@ -117,6 +118,9 @@ export class DemoController {
     const { plan, days } = await this.trialDays();
 
     const r = await this.prisma.$transaction(async (tx) => {
+      // تسجيلان متزامنان بالبريد نفسه كانا ينشئان منشأتين بمستخدم واحد البريد (الدخول يصبح ملتبسًا)
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('demo.email:' || ${email}))`;
+      if (await tx.user.findFirst({ where: { email } })) throw new BadRequestException('هذا البريد مسجّل مسبقًا — سجّل الدخول به، أو استخدم بريدًا آخر');
       const c = await tx.company.create({ data: {
         name: dto.companyName.trim(), zatcaMode: 'OFF', isDemo: true, planCode: plan?.code ?? null, plan: plan?.name ?? 'تجريبية',
         maxBranches: plan?.maxBranches ?? null, maxDevices: plan?.maxDevices ?? null, maxUsers: plan?.maxUsers ?? null,
@@ -183,6 +187,7 @@ export class DemoController {
   @Put('platform/demo/:id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DemoUpdateDto) {
     if (!(await this.prisma.demoRequest.findUnique({ where: { id } }))) throw new NotFoundException();
+    await assertTeamMember(this.prisma, dto.ownerAdminId, ['OWNER', 'MANAGER', 'SALES']);
     await this.prisma.demoRequest.update({ where: { id }, data: {
       ...(dto.status ? { status: dto.status } : {}),
       ...(dto.salesNotes !== undefined ? { salesNotes: dto.salesNotes || null } : {}),
@@ -201,6 +206,8 @@ export class DemoController {
     const d = await this.prisma.demoRequest.findUnique({ where: { id } });
     if (!d?.companyId) throw new NotFoundException();
     const c = await this.prisma.company.findUniqueOrThrow({ where: { id: d.companyId } });
+    // طلب ديمو تحوّل لمنشأة مشتركة: التمديد من هنا كان يمنح اشتراكًا مجانيًا (حتى لدور المبيعات)
+    if (!c.isDemo) throw new BadRequestException('المنشأة لم تعد تجريبية — اشتراكها يُعدَّل من صفحة الشركة');
     const from = Math.max(Date.now(), c.subscriptionEndsAt?.getTime() ?? 0);
     const until = new Date(from + dto.days * 86400_000);
     await this.prisma.company.update({ where: { id: c.id }, data: { subscriptionEndsAt: until } });
