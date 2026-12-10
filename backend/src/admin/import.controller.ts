@@ -46,6 +46,8 @@ const bool = (v: unknown, dflt = true) => {
 /** العمود موجود وفيه قيمة؟ الغائب يعني «لا تغيّر» لا «صفر» */
 const has = (v: unknown) => str(v) !== '';
 const MAX_INT = 2_000_000_000;
+/** حد الكميات العشرية (الأعمدة Decimal(18,4)) بهامش أمان */
+const MAX_QTY = 1_000_000_000;
 const int = (v: unknown, label: string, dflt?: number) => {
   const s = str(v);
   if (!s) {
@@ -344,6 +346,7 @@ export class ImportController {
     const positive = (v: unknown, label: string) => {
       const n = Number(str(v).replace(/,/g, ''));
       if (!(n > 0) || !isFinite(n)) throw new RowError(`${label} يجب أن تكون رقمًا أكبر من صفر`);
+      if (n > MAX_QTY) throw new RowError(`${label} كبيرة جدًا (الحد الأقصى ${MAX_QTY.toLocaleString('en')})`);
       return n;
     };
     return this.each(dto.rows, async (r) => {
@@ -394,6 +397,8 @@ export class ImportController {
       const itemKey = req(r.item, 'الصنف');
       const branch = await this.prisma.branch.findFirst({ where: { companyId: a.companyId, name: branchName }, select: { id: true } });
       if (!branch) throw new RowError(`الفرع "${branchName}" غير موجود`);
+      // المشرف المحدود بفروع لا يغيّر مستويات فرع خارج نطاقه
+      if (a.branchIds && !a.branchIds.includes(branch.id)) throw new RowError(`الفرع "${branchName}" خارج نطاق صلاحيتك`);
       const item = await this.prisma.inventoryItem.findFirst({
         where: { companyId: a.companyId, OR: [{ sku: itemKey.toUpperCase() }, { name: itemKey }] }, select: { id: true, supplyMode: true },
       });
@@ -409,6 +414,7 @@ export class ImportController {
       const min = Number(minRaw), max = Number(maxRaw);
       if (!minRaw || !maxRaw || !(min >= 0) || !(max > 0) || !isFinite(min) || !isFinite(max)) throw new RowError('الحد الأدنى والأعلى مطلوبان (أرقام)');
       if (max < min) throw new RowError('الحد الأعلى يجب أن يكون أكبر من الأدنى أو مساويًا له');
+      if (max > MAX_QTY) throw new RowError(`الحد الأعلى كبير جدًا (الحد الأقصى ${MAX_QTY.toLocaleString('en')})`);
       const data = { minQty: min.toFixed(4), maxQty: max.toFixed(4) };
       await this.prisma.parLevel.upsert({ where, create: { companyId: a.companyId, branchId: branch.id, itemId: item.id, ...data }, update: data });
       return existing ? 'updated' : 'created';
