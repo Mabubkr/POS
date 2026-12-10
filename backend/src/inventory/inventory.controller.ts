@@ -1,15 +1,18 @@
 import { oneBranch } from '../auth/scope';
 import {
   BadRequestException,
-  ForbiddenException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards,
+  ForbiddenException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { InventoryItemType, StockDocType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested, ValidateIf } from 'class-validator';
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested, ValidateIf, isUUID } from 'class-validator';
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { businessDateOf, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { writeJournalCsv } from './journal-export';
 import { assertSince, branchesOf, dateRange, pageOf, sinceOn, sinceOnDocs, WinQuery } from '../common/list-window';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { Fx } from './fx';
@@ -192,6 +195,7 @@ export class InventoryController {
     private readonly stock: StockService,
     private readonly production: ProductionService,
     private readonly stockReports: StockReportsService,
+    private readonly audit: AuditService,
   ) {}
 
   // ───────────── تصنيفات المخزون ─────────────
@@ -786,5 +790,47 @@ export class InventoryController {
   journal(@CurrentAdmin() a: AdminContext, @Query('page') page = '1') {
     if (a.branchIds) throw new ForbiddenException('دفتر القيود على مستوى المنشأة للإدارة المركزية');
     return this.stock.journalList(a.companyId, Math.max(1, parseInt(page) || 1));
+  }
+
+  /**
+   * تصدير دفتر اليومية CSV لفترة (للمحاسب أو للاستيراد في برنامج المحاسبة): سطر لكل بند، وكل قيد كامل ومتوازن.
+   * الإدارة المركزية فقط، والفترة إلزامية وحدّها سنة. التصدير يُسجَّل في سجل التدقيق.
+   */
+  @Get('reports/journal/export')
+  @RequirePermission('inventory.reports')
+  async exportJournal(
+    @CurrentAdmin() a: AdminContext,
+    @Res() res: Response,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    if (a.branchIds) throw new ForbiddenException('دفتر القيود على مستوى المنشأة للإدارة المركزية');
+    if (!from || !to) throw new BadRequestException('حدّد الفترة: من وإلى');
+    const win = dateRange({ from, to }); // يرفض التاريخ غير الصحيح
+    if (from > to) throw new BadRequestException('تاريخ البداية بعد النهاية');
+    if (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime() > 366 * 86400_000) throw new BadRequestException('الفترة أطول من سنة: قسّمها على فترات');
+    if (branchId !== undefined) {
+      if (!isUUID(branchId)) throw new BadRequestException('معرّف الفرع غير صحيح');
+      if (!(await this.prisma.branch.findFirst({ where: { id: branchId, companyId: a.companyId }, select: { id: true } }))) throw new NotFoundException('الفرع غير موجود');
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="journal-${from}_${to}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const r = await writeJournalCsv(
+        this.prisma,
+        (chunk) => new Promise<void>((ok, fail) => (res.write(chunk, 'utf8', (e) => (e ? fail(e) : ok())))),
+        { companyId: a.companyId, from: win!.gte!, to: win!.lte!, branchId },
+      );
+      res.end();
+      await this.audit.record({
+        companyId: a.companyId, userId: a.userId, action: 'journal.export', label: 'تصدير دفتر اليومية (CSV)',
+        entity: 'journal', meta: { from, to, branchId: branchId ?? null, entries: r.entries, lines: r.lines },
+      });
+    } catch (e) {
+      // ملف مقطوع لا يُسلَّم على أنه كامل: نقطع الاتصال بدل إنهائه بسلام
+      res.destroy(e as Error);
+    }
   }
 }

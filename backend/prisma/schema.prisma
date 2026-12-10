@@ -1021,6 +1021,7 @@ model JournalLine {
 
   entry     JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
 
+  @@index([entryId])
   @@index([account])
   @@index([supplierId])
 }

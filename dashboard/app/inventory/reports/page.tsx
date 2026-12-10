@@ -3,7 +3,7 @@ import { BranchPicker } from '../../../components/SearchSelect';
 
 import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../../components/Shell';
-import { api, Branch, sar } from '../../../lib/api';
+import { api, Branch, downloadFile, sar } from '../../../lib/api';
 import { InvItem, qtyLabel, today, unitCostLabel } from '../../../lib/inventory';
 import Analytics from './Analytics';
 
@@ -34,6 +34,9 @@ export default function InventoryReportsPage() {
   const [trial, setTrial] = useState<Trial | null>(null);
   const [jr, setJr] = useState<Journal | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // تصدير دفتر اليومية للمحاسب: كل الفروع افتراضيًا (على عكس بقية التبويبات)
+  const [xBranch, setXBranch] = useState('');
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     Promise.all([api<Branch[]>('/admin/branches'), api<InvItem[]>('/admin/inventory/items')])
@@ -51,11 +54,26 @@ export default function InventoryReportsPage() {
     if (tab === 'journal') api<Journal>(`/admin/inventory/reports/journal?page=${page}`).then(setJr).catch(fail);
   }, [tab, branchId, itemId, from, to, page]);
 
+  const exportJournal = async () => {
+    setError(null);
+    setExporting(true);
+    try {
+      await downloadFile(`/admin/inventory/reports/journal/export?${new URLSearchParams({ from, to, ...(xBranch ? { branchId: xBranch } : {}) })}`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const dates = (
     <>
       <label className="inline">من <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
       <label className="inline">إلى <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
     </>
+  );
+  const branchSelFor = (value: string, set: (v: string) => void) => (
+    <BranchPicker branches={branches} value={value} onChange={set} allLabel="كل الفروع" />
   );
   const branchSel = (allowAll: boolean) => (
     <BranchPicker branches={branches} value={branchId} onChange={(v) => setBranchId(v)} allLabel={allowAll ? 'كل الفروع' : undefined} />
@@ -205,6 +223,12 @@ export default function InventoryReportsPage() {
 
       {tab === 'journal' && jr && (
         <>
+          <div className="toolbar">
+            {branchSelFor(xBranch, setXBranch)}
+            {dates}
+            <button className="btn" disabled={exporting} onClick={exportJournal}>{exporting ? 'جارٍ التصدير…' : 'تصدير CSV للمحاسب'}</button>
+          </div>
+          <p className="muted small">الملف للفترة المحددة (حتى سنة): سطر لكل بند قيد بمدين ودائن بالريال، وقيود المخزون والمشتريات والموردين وتكلفة المبيعات فقط؛ قيود الإيرادات غير مشمولة بعد.</p>
           {jr.rows.map((e) => (
             <div key={e.id} className="card mt">
               <div className="card-head"><strong>{e.memo}</strong><span className="muted small">{e.date.slice(0, 10)}</span></div>
