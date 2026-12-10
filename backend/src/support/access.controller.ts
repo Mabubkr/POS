@@ -67,18 +67,25 @@ export class SupportAccessController {
       throw new BadRequestException('التذكرة غير موجودة');
     }
     const me = await this.prisma.user.findUniqueOrThrow({ where: { id: a.userId }, select: { name: true } });
-    // إذن واحد ساري فقط: الجديد يحل محل القديم
-    const old = await activeGrant(this.prisma, a.companyId);
-    const g = await this.prisma.$transaction(async (tx) => {
-      if (old) await tx.supportAccess.update({ where: { id: old.id }, data: { revokedAt: new Date(), revokedByName: `${me.name} (استُبدل بإذن جديد)` } });
-      return tx.supportAccess.create({
+    // إذن واحد ساري فقط: الجديد يحل محل القديم. القفل يمنع طلبين متوازيين من ترك إذنين ساريين
+    const { g, olds } = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${a.companyId}))`;
+      const olds = await tx.supportAccess.findMany({ where: { companyId: a.companyId, revokedAt: null, expiresAt: { gt: new Date() } }, select: { id: true } });
+      if (olds.length) {
+        await tx.supportAccess.updateMany({
+          where: { id: { in: olds.map((o) => o.id) } },
+          data: { revokedAt: new Date(), revokedByName: `${me.name} (استُبدل بإذن جديد)` },
+        });
+      }
+      const g = await tx.supportAccess.create({
         data: {
           companyId: a.companyId, mode: dto.mode, reason: dto.reason?.trim() || null, ticketId: dto.ticketId ?? null,
           grantedById: a.userId, grantedByName: me.name, expiresAt: new Date(Date.now() + dto.hours * 3600_000),
         },
       });
+      return { g, olds };
     });
-    if (old) forgetGrant(old.id);
+    for (const o of olds) forgetGrant(o.id);
     if (g.ticketId) {
       await this.prisma.supportMessage.create({
         data: {
