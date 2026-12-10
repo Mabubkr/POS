@@ -181,13 +181,11 @@ describe('تصدير دفتر اليومية', () => {
 
   it('E7: التصدير يُسجَّل في سجل التدقيق بالفترة وعدد القيود', async () => {
     // E6 صدّر قبله بمستخدم آخر (المحاسب)، والتسجيل يكتمل بعد الرد: ننتظر صفّ المالك تحديدًا لا «آخر صف»
-    const since = new Date(Date.now() - 1000);
+    const where = { companyId: f.companyId, action: 'journal.export', userId: f.ownerId };
+    const before = await c.prisma.auditLog.count({ where });
     await x(`from=${D(1)}&to=${D(31)}`);
-    let row = null;
-    for (let i = 0; i < 50 && !row; i++) {
-      row = await c.prisma.auditLog.findFirst({ where: { companyId: f.companyId, action: 'journal.export', userId: f.ownerId, createdAt: { gte: since } }, orderBy: { createdAt: 'desc' } });
-      if (!row) await new Promise((r) => setTimeout(r, 100));
-    }
+    for (let i = 0; i < 50 && (await c.prisma.auditLog.count({ where })) <= before; i++) await new Promise((r) => setTimeout(r, 100));
+    const row = await c.prisma.auditLog.findFirst({ where, orderBy: { createdAt: 'desc' } });
     assert.ok(row, 'سجل التدقيق');
     assert.equal(row.userId, f.ownerId);
     const m = row.meta as Record<string, unknown>;
