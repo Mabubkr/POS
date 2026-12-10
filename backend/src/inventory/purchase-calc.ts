@@ -11,6 +11,9 @@ import { Fx, allocate } from './fx';
  *  ضريبة المشتريات لا تدخل في التكلفة (قابلة للاسترداد كضريبة مدخلات).
  */
 
+/** أقصى مبلغ لسطر أو لفاتورة: 100 مليار هللة (مليار ريال) */
+const MAX_AMOUNT = 1e11;
+
 export interface LineIn {
   quantity: string | number;
   factor: string | number; // وحدات أساسية في الوحدة المُدخلة
@@ -42,11 +45,14 @@ export function computeInvoice(
     if (Fx.of(l.factor).cmp(0) <= 0) throw new Error(`السطر ${i + 1}: معامل التحويل غير صحيح`);
     const net = q.mul(l.unitPrice).round() - (l.lineDiscount ?? 0);
     if (net < 0) throw new Error(`السطر ${i + 1}: الخصم أكبر من قيمة السطر`);
+    // سقف معقول: أكبر من ذلك خطأ إدخال (وإلا فاض عمود الحساب في القاعدة وصار 500)
+    if (!Number.isSafeInteger(net) || net > MAX_AMOUNT) throw new Error(`السطر ${i + 1}: القيمة كبيرة جدًا`);
     return net;
   });
   const subtotal = nets.reduce((a, b) => a + b, 0);
   if (discount < 0 || otherCharges < 0 || chargesVat < 0) throw new Error('القيم لا تكون سالبة');
   if (discount > subtotal) throw new Error('خصم الفاتورة أكبر من مجموع الأسطر');
+  if (subtotal > MAX_AMOUNT || otherCharges > MAX_AMOUNT || chargesVat > MAX_AMOUNT) throw new Error('قيمة الفاتورة كبيرة جدًا');
 
   const discounts = allocate(discount, nets);
   const charges = allocate(otherCharges, nets);
