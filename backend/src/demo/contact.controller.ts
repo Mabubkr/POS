@@ -5,6 +5,7 @@ import type { Request } from 'express';
 import { IsEmail, IsIn, IsNumber, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlatformGuard, PlatformRoles } from '../platform/platform.guard';
+import { assertTeamMember } from '../platform/team-member';
 
 const TOPICS = ['QUESTION', 'QUOTE', 'SUPPORT', 'PARTNER', 'OTHER'];
 const STATUSES = ['NEW', 'REPLIED', 'CLOSED'];
@@ -91,6 +92,7 @@ export class ContactController {
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ContactUpdateDto) {
     const m = await this.prisma.contactMessage.findUnique({ where: { id } });
     if (!m) throw new NotFoundException();
+    await assertTeamMember(this.prisma, dto.ownerAdminId, ['OWNER', 'MANAGER', 'SALES']);
     await this.prisma.contactMessage.update({ where: { id }, data: {
       ...(dto.status ? { status: dto.status, ...(dto.status === 'REPLIED' && !m.repliedAt ? { repliedAt: new Date() } : {}) } : {}),
       ...(dto.adminNotes !== undefined ? { adminNotes: dto.adminNotes || null } : {}),
