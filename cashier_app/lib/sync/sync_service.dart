@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory, File;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as pth;
 import '../core/error_reporter.dart';
 import '../data/api_client.dart';
+import '../data/image_store.dart';
 import '../data/local_db.dart';
 import '../models/menu.dart';
 import '../core/i18n.dart';
@@ -65,6 +68,38 @@ class SyncService extends ChangeNotifier {
   int pending = 0;
   DateTime? lastSync;
   Menu? menu;
+
+  /// صور المنتجات المحفوظة على الجهاز (تظهر بلا إنترنت). null إن لم يتوفر مجلد للتخزين (اختبارات بقاعدة وهمية)
+  ImageStore? _images;
+  ImageStore? get images {
+    if (_images != null) return _images;
+    try {
+      return _images = ImageStore(Directory(pth.join(db.dataDir, ImageStore.folder)));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  set images(ImageStore? s) => _images = s;
+
+  /// ملف صورة المنتج على الجهاز إن وُجد
+  File? imageFile(String path) => images?.fileFor(path);
+
+  bool _imagesSyncing = false;
+  Future<void> _syncImages(Menu m) async {
+    final s = images;
+    if (s == null || _imagesSyncing) return;
+    _imagesSyncing = true;
+    try {
+      final paths = [for (final pr in m.products) if (pr.imageUrl != null && pr.imageUrl!.isNotEmpty) pr.imageUrl!];
+      if (await s.sync(paths, api.fileUrl)) notifyListeners();
+    } catch (e) {
+      debugPrint('image sync failed: $e');
+    } finally {
+      _imagesSyncing = false;
+    }
+  }
 
   /// فرق ساعة الجهاز عن الخادم (موجب = الجهاز متقدم) من آخر مزامنة ناجحة.
   /// يوم العمل والفاتورة يُبنيان على ساعة الجهاز، فالساعة الخاطئة تضع مبيعات الوردية في يوم خاطئ.
@@ -133,6 +168,9 @@ class SyncService extends ChangeNotifier {
     if (menu != null) activeCountry = menu!.store.country;
     final logoB64 = await db.get('logo_bytes');
     if (logoB64 != null && logoB64.isNotEmpty) logo = base64Decode(logoB64);
+    try {
+      await images?.load();
+    } catch (_) {}
     await pullMenu();
     await pushNow();
     _pushTimer = Timer.periodic(const Duration(seconds: 15), (_) => pushNow());
@@ -172,6 +210,7 @@ class SyncService extends ChangeNotifier {
       activeCountry = menu!.store.country;
       await db.bumpInvoiceSeq(menu!.store.lastInvoiceSeq);
       await _syncLogo(menu!.store.logoUrl);
+      unawaited(_syncImages(menu!)); // في الخلفية: لا تؤخر المنيو ولا البيع
       state = SyncState.online;
       _authOk();
     } catch (e) {
