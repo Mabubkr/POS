@@ -29,7 +29,7 @@
 ### P2: واجهة ومحتوى
 11. `menu-qr` و`menu-design` (13 مسارًا بدون أي اختبار؛ `GET /public/menu/:code` عام).
 12. ✅ `import` (`branches`, `categories`, `modifiers`, `suppliers` + مصفوفة صلاحيات كل المسارات، وتحديث المنتجات والمخزون الجزئي) — `admin-import-basic.test.ts` (I1–I9)؛ ثغرات: `docs/bugs/2026-12-09-import-overwrites-and-plan-limit.md`. و`roles` و`users` — `admin-import-users.test.ts` (U1–U8)؛ ثغرات: `docs/bugs/2026-12-10-import-users-roles-reactivate-wipe.md`. حماية آخر مدير وكود الموظف: `admin-last-admin.test.ts` (G1–G6)؛ `docs/bugs/2026-12-10-last-admin-and-same-name-cashier.md`. و`recipes` و`parLevels` و`sales` — `admin-import-stock-sales.test.ts` (R1–R2, P1–P2, S1–S5)؛ `docs/bugs/2026-12-10-import-par-levels-scope-and-overflow.md`. ✅ استيراد Excel مكتمل.
-13. صفحات الواجهة التي لا يذكرها أي اختبار سلوكي (تغطيها `crawl` فقط): `periods`, `days`, `reports`, `promotions`, `payment-methods`, `inventory/stock|purchases|recipes|production|suppliers`, `supply/petty|compliance`, `franchise-fees`, `insights`, `audit`.
+13. صفحات الواجهة التي لا يذكرها أي اختبار سلوكي (تغطيها `crawl` فقط). ✅ الخلفية لـ`periods` و`days` (الورديات العابرة لبداية اليوم، إقفال الشهر، المتأخر، المرتجع بعد الإقفال، النطاق) — `days-periods.test.ts` (D1–D7, P1–P3)؛ `docs/bugs/2026-12-10-recount-month-lock-and-concurrent-close.md`. المتبقي (واجهة وخلفية): `periods`/`days` من الواجهة, `reports`, `promotions`, `payment-methods`, `inventory/stock|purchases|recipes|production|suppliers`, `supply/petty|compliance`, `franchise-fees`, `insights`, `audit`.
 
 ## ترتيب التنفيذ المقترح (`/test-feature`)
 

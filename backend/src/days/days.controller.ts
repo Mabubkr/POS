@@ -108,8 +108,10 @@ export class DaysController {
     });
     if (!s) throw new NotFoundException('الوردية غير موجودة');
     if (!s.closedAt) throw new BadRequestException('الوردية مفتوحة بعد — يُدخل النقد المعدود عند إغلاقها في الكاشير');
+    // الشهر يُقفل بأيام العمل (كالطلبات): وردية فُتحت بعد منتصف ليل آخر يوم تتبع الشهر المنتهي لا الجديد
+    const at = new Date(s.businessDate.getTime() + 9 * 3600_000);
     const locked = await this.prisma.periodClose.findFirst({
-      where: { branchId: s.branchId, periodStart: { lte: s.openedAt }, periodEnd: { gt: s.openedAt } },
+      where: { branchId: s.branchId, periodStart: { lte: at }, periodEnd: { gt: at } },
       select: { month: true },
     });
     if (locked) throw new BadRequestException(`شهر ${locked.month} مقفل لهذا الفرع — أعد فتحه أولًا لتصحيح الوردية`);

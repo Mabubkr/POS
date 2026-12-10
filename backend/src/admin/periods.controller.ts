@@ -193,6 +193,10 @@ export class PeriodsController {
         closedById: a.userId, forced: !!dto.force && (status.blockers.length + status.warnings.length) > 0,
         snapshot: status.snapshot as unknown as Prisma.InputJsonValue, notes: dto.notes,
       },
+    }).catch((e) => {
+      // إقفالان متزامنان لنفس الشهر: الثاني يأخذ 409 لا 500
+      if ((e as { code?: string }).code === 'P2002') throw new ConflictException('الشهر مقفل مسبقًا لهذا الفرع');
+      throw e;
     });
   }
 
