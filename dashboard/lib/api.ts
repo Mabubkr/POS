@@ -124,6 +124,39 @@ function rawFetch(path: string, init: RequestInit, headers: Headers, token: stri
   return p;
 }
 
+/** ينزّل ملفًا من الخادم بجلسة المستخدم (CSV وغيره): الاسم من Content-Disposition، والخطأ برسالته العربية */
+export async function downloadFile(path: string) {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new ApiError(0, 'تعذّر الاتصال بالخادم');
+  }
+  if (res.status === 401) {
+    logout();
+    throw new ApiError(401, 'انتهت الجلسة');
+  }
+  if (!res.ok) {
+    let msg = `خطأ ${res.status}`;
+    try {
+      const m = JSON.parse(await res.text()).message;
+      if (m) msg = Array.isArray(m) ? m.join('، ') : String(m);
+    } catch { /* نص عادي */ }
+    throw new ApiError(res.status, msg);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download';
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return { name, bytes: blob.size };
+}
+
 export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   const token = getToken();
