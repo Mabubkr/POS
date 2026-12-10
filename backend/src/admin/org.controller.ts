@@ -1,6 +1,7 @@
 import { DATA_SCOPES, DataScope, forgetScope } from '../auth/scope';
 import { cancelTransfer, resetOwnership, transferBranch } from '../org/ownership';
 import { checkCode, keepCode, nextCode } from '../org/codes';
+import { guardLastAdmin } from '../org/admin-guard';
 import { checkInvoiceFormat, DEFAULT_INVOICE_FORMAT, nextDeviceNumber } from '../org/invoice-number';
 import {
   BadRequestException,
@@ -661,7 +662,12 @@ export class OrgAdminController {
     // لا يُعدَّل دور أعلى من صلاحيات المعدِّل (دور المالك مثلًا)، ولا يُمنح ما لا يملكه
     assertGrantable(a, r.permissions, 'هذا الدور فيه صلاحيات لا تملكها، فلا يمكنك تعديله');
     assertGrantable(a, dto.permissions);
-    const updated = await this.prisma.role.update({ where: { id }, data: { name: dto.name, permissions: normalizePermissions(dto.permissions) } });
+    const perms = normalizePermissions(dto.permissions);
+    // لا يُسحب «الكل» من آخر دور يملكه مدير نشط
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await guardLastAdmin(tx, a.companyId, { role: { id, permissions: perms } });
+      return tx.role.update({ where: { id }, data: { name: dto.name, permissions: perms } });
+    });
     // الصلاحيات الجديدة تسري فورًا على جلسات أصحاب هذا الدور
     r.users.forEach((u) => forgetUser(u.id));
     return updated;
@@ -744,9 +750,11 @@ export class OrgAdminController {
     // كلمة مرور جديدة أو إيقاف → تنتهي جلساته المفتوحة على كل الأجهزة
     const resetTfa = !!dto.resetTwoFactor && !!existing.totpEnabledAt;
     const revoke = !!pw || resetTfa || (existing.isActive && dto.isActive === false);
-    await emailSafe(() => this.prisma.$transaction([
-      this.prisma.userBranch.deleteMany({ where: { userId: id } }),
-      this.prisma.user.update({
+    await emailSafe(() => this.prisma.$transaction(async (tx) => {
+      // لا يُوقَف آخر مدير ولا يُنقل إلى دور بلا «الكل»
+      await guardLastAdmin(tx, a.companyId, { user: { id, isActive: dto.isActive ?? true, roleId: dto.roleId } });
+      await tx.userBranch.deleteMany({ where: { userId: id } });
+      return tx.user.update({
         where: { id },
         data: {
           roleId: dto.roleId,
@@ -762,8 +770,8 @@ export class OrgAdminController {
           ...scopeData(dto),
           branches: { create: dto.branchIds.map((branchId) => ({ branchId })) },
         },
-      }),
-    ]));
+      });
+    }));
     // مفاتيح الرمز لفروعه (تغيّر الرمز أو الفروع)
     await refreshPinKeys(this.prisma, id);
     forgetUser(id);
