@@ -56,13 +56,19 @@ export class TendersController {
       const others = await this.prisma.tender.count({ where: { companyId: a.companyId, isActive: true, id: { not: id } } });
       if (!others) throw new BadRequestException('أبقِ طريقة دفع واحدة مفعّلة على الأقل');
     }
-    return this.prisma.tender.update({ where: { id }, data: this.data(dto) });
+    return this.prisma.tender.update({ where: { id }, data: this.data(dto, t) });
   }
 
-  private data(dto: TenderDto) {
+  /**
+   * PUT استبدال كامل: الحقول الاختيارية غير المرسلة تعود للافتراضي (مغطّى في admin-tenders T5)،
+   * عدا الحالة `isActive`: هي مفتاح تشغيل لا بيانات، فتبقى كما هي عند التعديل (لا يعاد تفعيل طريقة موقوفة بالخطأ).
+   */
+  private data(dto: TenderDto, cur?: { isActive: boolean }) {
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('الاسم مطلوب');
     return {
-      name: dto.name.trim(), nameEn: dto.nameEn?.trim() || null, kind: dto.kind, glAccount: dto.glAccount?.trim() || null,
-      requiresRef: dto.requiresRef ?? false, isActive: dto.isActive ?? true, sortOrder: dto.sortOrder ?? 0,
+      name, nameEn: dto.nameEn?.trim() || null, kind: dto.kind, glAccount: dto.glAccount?.trim() || null,
+      requiresRef: dto.requiresRef ?? false, isActive: dto.isActive ?? cur?.isActive ?? true, sortOrder: dto.sortOrder ?? 0,
     };
   }
 }
