@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards,
+  Body, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createGzip } from 'zlib';
@@ -148,7 +148,8 @@ export class OpsController {
   @Post('platform/errors/:id/resolve')
   @HttpCode(200)
   async resolve(@Param('id', ParseUUIDPipe) id: string) {
-    await this.prisma.errorLog.update({ where: { id }, data: { resolvedAt: new Date() } });
+    const r = await this.prisma.errorLog.updateMany({ where: { id }, data: { resolvedAt: new Date() } });
+    if (!r.count) throw new NotFoundException();
     return { ok: true };
   }
 
