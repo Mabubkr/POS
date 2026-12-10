@@ -151,6 +151,20 @@ extension _SalesView on _SalesScreenState {
     ]);
   }
 
+  /// الصورة المحفوظة على الجهاز أولًا (تعمل بلا إنترنت)، وإلا من الشبكة، وإلا الحرف الأول
+  Widget _productImage(String url, Widget Function() fallback) {
+    final f = widget.sync.imageFile(url);
+    if (f != null) {
+      return Image.file(f, fit: BoxFit.cover, cacheWidth: 400, errorBuilder: (_, __, ___) => fallback());
+    }
+    return Image.network(
+      widget.sync.api.fileUrl(url),
+      fit: BoxFit.cover,
+      // بدون إنترنت ولم تُحفظ بعد: تظهر الحرف الأول بدل الصورة، والبيع مستمر
+      errorBuilder: (_, __, ___) => fallback(),
+    );
+  }
+
   Widget _productCard(Product p, Menu menu) {
     final d = PosDesign.of(context);
     Widget fallback() => Center(child: Text(p.label.characters.first, style: TextStyle(fontSize: 56, color: d.letter)));
@@ -177,12 +191,7 @@ extension _SalesView on _SalesScreenState {
                     child: Stack(fit: StackFit.expand, children: [
                       p.imageUrl == null
                           ? fallback()
-                          : Image.network(
-                              widget.sync.api.fileUrl(p.imageUrl!),
-                              fit: BoxFit.cover,
-                              // بدون إنترنت: تظهر الحرف الأول بدل الصورة، والبيع مستمر
-                              errorBuilder: (_, __, ___) => fallback(),
-                            ),
+                          : _productImage(p.imageUrl!, fallback),
                       if (_pinned.contains(p.id))
                         const PositionedDirectional(
                           top: 4,

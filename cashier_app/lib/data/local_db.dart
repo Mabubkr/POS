@@ -7,12 +7,16 @@ import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../zatca/device_signer.dart';
+import 'image_store.dart';
 
 /// قاعدة البيانات المحلية على الجهاز — مصدر الحقيقة للطلبات المسجّلة عليه.
 /// البيع يُكتب هنا أولًا، ثم تُرسله خدمة المزامنة للسحابة عند توفر الاتصال.
 class LocalDb implements SignerStorage {
   LocalDb._(this.db);
   final Database db;
+
+  /// مجلد بيانات الجهاز (بجانب القاعدة): تُحفظ فيه صور المنتجات
+  String get dataDir => p.dirname(db.path);
 
   /// مكان قاعدة البيانات: على Windows في مجلد المستخدم (%LOCALAPPDATA%\POS Cashier)
   /// لأن مجلد البرنامج المثبّت لا يُكتب فيه. تُنقل النسخة القديمة (من مجلد التطوير) تلقائيًا مرة واحدة.
@@ -289,6 +293,11 @@ class LocalDb implements SignerStorage {
         await t.delete('kv', where: 'key = ?', whereArgs: [k]);
       }
     });
+    // صور منيو الفرع القديم (تُحمَّل من جديد للفرع الجديد)
+    try {
+      final d = Directory(p.join(dataDir, ImageStore.folder));
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {}
   }
 
   // ───── حركات النقد في الوردية ─────
