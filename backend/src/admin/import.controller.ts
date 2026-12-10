@@ -1,4 +1,5 @@
-import { ITEM_PREFIX, nextCode } from '../org/codes';
+import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
+import { guardLastAdmin } from '../org/admin-guard';
 import { resetOwnership } from '../org/ownership';
 import { Body, Controller, Post, Query, UseGuards } from '@nestjs/common';
 import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
@@ -465,7 +466,10 @@ export class ImportController {
       if (existing) {
         // سطر بلا عمود الصلاحيات لا يمسحها (الغائب = بلا تغيير)
         if (!has(r.permissions)) return 'updated';
-        await this.prisma.role.update({ where: { id: existing.id }, data: { permissions: perms } });
+        await asRow(() => this.prisma.$transaction(async (tx) => {
+          await guardLastAdmin(tx, a.companyId, { role: { id: existing.id, permissions: perms } });
+          await tx.role.update({ where: { id: existing.id }, data: { permissions: perms } });
+        }));
         // الصلاحيات الجديدة تسري فورًا على جلسات أصحاب الدور (مثل شاشة الأدوار)
         (await this.prisma.user.findMany({ where: { roleId: existing.id }, select: { id: true } })).forEach((u) => forgetUser(u.id));
         return 'updated';
@@ -505,11 +509,23 @@ export class ImportController {
       if (password && !email) throw new RowError('كلمة المرور تحتاج بريدًا إلكترونيًا');
       // التفعيل يتغير فقط إن ذُكر في الملف: الموظف الموقوف لا يعود بسطر بلا عمود «نشط»
       const wantActive = has(r.isActive) ? bool(r.isActive) : undefined;
+      // كود الموظف (EMP-0001): مفتاح المطابقة الأوضح، خصوصًا لكاشير PIN بلا بريد
+      let sentCode: string | undefined;
+      if (has(r.code)) {
+        try { sentCode = checkCode(String(r.code), 'EMP'); } catch (e) { throw new RowError((e as Error).message); }
+      }
 
-      const existing = await this.prisma.user.findFirst({
-        where: { companyId: a.companyId, isSystem: false, ...(email ? { email } : { name }) },
-        include: { role: { select: { permissions: true } } },
-      });
+      const include = { role: { select: { permissions: true } } };
+      let existing = sentCode
+        ? await this.prisma.user.findFirst({ where: { companyId: a.companyId, isSystem: false, code: sentCode }, include })
+        : null;
+      if (!existing && (email || !sentCode)) {
+        // المطابقة بالاسم وحده لا تُقبل إن تكرر الاسم: لا نعدّل الشخص الخطأ
+        if (!email && (await this.prisma.user.count({ where: { companyId: a.companyId, isSystem: false, name } })) > 1) {
+          throw new RowError(`يوجد أكثر من موظف باسم «${name}» — حدّد الموظف بالبريد أو بكود الموظف`);
+        }
+        existing = await this.prisma.user.findFirst({ where: { companyId: a.companyId, isSystem: false, ...(email ? { email } : { name }) }, include });
+      }
       // منع تصعيد الصلاحيات وحماية الحسابات الأعلى (المالك مثلًا) وتفرّد البريد بين المنشآت
       await asRow(async () => {
         assertGrantable(a, role.permissions, `لا يمكنك إسناد الدور "${roleName}" لأن فيه صلاحيات لا تملكها`);
@@ -517,6 +533,10 @@ export class ImportController {
         if (existing && existing.id === a.userId && wantActive === false) throw new Error('لا يمكنك إيقاف حسابك');
         if (existing && existing.id !== a.userId) assertGrantable(a, existing.role?.permissions ?? [], `الموظف ${existing.name} لديه صلاحيات لا تملكها، فلا يمكنك تعديل حسابه`);
         await assertEmailFree(this.prisma, email, existing?.id);
+        if (existing) keepCode(existing.code, sentCode);
+        if (sentCode && existing?.code !== sentCode && (await this.prisma.user.count({ where: { companyId: a.companyId, code: sentCode, ...(existing ? { id: { not: existing.id } } : {}) } }))) {
+          throw new Error(`الكود ${sentCode} مستخدم لموظف آخر`);
+        }
       });
       if (pin) {
         await asRow(async () => {
@@ -526,6 +546,7 @@ export class ImportController {
       }
       const data = {
         name, roleId: role.id, email: email ?? null, isActive: wantActive ?? existing?.isActive ?? true,
+        ...(sentCode && !existing?.code ? { code: sentCode } : {}),
         ...(pin ? pinData(pin) : {}),
         // مثل شاشة الموظفين: كلمة المرور المستوردة مؤقتة يغيّرها الموظف عند أول دخول
         ...(password ? { passwordHash: hashPassword(password), mustChangePassword: true } : {}),
@@ -539,14 +560,17 @@ export class ImportController {
         }
       }
       if (existing) {
-        await this.prisma.$transaction([
-          this.prisma.userBranch.deleteMany({ where: { userId: existing.id } }),
-          this.prisma.user.update({
-            where: { id: existing.id },
+        const ex = existing;
+        await asRow(() => this.prisma.$transaction(async (tx) => {
+          // لا يُوقَف آخر مدير ولا يُنقل إلى دور بلا «الكل»
+          await guardLastAdmin(tx, a.companyId, { user: { id: ex.id, isActive: data.isActive, roleId: role.id } });
+          await tx.userBranch.deleteMany({ where: { userId: ex.id } });
+          await tx.user.update({
+            where: { id: ex.id },
             // تغيّرت كلمة المرور أو أُوقف الحساب: تُلغى جلساته المفتوحة
             data: { ...data, ...((password || !data.isActive) && existing.id !== a.userId ? { tokenVersion: { increment: 1 } } : {}), branches: { create: branchIds.map((branchId) => ({ branchId })) } },
-          }),
-        ]);
+          });
+        }));
         await refreshPinKeys(this.prisma, existing.id);
         // الدور أو الإيقاف أو الفروع الجديدة تسري فورًا على جلسته المفتوحة
         forgetUser(existing.id);
@@ -554,8 +578,9 @@ export class ImportController {
         return 'updated';
       }
       if (!pin && !password) throw new RowError('أدخل PIN للكاشير أو كلمة مرور للوحة التحكم');
+      const taken = async (c: string) => !!(await this.prisma.user.count({ where: { companyId: a.companyId, code: c } }));
       const created = await this.prisma.user.create({
-        data: { ...data, companyId: a.companyId, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
+        data: { ...data, code: sentCode ?? (await nextCode(this.prisma, a.companyId, 'EMP', taken)), companyId: a.companyId, branches: { create: branchIds.map((branchId) => ({ branchId })) } },
       });
       await refreshPinKeys(this.prisma, created.id);
       return 'created';
