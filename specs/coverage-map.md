@@ -24,7 +24,7 @@
 7. `tenders` (طرق الدفع) و`channels/providers` و`channels/prices` و`menu/products/:id/branch-price` (تغيّر أسعار البيع).
 8. `structure` (المناطق والامتياز) و`audit` و`support/access` (وصول الدعم).
 9. `platform`: `plans` و`support` و`ops` و`demo` و`contact` (عزل المنصة عن الشركات).
-10. `org`: `DELETE tables/:id`، `GET permissions`، `company/logo`.
+10. ✅ `org`: `DELETE tables/:id`، `GET permissions`، `company/logo` — `admin-org-ops.test.ts` (T1–T7)؛ الثغرة: اسم طاولة مكرر 500 (`docs/bugs/2026-12-09-duplicate-table-name-500.md`).
 
 ### P2: واجهة ومحتوى
 11. `menu-qr` و`menu-design` (13 مسارًا بدون أي اختبار؛ `GET /public/menu/:code` عام).
