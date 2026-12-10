@@ -7,7 +7,7 @@ import type { Response } from 'express';
 import { InventoryItemType, StockDocType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Min, MinLength, ValidateNested, ValidateIf, isUUID } from 'class-validator';
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Max, Min, MinLength, ValidateNested, ValidateIf, isUUID } from 'class-validator';
 import { checkCode, ITEM_PREFIX, keepCode, nextCode } from '../org/codes';
 import { businessDateOf, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
@@ -94,7 +94,7 @@ class ReturnDto {
 class PaymentDto {
   @IsUUID() supplierId: string;
   @IsDateString() date: string;
-  @IsInt() @Min(1) amount: number;
+  @IsInt() @Min(1) @Max(2_147_483_647) amount: number; // حد عمود Int في القاعدة، وإلا صار الطلب 500
   @IsIn(['CASH', 'BANK']) method: 'CASH' | 'BANK';
   @IsOptional() @IsString() reference?: string;
   @IsOptional() @IsString() notes?: string;
