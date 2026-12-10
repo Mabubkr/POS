@@ -27,7 +27,7 @@
 10. ✅ `org`: `DELETE tables/:id`، `GET permissions`، `company/logo` — `admin-org-ops.test.ts` (T1–T7)؛ الثغرة: اسم طاولة مكرر 500 (`docs/bugs/2026-12-09-duplicate-table-name-500.md`).
 
 ### P2: واجهة ومحتوى
-11. `menu-qr` و`menu-design` (13 مسارًا بدون أي اختبار؛ `GET /public/menu/:code` عام).
+11. ✅ `menu-qr` و`menu-design` (13 مسارًا؛ `GET /public/menu/:code` عام) — `menu-qr.test.ts` (M1–M11). لم تظهر ثغرات؛ ملاحظة: الصفحة العامة تُخزَّن دقيقة، فإيقاف المنشأة أو تغيير سعر من شاشة أخرى يظهر خلال 60 ثانية على الأكثر.
 12. `import` (`branches`, `categories`, `modifiers`, `suppliers`).
 13. صفحات الواجهة التي لا يذكرها أي اختبار سلوكي (تغطيها `crawl` فقط): `periods`, `days`, `reports`, `promotions`, `payment-methods`, `inventory/stock|purchases|recipes|production|suppliers`, `supply/petty|compliance`, `franchise-fees`, `insights`, `audit`.
 
