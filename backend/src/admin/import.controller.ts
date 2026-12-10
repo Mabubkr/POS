@@ -5,6 +5,8 @@ import { ArrayMaxSize, IsArray, IsObject } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AlsoRequire, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { hashPassword } from '../auth/crypto';
+import { forgetUser } from '../auth/access';
+import { forgetScope } from '../auth/scope';
 import { assertPinFree, assertPinStrength, pinData, refreshPinKeys } from '../auth/pin';
 import { PERMISSIONS, normalizePermissions } from '../auth/permissions';
 import { assertEmailFree, assertGrantable } from './org.controller';
@@ -461,7 +463,11 @@ export class ImportController {
         assertGrantable(a, perms);
       });
       if (existing) {
+        // سطر بلا عمود الصلاحيات لا يمسحها (الغائب = بلا تغيير)
+        if (!has(r.permissions)) return 'updated';
         await this.prisma.role.update({ where: { id: existing.id }, data: { permissions: perms } });
+        // الصلاحيات الجديدة تسري فورًا على جلسات أصحاب الدور (مثل شاشة الأدوار)
+        (await this.prisma.user.findMany({ where: { roleId: existing.id }, select: { id: true } })).forEach((u) => forgetUser(u.id));
         return 'updated';
       }
       await this.prisma.role.create({ data: { companyId: a.companyId, name, permissions: perms } });
@@ -497,6 +503,8 @@ export class ImportController {
       const password = str(r.password);
       if (password && password.length < 8) throw new RowError('كلمة المرور 8 أحرف على الأقل');
       if (password && !email) throw new RowError('كلمة المرور تحتاج بريدًا إلكترونيًا');
+      // التفعيل يتغير فقط إن ذُكر في الملف: الموظف الموقوف لا يعود بسطر بلا عمود «نشط»
+      const wantActive = has(r.isActive) ? bool(r.isActive) : undefined;
 
       const existing = await this.prisma.user.findFirst({
         where: { companyId: a.companyId, isSystem: false, ...(email ? { email } : { name }) },
@@ -506,6 +514,7 @@ export class ImportController {
       await asRow(async () => {
         assertGrantable(a, role.permissions, `لا يمكنك إسناد الدور "${roleName}" لأن فيه صلاحيات لا تملكها`);
         if (existing && existing.id === a.userId && existing.roleId !== role.id) throw new Error('لا يمكنك تغيير دورك بنفسك');
+        if (existing && existing.id === a.userId && wantActive === false) throw new Error('لا يمكنك إيقاف حسابك');
         if (existing && existing.id !== a.userId) assertGrantable(a, existing.role?.permissions ?? [], `الموظف ${existing.name} لديه صلاحيات لا تملكها، فلا يمكنك تعديل حسابه`);
         await assertEmailFree(this.prisma, email, existing?.id);
       });
@@ -516,7 +525,7 @@ export class ImportController {
         });
       }
       const data = {
-        name, roleId: role.id, email: email ?? null, isActive: bool(r.isActive),
+        name, roleId: role.id, email: email ?? null, isActive: wantActive ?? existing?.isActive ?? true,
         ...(pin ? pinData(pin) : {}),
         // مثل شاشة الموظفين: كلمة المرور المستوردة مؤقتة يغيّرها الموظف عند أول دخول
         ...(password ? { passwordHash: hashPassword(password), mustChangePassword: true } : {}),
@@ -539,6 +548,9 @@ export class ImportController {
           }),
         ]);
         await refreshPinKeys(this.prisma, existing.id);
+        // الدور أو الإيقاف أو الفروع الجديدة تسري فورًا على جلسته المفتوحة
+        forgetUser(existing.id);
+        forgetScope(existing.id);
         return 'updated';
       }
       if (!pin && !password) throw new RowError('أدخل PIN للكاشير أو كلمة مرور للوحة التحكم');
