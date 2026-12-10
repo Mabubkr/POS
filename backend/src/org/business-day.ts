@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common';
+
 /** المنطقة الزمنية الافتراضية: الرياض (UTC+3، بلا توقيت صيفي). الفروع خارج المملكة تحمل منطقتها. */
 export const DEFAULT_TZ = 'Asia/Riyadh';
 const RIYADH_MS = 3 * 3600_000;
@@ -22,8 +24,12 @@ export function businessDateOf(at: Date, cutoffMinutes: number, tz: string = DEF
   return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()));
 }
 
-/** YYYY-MM-DD → تاريخ عمود DATE */
-export const dateOnly = (ymd: string) => new Date(`${ymd}T00:00:00Z`);
+/** YYYY-MM-DD → تاريخ عمود DATE. تاريخ غير موجود بالتقويم (2026-02-31، 2026-13-01) يُرفض بدل أن يُزاح أو يفشل لاحقًا */
+export const dateOnly = (ymd: string) => {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== ymd) throw new BadRequestException(`التاريخ «${String(ymd).slice(0, 20)}» غير صحيح`);
+  return d;
+};
 export const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /** حدود يوم العمل بالوقت الفعلي بتوقيت الفرع: من بداية اليوم حتى بداية التالي */

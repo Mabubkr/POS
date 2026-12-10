@@ -36,6 +36,7 @@ export class DaysController {
     const today = ymd(businessDateOf(new Date(), c.dayCutoffMinutes));
     const f = from ?? today, t = to ?? today;
     if (!re.test(f) || !re.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
+    if (f > t) throw new BadRequestException('تاريخ البداية بعد النهاية');
     if ((dateOnly(t).getTime() - dateOnly(f).getTime()) / 86400_000 > 92) throw new BadRequestException('الفترة حتى 92 يومًا');
     // نقفل ما انتهى قبل العرض حتى لا يظهر يوم مكتمل كمفتوح — أيام هذه المنشأة فقط وبحد أقصى،
     // والباقي تكمله المهمة الدورية (لا تنتظر الشاشة إقفال آلاف الأيام)

@@ -38,6 +38,7 @@ export class ReportsController {
     if (!day.test(f) || !day.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
     const fromDate = dateOnly(f);
     const toDate = dateOnly(t);
+    if (f > t) throw new BadRequestException('تاريخ البداية بعد النهاية');
     // نهاية الفترة بالوقت الفعلي (لفحص اكتمال مزامنة الأجهزة)
     const end = dayBounds(toDate, co.dayCutoffMinutes).end;
 
@@ -226,6 +227,8 @@ export class ReportsController {
     const today = ymd(businessDateOf(new Date(), co.dayCutoffMinutes));
     const f = from ?? today, t = to ?? today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new BadRequestException('صيغة التاريخ YYYY-MM-DD');
+    dateOnly(f); dateOnly(t);
+    if (f > t) throw new BadRequestException('تاريخ البداية بعد النهاية');
     if (type && !['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'].includes(type)) throw new BadRequestException('نوع الطلب غير صحيح');
     const where = Prisma.sql`o."companyId" = ${a.companyId}::uuid AND o.status = 'PAID' AND o."startedAt" IS NOT NULL
       AND o."paidAt" >= o."startedAt" AND o."businessDate" BETWEEN ${f}::date AND ${t}::date
