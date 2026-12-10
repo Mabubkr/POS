@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
 import { nextNumber } from '../inventory/ledger';
@@ -44,7 +44,7 @@ const pct = (amount: number, bp: number) => Math.round((amount * bp) / 10000);
 
 class IssueDto {
   @Matches(MONTH) month: string;
-  @IsString() franchiseeId: string;
+  @IsUUID() franchiseeId: string;
 }
 class VoidDto {
   @IsString() @MinLength(3) @MaxLength(200) reason: string;
@@ -159,8 +159,10 @@ export class FranchiseFeesController {
   async void(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VoidDto) {
     const st = await this.prisma.franchiseStatement.findFirst({ where: { id, companyId: a.companyId, voidedAt: null } });
     if (!st) throw new NotFoundException();
+    const reason = dto.reason.trim();
+    if (reason.length < 3) throw new BadRequestException('سبب الإلغاء 3 أحرف على الأقل');
     if (st.sapInvoiceNo) throw new BadRequestException(`للكشف فاتورة في SAP (${st.sapInvoiceNo}); أصدر إشعارًا دائنًا هناك ثم امسح رقمها هنا قبل الإلغاء`);
-    return this.prisma.franchiseStatement.update({ where: { id }, data: { voidedAt: new Date(), voidedById: a.userId, voidReason: dto.reason.trim() } });
+    return this.prisma.franchiseStatement.update({ where: { id }, data: { voidedAt: new Date(), voidedById: a.userId, voidReason: reason } });
   }
 
   /** حساب كشف شركة امتياز لفترة الشهر المختار (أو ربعه) */

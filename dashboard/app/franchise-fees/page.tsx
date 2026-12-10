@@ -370,14 +370,15 @@ function StatementModal({ row, company, feeVatBp, month, onClose, onChanged }: {
         {row.issued?.sapInvoiceNo && <p>فاتورة SAP: <strong dir="ltr">{row.issued.sapInvoiceNo}</strong></p>}
         <p className="muted small">هذا الكشف أساس فاتورة المستحقات التي تصدر من SAP، والمبالغ بالريال السعودي.</p>
       </div>
-      <History franchiseeId={row.franchisee.id} />
+      <History franchiseeId={row.franchisee.id} version={row.issued?.id ?? ''} />
     </Modal>
   );
 }
 
-function History({ franchiseeId }: { franchiseeId: string }) {
+/** `version` = الكشف الساري الآن: يتغير بالإصدار والإلغاء فيُعاد تحميل السجل (كان يبقى قديمًا حتى تُغلق النافذة) */
+function History({ franchiseeId, version }: { franchiseeId: string; version: string }) {
   const [list, setList] = useState<{ id: string; number: string; period: string; total: number; sapInvoiceNo: string | null; issuedAt: string; voidedAt: string | null; voidReason: string | null }[] | null>(null);
-  useEffect(() => { api<typeof list>(`/admin/franchise-fees/history/${franchiseeId}`).then(setList).catch(() => setList([])); }, [franchiseeId]);
+  useEffect(() => { api<typeof list>(`/admin/franchise-fees/history/${franchiseeId}`).then(setList).catch(() => setList([])); }, [franchiseeId, version]);
   if (!list?.length) return null;
   return (
     <>
