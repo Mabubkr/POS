@@ -463,7 +463,18 @@ export class OrgAdminController {
   @Post('branches/:id/tables')
   async addTable(@CurrentAdmin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TableDto) {
     await this.ownBranch(a, id);
-    return this.prisma.diningTable.create({ data: { ...dto, branchId: id } });
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('اسم الطاولة مطلوب');
+    if (await this.prisma.diningTable.findFirst({ where: { branchId: id, name }, select: { id: true } })) {
+      throw new BadRequestException(`يوجد طاولة باسم «${name}» في هذا الفرع`);
+    }
+    return this.prisma.diningTable
+      .create({ data: { ...dto, name, branchId: id } })
+      .catch((e) => {
+        // طلبان متزامنان بنفس الاسم: الفهرس الفريد يمنع الثاني
+        if (e?.code === 'P2002') throw new BadRequestException(`يوجد طاولة باسم «${name}» في هذا الفرع`);
+        throw e;
+      });
   }
 
   @RequirePermission('org.branches')
