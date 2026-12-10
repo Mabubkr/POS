@@ -313,6 +313,7 @@ export class SupplyController {
   @Get('petty')
   petty(@CurrentAdmin() a: AdminContext, @Query('status') status?: string, @Query('branchId') branchId?: string, @Query('from') from?: string, @Query('to') to?: string) {
     if (branchId) assertBranch(a, branchId);
+    dateRange({ from, to }); // تاريخ غير صحيح = 400 (كان يصل إلى القاعدة فيصير 500)
     return this.pettyService.list(actor(a), { status, branchId, from, to });
   }
 
