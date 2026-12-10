@@ -10,7 +10,7 @@ const parse = (s: string, what: string) => {
   return d;
 };
 /** رموز LIKE الخاصة في نص البحث تُعامل حرفيًا */
-const likeSafe = (q: string) => q.replace(/[\\%_]/g, '\\/** عرض سجل التدقيق مع الفلاتر */');
+const likeSafe = (q: string) => q.replace(/[\\%_]/g, '\\$&');
 
 /** عرض سجل التدقيق مع الفلاتر */
 @Controller('admin/audit')
