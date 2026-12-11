@@ -75,7 +75,7 @@ function JoinView() {
           </>
         ) : (
           <form onSubmit={submit}>
-            {info.logoUrl && <img className="jn-logo" src={imageSrc(info.logoUrl)} alt="" />}
+            {info.logoUrl && <img className="jn-logo" src={imageSrc(info.logoUrl) ?? undefined} alt="" />}
             <h1>انضم لبرنامج الولاء</h1>
             <p className="jn-sub">{info.name} — اجمع نقاطًا على كل طلب، تصلح في كل الفروع.</p>
             <label>
