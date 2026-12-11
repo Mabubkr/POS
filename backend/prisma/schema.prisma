@@ -35,6 +35,13 @@ model Company {
   loyaltyEnabled Boolean @default(false)
   loyaltyEarnPerSar Int @default(1)
   // رمز رابط التسجيل العام (QR على الطاولة/الإيصال): يعرّف المنشأة دون كشف أي بيانات
+  // تصميم صفحة انضمام العملاء (QR): لون وغلاف وعناوين ومزايا
+  loyaltyColor    String?
+  loyaltyDark     Boolean @default(false)
+  loyaltyCoverUrl String?
+  loyaltyTitle    String?
+  loyaltySubtitle String?
+  loyaltyPerks    String?
   loyaltyJoinCode String? @unique @default(dbgenerated("substr(md5((random())::text || (clock_timestamp())::text), 1, 10)"))
   // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS (كل الصلاحيات أو إدارة المستخدمين والإعدادات) | ALL
   twoFactorPolicy String @default("OFF")

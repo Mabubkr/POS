@@ -1,0 +1,30 @@
+/* صفحة انضمام العملاء (QR): اللون الرئيسي --jn، والنمط الداكن .jn-dark */
+.jn { --jn: #0F6B4C; --bg: #F4F2EE; --card: #fff; --ink: #17181A; --sub: #6B6F76; --line: rgba(20,20,20,.12);
+  --soft: color-mix(in srgb, var(--jn) 10%, var(--card)); min-height: 100%; background: var(--bg); color: var(--ink); font-size: 16px; display: flex; flex-direction: column; }
+.jn.jn-dark { --bg: #0F1012; --card: #1A1B1E; --ink: #F2F2F3; --sub: #A0A4AB; --line: rgba(255,255,255,.14); --soft: color-mix(in srgb, var(--jn) 24%, var(--card)); }
+.jn-cover { height: 190px; background: linear-gradient(135deg, var(--jn), color-mix(in srgb, var(--jn) 55%, #000)); background-size: cover; background-position: center; position: relative; }
+.jn-cover::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 55%, rgba(0,0,0,.18)); }
+.jn-sheet { position: relative; margin: -46px auto 0; width: 100%; max-width: 440px; padding: 0 16px 28px; flex: 1; }
+.jn-box { background: var(--card); border-radius: 24px; padding: 54px 22px 24px; box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 18px 40px rgba(20,20,20,.12); position: relative; }
+.jn-logo { position: absolute; top: -40px; inset-inline: 0; margin-inline: auto; width: 80px; height: 80px; border-radius: 22px; background: var(--card); border: 4px solid var(--card);
+  box-shadow: 0 6px 18px rgba(0,0,0,.14); display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 30px; font-weight: 800; color: var(--jn); }
+.jn-logo img { width: 100%; height: 100%; object-fit: contain; }
+.jn h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.35; text-align: center; letter-spacing: -.2px; }
+.jn-sub { margin: 0 0 16px; color: var(--sub); text-align: center; line-height: 1.7; font-size: 15px; }
+.jn-perks { list-style: none; margin: 0 0 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; background: var(--soft); border-radius: 16px; }
+.jn-perks li { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; line-height: 1.55; }
+.jn-perks li::before { content: '✓'; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--jn); color: #fff; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.jn form { display: flex; flex-direction: column; gap: 14px; }
+.jn label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 14px; }
+.jn-opt { font-weight: 400; color: var(--sub); }
+.jn input:not([type=checkbox]) { font: inherit; padding: 14px 15px; border: 1.5px solid var(--line); border-radius: 14px; background: transparent; color: inherit; transition: border-color .15s, box-shadow .15s; }
+.jn input:not([type=checkbox]):focus { outline: none; border-color: var(--jn); box-shadow: 0 0 0 4px color-mix(in srgb, var(--jn) 18%, transparent); }
+.jn-check { flex-direction: row !important; align-items: flex-start; gap: 10px !important; font-weight: 400 !important; line-height: 1.6; color: var(--sub); font-size: 13.5px !important; }
+.jn-check input { margin-top: 4px; width: 18px; height: 18px; flex: none; accent-color: var(--jn); }
+.jn-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.jn-err { margin: 0; color: #D93025; font-size: 14px; }
+.jn-btn { font: inherit; font-weight: 700; font-size: 16px; padding: 15px; border: 0; border-radius: 14px; background: var(--jn); color: #fff; cursor: pointer; transition: transform .1s, filter .15s; }
+.jn-btn:active { transform: scale(.985); }
+.jn-btn:disabled { opacity: .55; cursor: default; }
+.jn-ok { width: 72px; height: 72px; margin: 0 auto 14px; border-radius: 50%; background: var(--soft); color: var(--jn); display: flex; align-items: center; justify-content: center; font-size: 38px; font-weight: 800; }
+.jn-foot { margin-top: 16px; text-align: center; font-size: 12px; color: var(--sub); }

@@ -279,31 +279,32 @@ export class OrgAdminController {
   @RequirePermission() // أسماء الفروع تحتاجها كل الصفحات
   @Get('branches')
   async branches(@CurrentAdmin() a: AdminContext) {
-    // الفروع التي باعت: لا تتغير دولتها ولا منطقتها (EXISTS على فهرس الفرع، بلا عدّ الطلبات)
-    const sold = new Set(
-      (await this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT b.id::text AS id FROM "Branch" b
-        WHERE b."companyId" = ${a.companyId}::uuid AND EXISTS (SELECT 1 FROM "Order" o WHERE o."branchId" = b.id)`).map((r) => r.id),
-    );
-    return this.prisma.branch.findMany({
-      where: { companyId: a.companyId, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) },
-      orderBy: { createdAt: 'asc' },
-      include: {
-        devices: {
-          select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true, appVersion: true, appBuild: true, unlinkRequestedAt: true, unlinkedAt: true },
-          orderBy: { createdAt: 'asc' },
+    // الاستعلامان مستقلان: معًا بدل الواحد بعد الآخر (كل واحد يكلّف رحلة للقاعدة)
+    const [list, soldRows] = await Promise.all([
+      this.prisma.branch.findMany({
+        where: { companyId: a.companyId, ...(a.branchIds ? { id: { in: a.branchIds } } : {}) },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          devices: {
+            select: { id: true, name: true, type: true, lastSeenAt: true, createdAt: true, apiTokenHash: true, appVersion: true, appBuild: true, unlinkRequestedAt: true, unlinkedAt: true },
+            orderBy: { createdAt: 'asc' },
+          },
+          tables: { orderBy: { name: 'asc' } },
+          region: { select: { id: true, code: true, name: true } },
+          franchisee: { select: { id: true, code: true, name: true } },
         },
-        tables: { orderBy: { name: 'asc' } },
-        region: { select: { id: true, code: true, name: true } },
-        franchisee: { select: { id: true, code: true, name: true } },
-      },
-    }).then((list) =>
-      list.map((b) => ({
-        ...b,
-        hasOrders: sold.has(b.id),
-        devices: b.devices.map(({ apiTokenHash, unlinkRequestedAt, ...d }) => ({ ...d, active: !!apiTokenHash, unlinkRequested: !!apiTokenHash && unlinkActive(unlinkRequestedAt) })),
-      })),
-    );
+      }),
+      // الفروع التي باعت: لا تتغير دولتها ولا منطقتها (EXISTS على فهرس الفرع، بلا عدّ الطلبات)
+      this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT b.id::text AS id FROM "Branch" b
+        WHERE b."companyId" = ${a.companyId}::uuid AND EXISTS (SELECT 1 FROM "Order" o WHERE o."branchId" = b.id)`,
+    ]);
+    const sold = new Set(soldRows.map((r) => r.id));
+    return list.map((b) => ({
+      ...b,
+      hasOrders: sold.has(b.id),
+      devices: b.devices.map(({ apiTokenHash, unlinkRequestedAt, ...d }) => ({ ...d, active: !!apiTokenHash, unlinkRequested: !!apiTokenHash && unlinkActive(unlinkRequestedAt) })),
+    }));
   }
 
   @RequirePermission('org.branches')

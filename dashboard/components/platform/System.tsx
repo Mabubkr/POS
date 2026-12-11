@@ -8,7 +8,7 @@ import Errors from './Errors';
 import { Health, kb, statusLabel, uptime } from './health';
 
 /** النظام: حالة الخادم والنسخ الاحتياطي وأخطاء الواجهة، في عمود واحد من الأعلى للأسفل */
-export default function System({ me }: { me: PMe }) {
+export default function System({ me, go }: { me: PMe; go?: (tab: string) => void }) {
   const [h, setH] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,6 +63,33 @@ export default function System({ me }: { me: PMe }) {
         <button className="btn small" onClick={load}>إعادة الفحص</button>
       </section>
       {h.warnings.length > 0 && <ul className="warn-list">{h.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+
+      <section className="kpis">
+        <button className="kpi as-link" onClick={() => go?.('companies')}>
+          <div className="kpi-label">شركات نشطة</div>
+          <div className="kpi-value">{h.companies.ACTIVE ?? 0}</div>
+          {(h.companies.SUSPENDED ?? 0) > 0 && <div className="kpi-sub">{h.companies.SUSPENDED} موقوفة</div>}
+        </button>
+        <div className="kpi">
+          <div className="kpi-label">أجهزة الكاشير</div>
+          <div className="kpi-value">{h.devices.online}<small>/ {h.devices.total} متصل</small></div>
+          {h.devices.silent > 0 && <div className="kpi-sub warn-text">{h.devices.silent} صامت أكثر من يوم</div>}
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">طلبات آخر 24 ساعة</div>
+          <div className="kpi-value">{h.orders24.toLocaleString('en-US')}</div>
+          {h.devices.pending > 0 && <div className="kpi-sub">{h.devices.pending} على الأجهزة لم تصل بعد</div>}
+        </div>
+        <div className={`kpi ${h.zatca.failed7 ? 'warn' : ''}`}>
+          <div className="kpi-label">الفوترة الإلكترونية</div>
+          <div className="kpi-value">{h.zatca.failed7}<small>مرفوضة/متعثرة (7 أيام)</small></div>
+          <div className="kpi-sub">{h.zatca.pending} بانتظار الإرسال</div>
+        </div>
+        <div className={`kpi ${errTotal ? 'warn' : ''}`}>
+          <div className="kpi-label">أخطاء مفتوحة (7 أيام)</div>
+          <div className="kpi-value">{errTotal}</div>
+        </div>
+      </section>
 
       {sec('server', 'pulse', 'حالة الخادم وقاعدة البيانات', 'الاستجابة والحجم والإصدار', null, (
         <dl className="facts">

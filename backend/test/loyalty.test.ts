@@ -157,7 +157,17 @@ describe('صفحة التسجيل العامة (QR)', () => {
     assert.ok(code && code.length >= 8);
     const r = await client(c.base)('GET', `/public/loyalty/${code}`);
     assert.equal(r.s, 200);
-    assert.deepEqual(Object.keys(r.j).sort(), ['logoUrl', 'name', 'nameEn']);
+    assert.deepEqual(Object.keys(r.j).sort(), ['color', 'coverUrl', 'dark', 'logoUrl', 'name', 'nameEn', 'perks', 'subtitle', 'title']);
+  });
+
+  it('التصميم: يحفظ الألوان والعناوين والمزايا (حتى 4) ويظهر في الصفحة العامة', async () => {
+    const co = await c.prisma.company.findUniqueOrThrow({ where: { id: f.companyId } });
+    assert.equal(co.loyaltyColor, null);
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyColor: '#AA3355', loyaltyTitle: 'أهلًا', loyaltyPerks: 'أ\nب' } });
+    const r = await client(c.base)('GET', `/public/loyalty/${code}`);
+    assert.equal(r.j.color, '#AA3355');
+    assert.equal(r.j.title, 'أهلًا');
+    assert.deepEqual(r.j.perks, ['أ', 'ب']);
   });
 
   it('تسجيل جديد: عميل بالجوال الموحّد والاسم والموافقة، ومصدره QR', async () => {
