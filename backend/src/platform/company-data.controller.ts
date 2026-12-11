@@ -52,12 +52,13 @@ export class CompanyDataController {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const r = await writeCompanyExport(this.prisma, id, res, { companyName: c.name, by: p.name });
-      res.end();
+      // السجل قبل إنهاء الاستجابة: العميل (والاختبار) يقرأ «آخر تصدير» فور اكتمال التنزيل
       await this.audit.record({
         companyId: id, userId: null, userName: `${p.name} (فريق المنصة)`, action: 'platform.export',
         label: 'تصدير كل بيانات المنشأة (فريق المنصة)', entity: 'company', entityId: id, entityName: c.name,
         meta: { rows: r.rows, images: r.images, tables: r.tables },
       });
+      res.end();
     } catch (e) {
       // الترويسة أُرسلت: لا يمكن إرجاع رسالة خطأ، نقطع الاتصال فيظهر التنزيل فاشلًا
       new Logger('Export').error(`export ${id} failed: ${(e as Error).message}`);
