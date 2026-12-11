@@ -34,6 +34,8 @@ model Company {
   // برنامج الولاء: نقاط لكل ريال يدفعه العميل (من إجمالي الطلب شاملًا الضريبة)، والنقاط تصلح في كل فروع المنشأة
   loyaltyEnabled Boolean @default(false)
   loyaltyEarnPerSar Int @default(1)
+  // رمز رابط التسجيل العام (QR على الطاولة/الإيصال): يعرّف المنشأة دون كشف أي بيانات
+  loyaltyJoinCode String? @unique @default(dbgenerated("substr(md5((random())::text || (clock_timestamp())::text), 1, 10)"))
   // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS (كل الصلاحيات أو إدارة المستخدمين والإعدادات) | ALL
   twoFactorPolicy String @default("OFF")
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
@@ -542,6 +544,11 @@ model Customer {
   name      String?
   phone     String
   loyaltyPoints Int  @default(0)
+  /// موافقة العميل على استلام العروض والإشعارات (من صفحة التسجيل). التسجيل من الكاشير لا يمنحها.
+  marketingConsent Boolean @default(false)
+  marketingConsentAt DateTime?
+  /// QR | CASHIER
+  joinedVia String?
   createdAt DateTime @default(now())
   entries   LoyaltyEntry[]
 

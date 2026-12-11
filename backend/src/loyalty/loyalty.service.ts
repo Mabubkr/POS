@@ -108,7 +108,7 @@ export class LoyaltyService {
   list(companyId: string, q?: string, take = 50, skip = 0) {
     const where: Prisma.CustomerWhereInput = { companyId, ...(q ? { OR: [{ phone: { contains: q } }, { name: { contains: q, mode: 'insensitive' } }] } : {}) };
     return Promise.all([
-      this.prisma.customer.findMany({ where, orderBy: [{ loyaltyPoints: 'desc' }, { createdAt: 'desc' }], take, skip, select: { id: true, name: true, phone: true, loyaltyPoints: true, createdAt: true } }),
+      this.prisma.customer.findMany({ where, orderBy: [{ loyaltyPoints: 'desc' }, { createdAt: 'desc' }], take, skip, select: { id: true, name: true, phone: true, loyaltyPoints: true, marketingConsent: true, joinedVia: true, createdAt: true } }),
       this.prisma.customer.count({ where }),
     ]);
   }

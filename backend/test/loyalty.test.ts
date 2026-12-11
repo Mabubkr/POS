@@ -133,3 +133,83 @@ describe('الولاء على قاعدة حقيقية', () => {
     assert.equal(sum, now.loyaltyPoints, 'الرصيد = مجموع الدفتر');
   });
 });
+
+import { tooMany } from '../src/loyalty/loyalty-public.controller';
+
+describe('صفحة التسجيل العامة (QR)', () => {
+  let c: Ctx;
+  let f: Fixture;
+  let code: string;
+  before(async () => {
+    c = await startApp();
+    f = await seed(c.prisma);
+    const co = await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyEnabled: true } });
+    code = co.loyaltyJoinCode!;
+  });
+  after(async () => {
+    await cleanup(c.prisma, f);
+    await c.close();
+  });
+  const join = (body: Record<string, unknown>, who = code) => client(c.base)('POST', `/public/loyalty/${who}/join`, { openedAt: Date.now() - 5000, ...body });
+  const cust = (phone: string) => c.prisma.customer.findUnique({ where: { companyId_phone: { companyId: f.companyId, phone } } });
+
+  it('الشركة لها رمز تلقائي، والصفحة تعرض الاسم والشعار فقط', async () => {
+    assert.ok(code && code.length >= 8);
+    const r = await client(c.base)('GET', `/public/loyalty/${code}`);
+    assert.equal(r.s, 200);
+    assert.deepEqual(Object.keys(r.j).sort(), ['logoUrl', 'name', 'nameEn']);
+  });
+
+  it('تسجيل جديد: عميل بالجوال الموحّد والاسم والموافقة، ومصدره QR', async () => {
+    const r = await join({ phone: '+966 55 100 2000', name: ' سارة ', marketingConsent: true });
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    assert.deepEqual(r.j, { ok: true });
+    const cu = await cust('0551002000');
+    assert.equal(cu!.name, 'سارة');
+    assert.equal(cu!.marketingConsent, true);
+    assert.ok(cu!.marketingConsentAt);
+    assert.equal(cu!.joinedVia, 'QR');
+  });
+
+  it('عميل موجود: الرد نفسه، لا يُغيَّر اسمه ولا تُسحب موافقته، ولا يُكشف شيء عنه', async () => {
+    await c.prisma.customer.create({ data: { companyId: f.companyId, phone: '0551003000', name: 'محمد', loyaltyPoints: 77, marketingConsent: true, marketingConsentAt: new Date() } });
+    const r = await join({ phone: '0551003000', name: 'منتحل', marketingConsent: false });
+    assert.equal(r.s, 200);
+    assert.deepEqual(r.j, { ok: true });
+    const cu = await cust('0551003000');
+    assert.equal(cu!.name, 'محمد');
+    assert.equal(cu!.marketingConsent, true);
+    assert.equal(cu!.loyaltyPoints, 77);
+  });
+
+  it('جوال بلا اسم يكمل اسمه من الصفحة، والموافقة تُضاف ولا تُفرض', async () => {
+    await c.prisma.customer.create({ data: { companyId: f.companyId, phone: '0551004000' } });
+    await join({ phone: '0551004000', name: 'ليلى', marketingConsent: true });
+    const cu = await cust('0551004000');
+    assert.equal(cu!.name, 'ليلى');
+    assert.equal(cu!.marketingConsent, true);
+    const r = await join({ phone: '0551005000' });
+    assert.equal(r.s, 200);
+    assert.equal((await cust('0551005000'))!.marketingConsent, false, 'بلا موافقة صريحة لا تُسجَّل');
+  });
+
+  it('الرفض: جوال خاطئ، رمز مجهول، فخ الروبوتات، وولاء مغلق', async () => {
+    assert.equal((await join({ phone: '123' })).s, 400);
+    assert.equal((await join({ phone: '0551006000' }, 'nope123456')).s, 404);
+    assert.equal((await join({ phone: '0551006000', website: 'http://spam' })).s, 400);
+    assert.equal((await client(c.base)('POST', `/public/loyalty/${code}/join`, { phone: '0551006000', openedAt: Date.now() })).s, 400, 'أسرع من إنسان');
+    assert.equal(await cust('0551006000'), null);
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyEnabled: false } });
+    assert.equal((await client(c.base)('GET', `/public/loyalty/${code}`)).s, 404);
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyEnabled: true } });
+  });
+
+  it('حدّ المحاولات: الجوال الواحد 3 في الساعة، ويُحرَّر بعد الساعة', () => {
+    const t0 = 1_000_000_000_000;
+    assert.equal(tooMany('k', 3, t0), false);
+    assert.equal(tooMany('k', 3, t0 + 1), false);
+    assert.equal(tooMany('k', 3, t0 + 2), false);
+    assert.equal(tooMany('k', 3, t0 + 3), true);
+    assert.equal(tooMany('k', 3, t0 + 3_700_000), false);
+  });
+});
