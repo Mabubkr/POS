@@ -6,7 +6,6 @@ import Icon from '../../components/Icon';
 import { ErrorBox, Modal } from '../../components/Shell';
 import { PMe, canDo, needsSetup, needsTfa, papi, platformLogout, platformToken, ppost, pput, setPlatformToken } from '../../lib/platform';
 import { TwoFactorSetup } from '../../components/TwoFactor';
-import Overview from '../../components/platform/Overview';
 import Companies from '../../components/platform/Companies';
 import Demo from '../../components/platform/Demo';
 import Contact from '../../components/platform/Contact';
@@ -18,7 +17,6 @@ import System from '../../components/platform/System';
 
 /** أقسام لوحة المنصة (شريط جانبي) ومن يراها حسب دوره */
 const TABS: { key: string; label: string; icon: string; ability?: string; ownerOnly?: boolean }[] = [
-  { key: 'overview', label: 'نظرة عامة', icon: 'pulse' },
   { key: 'companies', label: 'الشركات', icon: 'store' },
   { key: 'plans', label: 'الباقات', icon: 'tag' },
   { key: 'demo', label: 'طلبات الديمو', icon: 'spark', ability: 'demo' },
@@ -29,7 +27,7 @@ const TABS: { key: string; label: string; icon: string; ability?: string; ownerO
   { key: 'team', label: 'فريق المنصة', icon: 'team', ability: 'team.manage' },
 ];
 const GROUPS: [string, string[]][] = [
-  ['المنصة', ['overview', 'companies', 'plans']],
+  ['المنصة', ['companies', 'plans']],
   ['التواصل والدعم', ['demo', 'contact', 'support']],
   ['الخادم', ['resources', 'system']],
   ['الإدارة', ['team']],
@@ -42,8 +40,8 @@ function Console() {
   const [badges, setBadges] = useState<{ support: number; demo: number; contact: number }>({ support: 0, demo: 0, contact: 0 });
   const [pw, setPw] = useState<{ current: string; next: string; error?: string; done?: boolean } | null>(null);
   // روابط قديمة: قسم الأخطاء صار داخل «النظام»
-  const rawTab = params.get('tab') ?? 'overview';
-  const tab = rawTab === 'errors' ? 'system' : rawTab;
+  const rawTab = params.get('tab') ?? 'companies';
+  const tab = rawTab === 'errors' || rawTab === 'overview' ? 'system' : rawTab;
   const go = (k: string) => router.replace(`/platform?tab=${k}`, { scroll: false });
 
   // العنوان يُعاد ضبطه عند كل تبديل تبويب (التنقل من جهة العميل يعيد عنوان الصفحة الافتراضي)
@@ -70,7 +68,7 @@ function Console() {
   }, [loadBadges]);
 
   const tabs = me && needsSetup(me) ? [] : TABS.filter((t) => !t.ability || canDo(me, t.ability));
-  const current = tabs.find((t) => t.key === tab) ? tab : 'overview';
+  const current = tabs.find((t) => t.key === tab) ? tab : 'companies';
 
   const changePassword = async () => {
     if (!pw) return;
@@ -139,13 +137,12 @@ function Console() {
           </section>
         ) : !me ? <div className="empty">جارٍ التحميل…</div> : (
           <>
-            {current === 'overview' && <Overview me={me} go={go} />}
             {current === 'companies' && <Companies me={me} />}
             {current === 'demo' && <Demo me={me} onChange={loadBadges} />}
             {current === 'contact' && <Contact me={me} onChange={loadBadges} />}
             {current === 'support' && <Support me={me} onChange={loadBadges} />}
             {current === 'resources' && <Resources />}
-            {current === 'system' && <System me={me} />}
+            {current === 'system' && <System me={me} go={go} />}
             {current === 'plans' && <Plans me={me} />}
             {current === 'team' && <Team me={me} />}
           </>
