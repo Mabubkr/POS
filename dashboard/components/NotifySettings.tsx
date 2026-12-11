@@ -26,7 +26,7 @@ export default function NotifySettings() {
 
   const load = useCallback(() => api<Data>('/admin/notifications').then(setD).catch((e) => setError((e as Error).message)), []);
   useEffect(() => { load(); }, [load]);
-  if (!d) return error ? <div className="card narrow-card mt"><ErrorBox error={error} /></div> : null;
+  if (!d) return error ? <div className="card set-notify mt"><ErrorBox error={error} /></div> : null;
 
   // يظهر التغيير فورًا، ويرجع إن رفضه الخادم
   const toggle = async (k: keyof Data['settings']) => {
@@ -51,7 +51,7 @@ export default function NotifySettings() {
   const prov = (p: string) => (p === 'log' ? <span className="badge b-warn">غير مضبوط</span> : <span className="badge b-ok">{p}</span>);
 
   return (
-    <div className="card narrow-card mt">
+    <div className="card set-notify mt">
       <h2>الإشعارات</h2>
       <p className="muted small">
         البريد: {prov(d.providers.email)} · رسائل الجوال: {prov(d.providers.sms)}
