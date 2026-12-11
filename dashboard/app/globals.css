@@ -1184,3 +1184,4 @@ th.sortable-th:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* معاينة صفحة الانضمام داخل إطار جوال */
 .join-frame { width: 340px; max-width: 100%; height: 640px; margin: 0 auto; border: 8px solid #17181A; border-radius: 34px; overflow: auto; background: #fff; box-shadow: var(--shadow-lg); }
 .join-frame .jn { min-height: 100%; }
+.set-notify { max-width: 1200px; }
