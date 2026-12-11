@@ -101,4 +101,35 @@ describe('الولاء على قاعدة حقيقية', () => {
     assert.equal(down!.loyaltyPoints, 0);
     assert.equal(await svc.adjust(other.companyId, cu.id, 5, 'عميل منشأة أخرى'), null);
   });
+
+  it('الاسترجاع الجزئي ثم الإلغاء: يُعكس بقدر الحصة ولا يتجاوز ما مُنح', async () => {
+    const phone = '0500004444';
+    const o = { ...paidOrder(f, sh.id, { gross: 2000 }), customerPhone: phone };
+    await push([o], false);
+    const cu = (await cust(phone))!;
+    assert.equal((await entries(cu.id)).filter((e) => e.kind === 'EARN')[0].points, 20);
+
+    // استرجاع نصف الطلب: يُعكس 10 نقاط
+    const half = paidOrder(f, sh.id, { gross: 1000, extra: { status: 'REFUNDED', refundOfId: o.id, customerPhone: phone } });
+    const r = await push([half], false);
+    assert.equal(r.orders[0].result, 'accepted', JSON.stringify(r));
+    await c.app.get(OrderPostService).drain(true, f.companyId);
+    let now = await c.prisma.customer.findUniqueOrThrow({ where: { id: cu.id } });
+    assert.equal(now.loyaltyPoints, 10);
+
+    // إعادة معالجة الاسترجاع لا تكرر العكس
+    await c.prisma.order.update({ where: { id: half.id }, data: { postedAt: null, postClaimAt: null } });
+    await c.app.get(OrderPostService).drain(true, f.companyId);
+    now = await c.prisma.customer.findUniqueOrThrow({ where: { id: cu.id } });
+    assert.equal(now.loyaltyPoints, 10);
+    assert.equal((await entries(cu.id)).filter((e) => e.kind === 'REVERSE_REFUND').length, 1);
+
+    // إلغاء الأصل بعد استرجاع نصفه: يُعكس الباقي فقط (10) فيصير الرصيد 0 لا -10
+    await push([{ ...o, status: 'VOIDED' }], false);
+    await c.app.get(OrderPostService).drain(true, f.companyId);
+    now = await c.prisma.customer.findUniqueOrThrow({ where: { id: cu.id } });
+    assert.equal(now.loyaltyPoints, 0);
+    const sum = (await entries(cu.id)).reduce((t, e) => t + e.points, 0);
+    assert.equal(sum, now.loyaltyPoints, 'الرصيد = مجموع الدفتر');
+  });
 });
