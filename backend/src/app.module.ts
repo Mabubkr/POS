@@ -8,6 +8,7 @@ import { SyncModule } from './sync/sync.module';
 import { AdminModule } from './admin/admin.module';
 import { ZatcaModule } from './zatca/zatca.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { LoyaltyModule } from './loyalty/loyalty.module';
 import { SupplyModule } from './supply/supply.module';
 import { PlatformModule } from './platform/platform.module';
 import { SupportModule } from './support/support.module';
@@ -23,6 +24,7 @@ import { InsightsModule } from './insights/insights.module';
     AuditModule,
     ZatcaModule,
     InventoryModule,
+    LoyaltyModule,
     SupplyModule,
     DaysModule,
     SyncModule,

@@ -1,0 +1,104 @@
+/** برنامج الولاء: حساب النقاط، تسجيل العميل برقمه، العكس عند الإلغاء والاسترجاع، العزل بين المنشآت */
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { pointsFor, refundShare, LoyaltyService } from '../src/loyalty/loyalty.service';
+import { normalizePhone } from '../src/loyalty/phone';
+import { client, cleanup, Ctx, Fixture, paidOrder, seed, settle, shift, startApp } from './helpers';
+import { OrderPostService } from '../src/sync/order-post.service';
+
+describe('حساب النقاط (دوال خالصة)', () => {
+  it('ريال كامل فقط: 28.00 = 28 نقطة، 28.99 = 28، 0.99 = 0', () => {
+    assert.equal(pointsFor(2800, 1), 28);
+    assert.equal(pointsFor(2899, 1), 28);
+    assert.equal(pointsFor(99, 1), 0);
+    assert.equal(pointsFor(2800, 2), 56);
+    assert.equal(pointsFor(-500, 1), 0);
+  });
+  it('حصة الاسترجاع تقريب للأسفل ولا تتجاوز المُنح', () => {
+    assert.equal(refundShare(28, 1400, 2800), 14);
+    assert.equal(refundShare(28, 1000, 2800), 10);
+    assert.equal(refundShare(28, 9999, 2800), 28);
+    assert.equal(refundShare(0, 100, 2800), 0);
+  });
+  it('الجوال: صيغ مختلفة تتوحّد، وغير الصالح null', () => {
+    for (const v of ['0501234567', '501234567', '+966 50 123 4567', '00966501234567', '٠٥٠١٢٣٤٥٦٧']) assert.equal(normalizePhone(v), '0501234567', v);
+    for (const v of ['', null, '12345', '0401234567', '05012345678']) assert.equal(normalizePhone(v as string), null, String(v));
+  });
+});
+
+describe('الولاء على قاعدة حقيقية', () => {
+  let c: Ctx;
+  let f: Fixture;
+  let other: Fixture;
+  let sh: ReturnType<typeof shift>;
+  before(async () => {
+    c = await startApp();
+    f = await seed(c.prisma);
+    other = await seed(c.prisma);
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyEnabled: true, loyaltyEarnPerSar: 1 } });
+    sh = shift(f, new Date(Date.now() - 3600_000).toISOString());
+  });
+  after(async () => {
+    await c.prisma.loyaltyEntry.deleteMany({ where: { companyId: { in: [f.companyId, other.companyId] } } });
+    await cleanup(c.prisma, f);
+    await cleanup(c.prisma, other);
+    await c.close();
+  });
+
+  const push = async (orders: unknown[], withShift = true) => {
+    const r = await client(c.base)('POST', '/sync/push', { ...(withShift ? { shifts: [sh] } : {}), orders }, f.deviceHeaders);
+    assert.ok(r.s < 300, JSON.stringify(r.j));
+    await settle(c, f.companyId);
+    return r.j;
+  };
+  const cust = (phone: string) => c.prisma.customer.findUnique({ where: { companyId_phone: { companyId: f.companyId, phone } } });
+  const entries = (customerId: string) => c.prisma.loyaltyEntry.findMany({ where: { customerId }, orderBy: { createdAt: 'asc' } });
+
+  it('طلب مدفوع برقم جوال: يُسجَّل العميل وتُمنح النقاط مرة واحدة حتى مع إعادة الإرسال', async () => {
+    const o = { ...paidOrder(f, sh.id), customerPhone: '+966 50 000 1111' };
+    await push([o]);
+    await push([o], false); // إعادة إرسال
+    await c.app.get(OrderPostService).drain(true, f.companyId);
+    const cu = await cust('0500001111');
+    assert.ok(cu, 'العميل مسجَّل بالصيغة الموحّدة');
+    const es = await entries(cu!.id);
+    assert.equal(es.length, 1);
+    assert.equal(es[0].kind, 'EARN');
+    assert.equal(es[0].points, Math.floor(o.total / 100));
+    assert.equal(cu!.loyaltyPoints, es[0].points);
+    const row = await c.prisma.order.findUnique({ where: { id: o.id } });
+    assert.equal(row!.customerId, cu!.id, 'الطلب مربوط بالعميل');
+  });
+
+  it('بلا جوال: لا عميل ولا نقاط', async () => {
+    const before = await c.prisma.customer.count({ where: { companyId: f.companyId } });
+    await push([paidOrder(f, sh.id)], false);
+    assert.equal(await c.prisma.customer.count({ where: { companyId: f.companyId } }), before);
+  });
+
+  it('الولاء مغلق: لا نقاط', async () => {
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyEnabled: false } });
+    await push([{ ...paidOrder(f, sh.id), customerPhone: '0500002222' }], false);
+    assert.equal(await cust('0500002222'), null);
+    await c.prisma.company.update({ where: { id: f.companyId }, data: { loyaltyEnabled: true } });
+  });
+
+  it('العزل: نفس الجوال في منشأة أخرى عميل مختلف ورصيد مستقل', async () => {
+    await push([{ ...paidOrder(f, sh.id), customerPhone: '0500003333' }], false);
+    const a = await cust('0500003333');
+    const b = await c.prisma.customer.findUnique({ where: { companyId_phone: { companyId: other.companyId, phone: '0500003333' } } });
+    assert.ok(a);
+    assert.equal(b, null);
+  });
+
+  it('الإدارة: التسوية اليدوية بسبب، ولا يهبط الرصيد تحت الصفر', async () => {
+    const svc = c.app.get(LoyaltyService);
+    const cu = (await cust('0500001111'))!;
+    const bal = cu.loyaltyPoints;
+    const up = await svc.adjust(f.companyId, cu.id, 10, 'مكافأة');
+    assert.equal(up!.loyaltyPoints, bal + 10);
+    const down = await svc.adjust(f.companyId, cu.id, -100000, 'تصفير');
+    assert.equal(down!.loyaltyPoints, 0);
+    assert.equal(await svc.adjust(other.companyId, cu.id, 5, 'عميل منشأة أخرى'), null);
+  });
+});

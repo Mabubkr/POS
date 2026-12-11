@@ -60,10 +60,10 @@ export async function scopeOf(prisma: PrismaService, userId: string): Promise<Sc
 /** صلاحيات تخص الإدارة المركزية: المستخدم المحصور في فروع لا يعدّل بها (التعديل يؤثر على كل الفروع) */
 const CENTRAL_WRITE = new Set([
   'menu.products', 'menu.categories', 'menu.modifiers', 'menu.channels', 'recipes.manage', 'promotions.manage',
-  'inventory.items', 'inventory.suppliers', 'inventory.payments', 'org.users', 'org.settings', 'zatca.manage', 'import.data', 'franchise.fees',
+  'inventory.items', 'inventory.suppliers', 'inventory.payments', 'org.users', 'org.settings', 'customers.manage', 'zatca.manage', 'import.data', 'franchise.fees',
 ]);
 /** ...ولا يطّلع عليها (بيانات على مستوى المنشأة كلها) */
-const CENTRAL_READ = new Set(['org.users', 'audit.view', 'import.data', 'inventory.suppliers', 'inventory.payments']);
+const CENTRAL_READ = new Set(['org.users', 'customers.manage', 'audit.view', 'import.data', 'inventory.suppliers', 'inventory.payments']);
 
 export function centralOnly(method: string, required: string[] | undefined) {
   if (!required?.length) return false;

@@ -31,6 +31,9 @@ model Company {
   keepOrderType Boolean @default(false)
   // الدرايف ثرو: رقم السيارة إلزامي قبل الدفع
   driveThruPlateRequired Boolean @default(false)
+  // برنامج الولاء: نقاط لكل ريال يدفعه العميل (من إجمالي الطلب شاملًا الضريبة)، والنقاط تصلح في كل فروع المنشأة
+  loyaltyEnabled Boolean @default(false)
+  loyaltyEarnPerSar Int @default(1)
   // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS (كل الصلاحيات أو إدارة المستخدمين والإعدادات) | ALL
   twoFactorPolicy String @default("OFF")
   // الفوترة الإلكترونية: OFF | SIMULATION (تحقق محلي) | DIRECT (ربط مباشر) | PROVIDER (مزوّد وسيط)
@@ -540,6 +543,7 @@ model Customer {
   phone     String
   loyaltyPoints Int  @default(0)
   createdAt DateTime @default(now())
+  entries   LoyaltyEntry[]
 
   company   Company  @relation(fields: [companyId], references: [id])
   orders    Order[]
@@ -2459,4 +2463,27 @@ model PasswordReset {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+/// دفتر نقاط الولاء: كل حركة سطر لا يُعدَّل. الرصيد في Customer.loyaltyPoints يتحرك مع السطر في نفس المعاملة.
+/// (orderId, kind) فريد: إعادة معالجة الطلب لا تكرر النقاط.
+model LoyaltyEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @db.Uuid
+  customerId     String   @db.Uuid
+  /// الطلب الذي سبّب الحركة (للتسوية اليدوية: فارغ)
+  orderId        String?  @db.Uuid
+  /// الطلب الأصلي الذي تُعكس نقاطه (إلغاء أو استرجاع)
+  relatedOrderId String?  @db.Uuid
+  /// EARN | REVERSE_VOID | REVERSE_REFUND | ADJUST
+  kind           String
+  points         Int
+  note           String?
+  createdAt      DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@unique([orderId, kind])
+  @@index([companyId, customerId, createdAt])
+  @@index([relatedOrderId])
 }
