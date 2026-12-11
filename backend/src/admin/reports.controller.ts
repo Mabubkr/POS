@@ -1,3 +1,4 @@
+import { limiter } from '../common/limiter';
 import { intersect, sinceSql, sinceWhere } from '../auth/scope';
 import { aggregateSql, AggSpec, F } from '../reports/engine';
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
@@ -50,11 +51,13 @@ export class ReportsController {
     };
     // الأرقام من محرك التقارير: الأيام المقفلة من التجميعات اليومية، واليوم المفتوح من الطلبات مباشرة
     const F0: F = { companyId: a.companyId, from: fromDate, to: toDate, branchIds: ids, since: a.since, includeRefunds: true };
-    const run = async (spec: AggSpec, extra: Partial<F> = {}) => {
+    // 3 تجميعات كحد أقصى معًا: غير ذلك يحجز كل اتصالات القاعدة فتتأخر بقية الشاشات خلف التقرير
+    const gate = limiter(3);
+    const run = (spec: AggSpec, extra: Partial<F> = {}) => gate(async () => {
       const { sql } = aggregateSql({ limit: 20000, ...spec }, { ...F0, ...extra });
       return (await this.prisma.$queryRaw<Record<string, unknown>[]>(sql)).map((r) =>
         Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' || v instanceof Prisma.Decimal ? Number(v) : v])));
-    };
+    });
     const N = (v: unknown) => Math.round(Number(v ?? 0));
     const [tot, byBranchR, byUserR, byChannelR, dailyR, hourlyR, payR, prodR, branches, users, providers, late, unsynced, recipeProducts, tenders] = await Promise.all([
       run({ fact: 'order', dims: [], measures: ['invoices', 'refunds', 'net', 'vat', 'discount', 'total', 'refundTotal', 'voided', 'voidedTotal'] }, { includeVoided: true }),
