@@ -444,6 +444,8 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
         WHERE id IN (
           SELECT id FROM "ZatcaDocument"
           WHERE status = 'PENDING' AND "nextAttemptAt" <= (now() AT TIME ZONE 'UTC')
+            -- شركة وضعها OFF: لا شيء يُرسَل، فلا نسحب مستنداتها كل دقيقتين لنحمّل الطلب ثم نخرج (تبقى PENDING وتُستأنف حين يتغيّر الوضع)
+            AND "companyId" NOT IN (SELECT id FROM "Company" WHERE "zatcaMode" = 'OFF')
           ORDER BY "deviceId", icv
           LIMIT ${SUBMIT_BATCH}
           FOR UPDATE SKIP LOCKED)
