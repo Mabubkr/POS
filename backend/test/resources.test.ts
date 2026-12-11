@@ -85,4 +85,24 @@ describe('جامع موارد الخادم', () => {
     assert.ok(rep.limits.cpuCores > 0 && rep.limits.memoryMb > 0);
     assert.ok(Array.isArray(rep.points) && rep.advice.length >= 1);
   });
+
+  it('أبطأ الشاشات وتفصيل الاتصالات: طلبات حقيقية تظهر بنمط المسار بعد الملخّص', async () => {
+    const r = c.app.get(ResourcesService);
+    // مسار مسجّل بمعرّف مختلف في كل مرة: يجب أن يتجمّع تحت نمط واحد لا مفتاح لكل معرّف
+    for (let i = 0; i < 3; i++) await fetch(`${c.base}/admin/branches/00000000-0000-4000-8000-00000000000${i}/ownership`);
+    await fetch(`${c.base}/admin/branches`);
+    const s = await r.sample();
+    assert.ok(s.conns != null && s.conns >= 1, 'عدد الاتصالات');
+    assert.ok((s.active ?? 0) >= 0 && (s.idle ?? 0) >= 0);
+    await (r as unknown as { saveBucket(b: unknown[]): Promise<void> }).saveBucket([s]);
+    const rep = await r.report('1h');
+    const owner = rep.routes.filter((x) => x.route.includes('/admin/branches/:id/ownership'));
+    assert.equal(owner.length, 1, `مفاتيح: ${rep.routes.map((x) => x.route).join(' | ')}`);
+    assert.equal(owner[0].count, 3);
+    assert.ok(rep.routes.some((x) => x.route.endsWith('/admin/branches')));
+    assert.ok(!rep.routes.some((x) => x.route.endsWith('/health')), 'فحص الصحة لا يُحسب');
+    assert.ok(rep.db.max && rep.db.max > 0 && rep.db.pool > 0);
+    assert.ok(rep.db.peak != null && rep.db.peak >= 1);
+    assert.equal(rep.slowMs, 700);
+  });
 });
