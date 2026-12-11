@@ -40,7 +40,8 @@ const KEEP_DAYS = 35;
 /** حجم تجمّع اتصالات Prisma: connection_limit من رابط القاعدة، وإلا الافتراضي (أنوية × 2 + 1) */
 export function poolSize(url = process.env.DATABASE_URL ?? ''): { size: number; source: 'url' | 'default' } {
   const m = /[?&]connection_limit=(\d+)/.exec(withPool(url) ?? '');
-  if (m && Number(m[1]) > 0) return { size: Number(m[1]), source: 'url' };
+  const explicit = /[?&]connection_limit=\d+/.test(url) || Number(process.env.DB_POOL_SIZE) > 0;
+  if (m && Number(m[1]) > 0) return { size: Number(m[1]), source: explicit ? 'url' : 'default' };
   return { size: cpus().length * 2 + 1, source: 'default' };
 }
 
