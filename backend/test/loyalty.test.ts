@@ -46,7 +46,7 @@ describe('الولاء على قاعدة حقيقية', () => {
   });
 
   const push = async (orders: unknown[], withShift = true) => {
-    const r = await client(c.base)('POST', '/sync/push', { ...(withShift ? { shifts: [sh] } : {}), orders }, f.deviceHeaders);
+    const r = await client(c.base)('POST', '/sync/push', { shifts: withShift ? [sh] : [], orders }, f.deviceHeaders);
     assert.ok(r.s < 300, JSON.stringify(r.j));
     await settle(c, f.companyId);
     return r.j;

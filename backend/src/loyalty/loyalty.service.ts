@@ -29,18 +29,19 @@ export class LoyaltyService {
       where: { id: orderId },
       select: {
         id: true, companyId: true, status: true, total: true, customerPhone: true, customerId: true, refundOfId: true, importedFrom: true,
-        company: { select: { loyaltyEnabled: true, loyaltyEarnPerSar: true } },
       },
     });
-    if (!o || !o.company.loyaltyEnabled || o.importedFrom) return;
+    if (!o || o.importedFrom) return;
+    const co = await this.prisma.company.findUnique({ where: { id: o.companyId }, select: { loyaltyEnabled: true, loyaltyEarnPerSar: true } });
+    if (!co?.loyaltyEnabled) return;
 
-    if (o.status === 'PAID') return this.earn(o);
+    if (o.status === 'PAID') return this.earn({ ...o, perSar: co.loyaltyEarnPerSar });
     if (o.status === 'VOIDED') return this.reverseVoid(o);
     if (o.status === 'REFUNDED' && o.refundOfId) return this.reverseRefund(o);
   }
 
-  private async earn(o: { id: string; companyId: string; total: number; customerPhone: string | null; customerId: string | null; company: { loyaltyEarnPerSar: number } }) {
-    const points = pointsFor(o.total, o.company.loyaltyEarnPerSar);
+  private async earn(o: { id: string; companyId: string; total: number; customerPhone: string | null; customerId: string | null; perSar: number }) {
+    const points = pointsFor(o.total, o.perSar);
     let customerId: string | null = null;
     if (o.customerId) {
       customerId = (await this.prisma.customer.findFirst({ where: { id: o.customerId, companyId: o.companyId }, select: { id: true } }))?.id ?? null;
