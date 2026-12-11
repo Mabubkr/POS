@@ -9,7 +9,13 @@ import { papi } from '../../lib/platform';
  * التوصيات أولًا بلغة بسيطة، ثم القراءات الحالية، ثم رسوم الاستهلاك عبر الزمن مع حدّ الخطة.
  */
 type Range = '1h' | '24h' | '7d' | '30d';
-interface Point { at: string; cpu: number; cpuMax: number; memMb: number; reqP95Ms: number | null; reqCount: number; dbMs: number | null; loopP99Ms: number }
+interface Point { at: string; cpu: number; cpuMax: number; memMb: number; reqP95Ms: number | null; reqCount: number; dbMs: number | null; loopP99Ms: number; dbConns: number | null; dbActive: number | null }
+interface RouteRow { method: string; route: string; count: number; avgMs: number; p95Ms: number; maxMs: number; slow: number; err5xx: number }
+interface DbStats {
+  now: { total: number; active: number | null; idle: number | null; idleTx: number | null; longestMs: number | null } | null;
+  max: number | null; pool: number; poolSource: 'url' | 'default'; peak: number | null; avg: number | null;
+  cacheHit: number | null; cacheHitAvg: number | null; deadlocks: number; longestMs: number | null; idleTxBuckets: number; buckets: number;
+}
 interface Advice { key: string; level: 'ok' | 'info' | 'watch' | 'act'; resource: string; title: string; why: string; todo: string | null }
 interface Report {
   range: Range;
@@ -18,6 +24,9 @@ interface Report {
   now: { at: string; cpu: number; memMb: number; reqP95Ms: number | null; dbMs: number | null; dbSizeMb: number | null; dbConns: number | null; zatcaPending: number; postBacklog: number } | null;
   points: Point[];
   advice: Advice[];
+  db: DbStats;
+  routes: RouteRow[];
+  slowMs: number;
 }
 
 const RANGES: [Range, string][] = [['1h', 'آخر ساعة'], ['24h', 'آخر 24 ساعة'], ['7d', 'آخر 7 أيام'], ['30d', 'آخر 30 يومًا']];
@@ -77,6 +86,9 @@ export default function Resources() {
             <Kpi label="قاعدة البيانات" value={d.now?.dbSizeMb != null ? mb(d.now.dbSizeMb) : '—'}
               hint={`${d.limits.dbSizeMb ? `من ${mb(d.limits.dbSizeMb)} · ` : ''}استجابة ${ms(d.now?.dbMs ?? null)}${d.now?.dbConns != null && d.limits.dbMaxConns ? ` · اتصالات ${d.now.dbConns}/${d.limits.dbMaxConns}` : ''}`}
               pct={d.now?.dbSizeMb != null && d.limits.dbSizeMb ? (d.now.dbSizeMb / d.limits.dbSizeMb) * 100 : undefined} />
+            <Kpi label="اتصالات قاعدة البيانات" value={d.db.now ? `${d.db.now.total}` : '—'}
+              hint={d.db.max ? `من ${d.db.max} مسموحًا · الأعلى ${d.db.peak ?? '—'}` : `الأعلى ${d.db.peak ?? '—'}`}
+              pct={d.db.now && d.db.max ? (d.db.now.total / d.db.max) * 100 : undefined} />
             <Kpi label="أعمال في الانتظار" value={d.now ? `${d.now.zatcaPending + d.now.postBacklog}` : '—'} hint={d.now ? `${d.now.zatcaPending} للهيئة · ${d.now.postBacklog} طلبًا` : ''} />
           </div>
 
@@ -90,8 +102,12 @@ export default function Resources() {
                 limit={d.limits.memoryMb} limitLabel={`حد الخطة ${mb(d.limits.memoryMb)}`} fmt={mb} />
               <Chart title="زمن الاستجابة — أبطأ 5% من الطلبات" unit="م.ث" points={d.points} value={(p) => p.reqP95Ms} fmt={ms} />
               <Chart title="استجابة قاعدة البيانات" unit="م.ث" points={d.points} value={(p) => p.dbMs} fmt={ms} />
+              <Chart title="الاتصالات بقاعدة البيانات" unit="اتصال" points={d.points} value={(p) => p.dbConns}
+                limit={d.db.max ?? undefined} limitLabel={d.db.max ? `الحد ${d.db.max}` : undefined} fmt={(v) => `${Math.round(v)}`} />
             </div>
           )}
+          <DbCard db={d.db} />
+          <Slowest routes={d.routes} slowMs={d.slowMs} />
           <details className="mt">
             <summary className="small">كيف تُحسب القراءات والتوصيات؟</summary>
             <ul className="small muted">
@@ -104,6 +120,64 @@ export default function Resources() {
         </>
       )}
     </div>
+  );
+}
+
+/** إحصاءات الاتصالات بقاعدة البيانات: من يعمل ومن ينتظر، وصحة الكاش والأقفال */
+function DbCard({ db }: { db: DbStats }) {
+  const n = db.now;
+  const cell = (label: string, value: string, hint?: string, bad = false) => (
+    <div className="rs-stat"><div className="faint small">{label}</div><div className={`rs-stat-v ${bad ? 'rs-bad' : ''}`}>{value}</div>{hint && <div className="faint small">{hint}</div>}</div>
+  );
+  return (
+    <section className="card rs-db">
+      <h3>اتصالات قاعدة البيانات</h3>
+      <div className="rs-stats">
+        {cell('الآن (الكل)', n ? `${n.total}` : '—', db.max ? `من ${db.max}` : undefined)}
+        {cell('نشطة (تنفّذ استعلامًا)', n?.active != null ? `${n.active}` : '—')}
+        {cell('خاملة (جاهزة)', n?.idle != null ? `${n.idle}` : '—')}
+        {cell('معلّقة داخل معاملة', n?.idleTx != null ? `${n.idleTx}` : '—', 'يُفضّل صفر', (n?.idleTx ?? 0) > 0)}
+        {cell('الأعلى في الفترة', db.peak != null ? `${db.peak}` : '—', db.avg != null ? `المتوسط ${db.avg}` : undefined)}
+        {cell('أطول استعلام', ms(db.longestMs), 'خلال الفترة', (db.longestMs ?? 0) >= 30_000)}
+        {cell('نسبة الكاش', db.cacheHit != null ? `${db.cacheHit}%` : '—', 'الطبيعي فوق 99%', db.cacheHit != null && db.cacheHit < 95)}
+        {cell('تعارض أقفال', `${db.deadlocks}`, 'يُفضّل صفر', db.deadlocks > 0)}
+        {cell('تجمّع التطبيق', `${db.pool}`, db.poolSource === 'url' ? 'من إعداد الرابط' : 'الافتراضي (حسب الأنوية)')}
+      </div>
+    </section>
+  );
+}
+
+/** أبطأ الشاشات (المسارات): مرتّبة بعدد الطلبات البطيئة ثم بإجمالي الزمن */
+function Slowest({ routes, slowMs }: { routes: RouteRow[]; slowMs: number }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="card rs-slow">
+      <button className="rs-slow-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <strong>أبطأ الشاشات</strong>
+        <span className="faint small">بطيء = أكثر من {slowMs} مللي ثانية</span>
+        <span className="rs-caret">{open ? '▾' : '◂'}</span>
+      </button>
+      {open && (routes.length === 0 ? <div className="empty">لا طلبات مسجّلة لهذه الفترة بعد — تُحفظ الإحصاءات كل 5 دقائق.</div> : (
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>العنوان</th><th>الطلبات</th><th>المتوسط</th><th>الأبطأ (95%)</th><th>الأقصى</th><th>بطيء</th><th>أخطاء</th></tr></thead>
+            <tbody>
+              {routes.map((r) => (
+                <tr key={`${r.method} ${r.route}`}>
+                  <td dir="ltr" className="rs-route"><span className="faint">{r.method}</span> {r.route}</td>
+                  <td>{r.count.toLocaleString('en')}</td>
+                  <td>{ms(r.avgMs)}</td>
+                  <td>{ms(r.p95Ms)}</td>
+                  <td>{ms(r.maxMs)}</td>
+                  <td>{r.slow > 0 ? <span className="badge b-warn">{r.slow}</span> : <span className="faint">0</span>}</td>
+                  <td>{r.err5xx > 0 ? <span className="badge b-err">{r.err5xx}</span> : <span className="faint">0</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </section>
   );
 }
 

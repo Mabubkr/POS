@@ -1901,6 +1901,31 @@ model ServerMetric {
   zatcaPending Int
   postBacklog  Int
   restarts     Int      @default(0)
+  // اتصالات قاعدة البيانات (تفصيل): نشط/خامل/خامل داخل معاملة، أعلى عدد، أطول استعلام جارٍ، نسبة الكاش، تعارضات
+  dbPeakConns  Int?
+  dbActive     Int?
+  dbIdle       Int?
+  dbIdleTx     Int?
+  dbLongestMs  Int?
+  dbCacheHit   Float?
+  dbDeadlocks  Int?
+
+  @@index([at])
+}
+
+/// أبطأ الشاشات (المسارات): ملخّص كل 5 دقائق لأثقل 40 مسارًا — يُحذف بعد 35 يومًا مع ServerMetric
+model RouteMetric {
+  id       String   @id @default(uuid()) @db.Uuid
+  instance String
+  at       DateTime
+  method   String
+  route    String
+  count    Int
+  sumMs    Float    // مجموع الأزمنة (المتوسط = sumMs ÷ count عند الدمج)
+  p95Ms    Float
+  maxMs    Float
+  slow     Int      // عدد الطلبات الأبطأ من الحد (700 م.ث افتراضيًا)
+  err5xx   Int
 
   @@index([at])
 }

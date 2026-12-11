@@ -1088,6 +1088,14 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .rs-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .rs-peak { fill: none; stroke: var(--accent); stroke-width: 1; opacity: .35; }
 .rs-cross { stroke: var(--muted); stroke-width: 1; opacity: .5; }
+.rs-db, .rs-slow { margin-top: 14px; }
+.rs-db h3 { margin: 0 0 10px; }
+.rs-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.rs-stat-v { font-size: 22px; font-weight: 700; }
+.rs-stat-v.rs-bad { color: var(--danger); }
+.rs-slow-head { display: flex; gap: 12px; align-items: center; width: 100%; background: none; border: 0; padding: 0; margin-bottom: 8px; cursor: pointer; font: inherit; color: inherit; text-align: start; }
+.rs-slow-head .rs-caret { margin-inline-start: auto; }
+.rs-route { text-align: left; font-family: ui-monospace, monospace; }
 .rs-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 
 /* ═════════════ التحقق الثنائي ═════════════ */
