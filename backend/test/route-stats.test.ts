@@ -118,3 +118,33 @@ describe('اتصالات قاعدة البيانات', () => {
     assert.ok(poolSize('').size >= 3);
   });
 });
+
+import { limiter } from '../src/common/limiter';
+import { withPool } from '../src/prisma/prisma.service';
+
+describe('حدّ التزامن وحجم التجمّع', () => {
+  it('limiter لا يشغّل أكثر من الحد معًا ويُنهي الكل', async () => {
+    const gate = limiter(3);
+    let now = 0, peak = 0;
+    const out = await Promise.all(Array.from({ length: 10 }, (_, i) => gate(async () => {
+      now++; peak = Math.max(peak, now);
+      await new Promise((r) => setTimeout(r, 5));
+      now--;
+      return i;
+    })));
+    assert.equal(peak, 3);
+    assert.deepEqual(out, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+  it('limiter: الفشل لا يحجز الدور', async () => {
+    const gate = limiter(1);
+    await assert.rejects(gate(async () => { throw new Error('x'); }));
+    assert.equal(await gate(async () => 7), 7);
+  });
+  it('withPool: يضيف 10 افتراضيًا ويحترم الرابط وDB_POOL_SIZE', () => {
+    assert.equal(withPool('postgresql://h/db', 0), 'postgresql://h/db?connection_limit=10');
+    assert.equal(withPool('postgresql://h/db?schema=p', 0), 'postgresql://h/db?schema=p&connection_limit=10');
+    assert.equal(withPool('postgresql://h/db?connection_limit=4', 0), 'postgresql://h/db?connection_limit=4');
+    assert.equal(withPool('postgresql://h/db?connection_limit=4', 20), 'postgresql://h/db?connection_limit=20');
+    assert.equal(withPool(undefined, 0), undefined);
+  });
+});

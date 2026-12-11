@@ -194,8 +194,8 @@ function Kpi({ label, value, hint, pct }: { label: string; value: string; hint: 
 }
 
 const W = 640;
-const H = 170;
-const PAD = { l: 8, r: 52, t: 12, b: 22 };
+const H = 230;
+const PAD = { l: 8, r: 64, t: 14, b: 28 };
 
 function Chart({ title, points, value, peak, limit, limitLabel, fmt }: {
   title: string; unit: string; points: Point[]; value: (p: Point) => number | null; peak?: (p: Point) => number | null;
@@ -210,11 +210,18 @@ function Chart({ title, points, value, peak, limit, limitLabel, fmt }: {
     const top = Math.max(1, ...vals, limit && Math.max(...vals) > limit * 0.5 ? limit : 0) * 1.1;
     const x = (t: number) => PAD.l + ((t - t0) / Math.max(1, t1 - t0)) * (W - PAD.l - PAD.r);
     const y = (v: number) => H - PAD.b - (v / top) * (H - PAD.t - PAD.b);
+    // فجوة أكبر من 4 أضعاف الفاصل المعتاد = الخادم كان متوقفًا: نقطع الخط ولا نصل بين الطرفين
+    const dts = points.slice(1).map((p, i) => +new Date(p.at) - +new Date(points[i].at)).sort((a, b) => a - b);
+    const gap = Math.max(60_000, (dts[Math.floor(dts.length / 2)] ?? 0) * 4);
     const path = (get: (p: Point) => number | null) => {
       let d = '';
       let pen = false;
+      let prev = 0;
       for (const p of points) {
         const v = get(p);
+        const t = +new Date(p.at);
+        if (pen && t - prev > gap) pen = false;
+        prev = t;
         if (v == null) { pen = false; continue; }
         d += `${pen ? 'L' : 'M'}${x(+new Date(p.at)).toFixed(1)},${y(v).toFixed(1)}`;
         pen = true;

@@ -1078,14 +1078,14 @@ ul.changes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-heig
 .rs-meter span { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
 .rs-meter.rs-warn span { background: var(--warn); }
 .rs-meter.rs-err span { background: var(--danger); }
-.rs-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.rs-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 14px; }
 .rs-chart { margin: 0; }
 .rs-chart figcaption { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .rs-chart svg { width: 100%; height: auto; display: block; direction: ltr; cursor: crosshair; }
 .rs-grid { stroke: var(--border); stroke-width: 1; }
-.rs-tick { fill: var(--faint); font-size: 11px; }
+.rs-tick { fill: var(--muted); font-size: 14px; }
 .rs-limit { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .7; }
-.rs-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.rs-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
 .rs-peak { fill: none; stroke: var(--accent); stroke-width: 1; opacity: .35; }
 .rs-cross { stroke: var(--muted); stroke-width: 1; opacity: .5; }
 .rs-db, .rs-slow { margin-top: 14px; }
