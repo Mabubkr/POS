@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import Shell, { ErrorBox } from '../../components/Shell';
 import NotifySettings from '../../components/NotifySettings';
 import { api, del, imageSrc, put } from '../../lib/api';
-import { qrPng, qrSvg } from '../../lib/qr';
 
 interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string; blindCashCount?: boolean; keepOrderType?: boolean; driveThruPlateRequired?: boolean; loyaltyEnabled?: boolean; loyaltyEarnPerSar?: number; loyaltyJoinCode?: string | null; twoFactorPolicy?: TfaPolicy }
 type TfaPolicy = 'OFF' | 'ADMINS' | 'ALL';
@@ -20,10 +19,8 @@ const invoicePreview = (f: string) =>
   f.replace('{REGION}', 'R-QSM').replace('{BRANCH}', 'BR-0014').replace('{DEVICE}', '2').replace('{SEQ}', '0000153').replace(/^-+|-+$/g, '').replace(/--+/g, '-');
 
 export default function SettingsPage() {
-  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}', blindCount: false, keepType: false, plateRequired: false, loyalty: false, perSar: 1, tfa: 'OFF' as TfaPolicy });
+  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}', blindCount: false, keepType: false, plateRequired: false, tfa: 'OFF' as TfaPolicy });
   const [logo, setLogo] = useState<string | null>(null);
-  // رمز رابط التسجيل ومدى تفعيل الولاء المحفوظ فعلًا (الرابط العام لا يعمل قبل الحفظ)
-  const [join, setJoin] = useState<{ code: string | null; on: boolean }>({ code: null, on: false });
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,9 +28,8 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Company>('/admin/company')
       .then((c) => {
-        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}', blindCount: c.blindCashCount ?? false, keepType: c.keepOrderType ?? false, plateRequired: c.driveThruPlateRequired ?? false, loyalty: c.loyaltyEnabled ?? false, perSar: c.loyaltyEarnPerSar ?? 1, tfa: c.twoFactorPolicy ?? 'OFF' });
+        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}', blindCount: c.blindCashCount ?? false, keepType: c.keepOrderType ?? false, plateRequired: c.driveThruPlateRequired ?? false, tfa: c.twoFactorPolicy ?? 'OFF' });
         setLogo(c.logoUrl);
-        setJoin({ code: c.loyaltyJoinCode ?? null, on: c.loyaltyEnabled ?? false });
       })
       .catch((e) => setError(e.message));
   }, []);
@@ -53,12 +49,9 @@ export default function SettingsPage() {
         blindCashCount: form.blindCount,
         keepOrderType: form.keepType,
         driveThruPlateRequired: form.plateRequired,
-        loyaltyEnabled: form.loyalty,
-        loyaltyEarnPerSar: Math.max(1, Math.floor(form.perSar) || 1),
         twoFactorPolicy: form.tfa,
       });
       setSaved(true);
-      setJoin((j) => ({ ...j, on: form.loyalty }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -92,7 +85,8 @@ export default function SettingsPage() {
 
   return (
     <Shell title="بيانات المنشأة">
-      <div className="card narrow-card">
+      <div className="set-grid">
+      <div className="card">
         <h2>الشعار</h2>
         <div className="logo-field">
           <div className="logo-box">
@@ -113,7 +107,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="card narrow-card mt">
+      <div className="card set-wide">
         <h2>البيانات النظامية</h2>
         <p className="muted small">تظهر في رأس الفاتورة وفي رمز QR وملفات الفوترة الإلكترونية.</p>
         <div className="fields">
@@ -166,25 +160,6 @@ export default function SettingsPage() {
             )}
           </div>
           <div>
-            <strong className="small">برنامج الولاء</strong>
-            <label className="inline check" style={{ marginTop: 4 }}>
-              <input type="checkbox" checked={form.loyalty} onChange={(e) => setForm({ ...form, loyalty: e.target.checked })} />
-              تفعيل نقاط الولاء: يطلب الكاشير جوال العميل (اختياريًا) ويسجّل نقاط الطلب على حسابه
-            </label>
-            {form.loyalty && (
-              <label style={{ marginTop: 6, maxWidth: 320 }}>
-                نقاط لكل ريال يدفعه العميل
-                <input type="number" min={1} max={100} value={form.perSar} onChange={(e) => setForm({ ...form, perSar: Number(e.target.value) })} />
-              </label>
-            )}
-            {form.loyalty && join.on && join.code && <JoinQr code={join.code} />}
-            {form.loyalty && !join.on && <p className="muted small" style={{ margin: '6px 0 0' }}>احفظ الإعدادات ليظهر رابط وQR تسجيل العملاء.</p>}
-            <p className="muted small" style={{ margin: '2px 0 0' }}>
-              تُحسب النقاط من إجمالي الطلب بالريال الكامل، وتصلح في كل فروع المنشأة. إلغاء الطلب أو استرجاعه يعكس نقاطه.
-              يصل التفعيل للأجهزة خلال دقائق. العملاء وأرصدتهم من «العملاء والولاء».
-            </p>
-          </div>
-          <div>
             <strong className="small">إغلاق الوردية في الكاشير</strong>
             <label className="inline check" style={{ marginTop: 4 }}>
               <input type="checkbox" checked={form.blindCount} onChange={(e) => setForm({ ...form, blindCount: e.target.checked })} />
@@ -230,37 +205,10 @@ export default function SettingsPage() {
         {saved && <div className="ok-box">تم الحفظ — تصل للكاشير خلال 5 دقائق أو عند إعادة تشغيله</div>}
         <button className="btn primary" onClick={save}>حفظ</button>
       </div>
+      </div>
 
       <NotifySettings />
     </Shell>
   );
 }
 
-/** رابط تسجيل العملاء الذاتي (يُطبع كـQR على الطاولة أو الإيصال): العميل يمسحه فيفتح نموذج جوال بلا تطبيق */
-function JoinQr({ code }: { code: string }) {
-  const link = `${window.location.origin}/j?c=${code}`;
-  const [copied, setCopied] = useState(false);
-  const download = async () => {
-    const blob = await qrPng(link, 1200);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'QR تسجيل العملاء.png';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
-  return (
-    <div style={{ display: 'flex', gap: 14, alignItems: 'center', margin: '8px 0', flexWrap: 'wrap' }}>
-      <div aria-label="رمز QR لتسجيل العملاء" style={{ width: 120, height: 120 }} dangerouslySetInnerHTML={{ __html: qrSvg(link, { size: 120 }) }} />
-      <div style={{ minWidth: 220 }}>
-        <strong className="small">رابط تسجيل العملاء (QR)</strong>
-        <p className="muted small" style={{ margin: '2px 0 6px', wordBreak: 'break-all' }} dir="ltr">{link}</p>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button type="button" className="btn" onClick={download}>تنزيل QR</button>
-          <button type="button" className="btn" onClick={async () => { try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* المتصفح منع النسخ */ } }}>
-            {copied ? 'تم النسخ' : 'نسخ الرابط'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}

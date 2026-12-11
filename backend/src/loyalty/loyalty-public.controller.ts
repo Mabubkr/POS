@@ -3,6 +3,7 @@ import { IsBoolean, IsNumber, IsOptional, IsString, MaxLength } from 'class-vali
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizePhone } from './phone';
+import { cleanPerks } from './loyalty-design.controller';
 
 class JoinDto {
   @IsString() @MaxLength(20) phone: string;
@@ -32,7 +33,7 @@ export class LoyaltyPublicController {
   constructor(private readonly prisma: PrismaService) {}
 
   private async company(code: string) {
-    const c = code && code.length <= 32 ? await this.prisma.company.findUnique({ where: { loyaltyJoinCode: code }, select: { id: true, name: true, nameEn: true, logoUrl: true, loyaltyEnabled: true, status: true } }) : null;
+    const c = code && code.length <= 32 ? await this.prisma.company.findUnique({ where: { loyaltyJoinCode: code }, select: { id: true, name: true, nameEn: true, logoUrl: true, loyaltyEnabled: true, status: true, loyaltyColor: true, loyaltyDark: true, loyaltyCoverUrl: true, loyaltyTitle: true, loyaltySubtitle: true, loyaltyPerks: true } }) : null;
     if (!c || !c.loyaltyEnabled || c.status === 'SUSPENDED') throw new NotFoundException('الرابط غير صالح أو البرنامج غير مفعّل');
     return c;
   }
@@ -40,7 +41,11 @@ export class LoyaltyPublicController {
   @Get(':code')
   async info(@Param('code') code: string) {
     const c = await this.company(code);
-    return { name: c.name, nameEn: c.nameEn, logoUrl: c.logoUrl };
+    return {
+      name: c.name, nameEn: c.nameEn, logoUrl: c.logoUrl,
+      color: c.loyaltyColor, dark: c.loyaltyDark, coverUrl: c.loyaltyCoverUrl,
+      title: c.loyaltyTitle, subtitle: c.loyaltySubtitle, perks: cleanPerks(c.loyaltyPerks),
+    };
   }
 
   @Post(':code/join')
