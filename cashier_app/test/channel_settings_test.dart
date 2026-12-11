@@ -43,6 +43,38 @@ void main() {
     expect(onlyOrder(db)['carPlate'], 'أ ب ح 1234');
   });
 
+  testWidgets('الولاء مفعّل: حقل جوال العميل يظهر في السفري ويُحفظ مع الطلب', (tester) async {
+    final db = await openSales(tester, store: {'loyaltyEnabled': true});
+    await tapText(tester, 'سفري');
+    final field = find.widgetWithText(TextFormField, 'جوال العميل لنقاط الولاء (اختياري)');
+    expect(field, findsOneWidget);
+    await tester.enterText(field, '0501234567');
+    await tester.pump();
+    await tapProduct(tester, 'إسبريسو');
+    await tapText(tester, 'نقدًا');
+    expect(onlyOrder(db)['customerPhone'], '0501234567');
+  });
+
+  testWidgets('الولاء مفعّل: جوال خاطئ يوقف الدفع، وتركه فارغًا لا يمنع البيع', (tester) async {
+    final db = await openSales(tester, store: {'loyaltyEnabled': true});
+    await tapText(tester, 'سفري');
+    await tester.enterText(find.widgetWithText(TextFormField, 'جوال العميل لنقاط الولاء (اختياري)'), '123');
+    await tester.pump();
+    await tapProduct(tester, 'إسبريسو');
+    await tapText(tester, 'نقدًا');
+    expect(db.orders, isEmpty);
+    await tester.enterText(find.widgetWithText(TextFormField, 'جوال العميل لنقاط الولاء (اختياري)'), '');
+    await tester.pump();
+    await tapText(tester, 'نقدًا');
+    expect(onlyOrder(db).containsKey('customerPhone'), isFalse);
+  });
+
+  testWidgets('الولاء مغلق (الافتراضي): لا حقل جوال في السفري', (tester) async {
+    await openSales(tester);
+    await tapText(tester, 'سفري');
+    expect(find.widgetWithText(TextFormField, 'جوال العميل لنقاط الولاء (اختياري)'), findsNothing);
+  });
+
   testWidgets('رقم السيارة اختياري افتراضيًا', (tester) async {
     final db = await openSales(tester);
     await tapProduct(tester, 'إسبريسو');

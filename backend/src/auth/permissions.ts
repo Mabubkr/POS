@@ -72,6 +72,7 @@ export const PERMISSION_GROUPS: { group: string; items: [key: string, label: str
       ['zatca.manage', 'الفوترة الإلكترونية (الإعداد وربط الأجهزة)'],
       ['import.data', 'استيراد البيانات'],
       ['org.settings', 'بيانات المنشأة والشعار'],
+      ['customers.manage', 'العملاء ونقاط الولاء'],
       ['audit.view', 'سجل التدقيق (من غيّر ماذا ومتى)'],
     ],
   },

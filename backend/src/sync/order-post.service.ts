@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { exclusive } from '../prisma/job-lease';
+import { LoyaltyService } from '../loyalty/loyalty.service';
 import { StockService } from '../inventory/stock.service';
 import { ZatcaService } from '../zatca/zatca.service';
 import { DeviceDocInput } from '../zatca/device-documents';
@@ -31,6 +32,7 @@ export class OrderPostService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly zatca: ZatcaService,
     private readonly stock: StockService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   onModuleInit() {
@@ -93,6 +95,7 @@ export class OrderPostService implements OnModuleInit, OnModuleDestroy {
       const docs = Array.isArray(order.zatcaDeviceDocs) ? (order.zatcaDeviceDocs as unknown as DeviceDocInput[]) : undefined;
       await this.zatca.processOrder(id, docs);
       await this.stock.processOrder(id);
+      await this.loyalty.processOrder(id);
       await recordOrderFlags(this.prisma, order, id, {
         ...order,
         createdAt: order.createdAt.toISOString(),

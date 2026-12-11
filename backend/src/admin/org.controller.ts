@@ -78,6 +78,9 @@ class CompanyDto {
   @IsOptional() @IsBoolean() keepOrderType?: boolean;
   // رقم السيارة إلزامي في الدرايف ثرو
   @IsOptional() @IsBoolean() driveThruPlateRequired?: boolean;
+  // برنامج الولاء
+  @IsOptional() @IsBoolean() loyaltyEnabled?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(100) loyaltyEarnPerSar?: number;
   // التحقق الثنائي لمستخدمي اللوحة: OFF | ADMINS | ALL
   @IsOptional() @IsIn(['OFF', 'ADMINS', 'ALL']) twoFactorPolicy?: 'OFF' | 'ADMINS' | 'ALL';
 }
