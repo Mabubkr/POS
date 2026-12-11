@@ -5,7 +5,7 @@ import Shell, { ErrorBox } from '../../components/Shell';
 import NotifySettings from '../../components/NotifySettings';
 import { api, del, imageSrc, put } from '../../lib/api';
 
-interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string; blindCashCount?: boolean; keepOrderType?: boolean; driveThruPlateRequired?: boolean; twoFactorPolicy?: TfaPolicy }
+interface Company { name: string; nameEn: string | null; vatNumber: string | null; crNumber: string | null; logoUrl: string | null; dayCutoffMinutes: number; orderTypes?: string[]; invoiceNumberFormat?: string; blindCashCount?: boolean; keepOrderType?: boolean; driveThruPlateRequired?: boolean; loyaltyEnabled?: boolean; loyaltyEarnPerSar?: number; twoFactorPolicy?: TfaPolicy }
 type TfaPolicy = 'OFF' | 'ADMINS' | 'ALL';
 
 const ORDER_TYPES: [string, string][] = [['DRIVE_THRU', 'درايف ثرو'], ['TAKEAWAY', 'سفري'], ['DINE_IN', 'محلي'], ['DELIVERY', 'توصيل']];
@@ -19,7 +19,7 @@ const invoicePreview = (f: string) =>
   f.replace('{REGION}', 'R-QSM').replace('{BRANCH}', 'BR-0014').replace('{DEVICE}', '2').replace('{SEQ}', '0000153').replace(/^-+|-+$/g, '').replace(/--+/g, '-');
 
 export default function SettingsPage() {
-  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}', blindCount: false, keepType: false, plateRequired: false, tfa: 'OFF' as TfaPolicy });
+  const [form, setForm] = useState({ name: '', nameEn: '', vatNumber: '', crNumber: '', dayCutoff: 240, orderTypes: ['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as string[], invoiceFormat: '{BRANCH}-{DEVICE}-{SEQ}', blindCount: false, keepType: false, plateRequired: false, loyalty: false, perSar: 1, tfa: 'OFF' as TfaPolicy });
   const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -28,7 +28,7 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Company>('/admin/company')
       .then((c) => {
-        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}', blindCount: c.blindCashCount ?? false, keepType: c.keepOrderType ?? false, plateRequired: c.driveThruPlateRequired ?? false, tfa: c.twoFactorPolicy ?? 'OFF' });
+        setForm({ name: c.name, nameEn: c.nameEn ?? '', vatNumber: c.vatNumber ?? '', crNumber: c.crNumber ?? '', dayCutoff: c.dayCutoffMinutes ?? 240, orderTypes: c.orderTypes?.length ? c.orderTypes : ['TAKEAWAY', 'DINE_IN', 'DELIVERY'], invoiceFormat: c.invoiceNumberFormat ?? '{BRANCH}-{DEVICE}-{SEQ}', blindCount: c.blindCashCount ?? false, keepType: c.keepOrderType ?? false, plateRequired: c.driveThruPlateRequired ?? false, loyalty: c.loyaltyEnabled ?? false, perSar: c.loyaltyEarnPerSar ?? 1, tfa: c.twoFactorPolicy ?? 'OFF' });
         setLogo(c.logoUrl);
       })
       .catch((e) => setError(e.message));
@@ -49,6 +49,8 @@ export default function SettingsPage() {
         blindCashCount: form.blindCount,
         keepOrderType: form.keepType,
         driveThruPlateRequired: form.plateRequired,
+        loyaltyEnabled: form.loyalty,
+        loyaltyEarnPerSar: Math.max(1, Math.floor(form.perSar) || 1),
         twoFactorPolicy: form.tfa,
       });
       setSaved(true);
@@ -157,6 +159,23 @@ export default function SettingsPage() {
                 الدرايف ثرو: رقم السيارة إلزامي قبل الدفع
               </label>
             )}
+          </div>
+          <div>
+            <strong className="small">برنامج الولاء</strong>
+            <label className="inline check" style={{ marginTop: 4 }}>
+              <input type="checkbox" checked={form.loyalty} onChange={(e) => setForm({ ...form, loyalty: e.target.checked })} />
+              تفعيل نقاط الولاء: يطلب الكاشير جوال العميل (اختياريًا) ويسجّل نقاط الطلب على حسابه
+            </label>
+            {form.loyalty && (
+              <label style={{ marginTop: 6, maxWidth: 320 }}>
+                نقاط لكل ريال يدفعه العميل
+                <input type="number" min={1} max={100} value={form.perSar} onChange={(e) => setForm({ ...form, perSar: Number(e.target.value) })} />
+              </label>
+            )}
+            <p className="muted small" style={{ margin: '2px 0 0' }}>
+              تُحسب النقاط من إجمالي الطلب بالريال الكامل، وتصلح في كل فروع المنشأة. إلغاء الطلب أو استرجاعه يعكس نقاطه.
+              يصل التفعيل للأجهزة خلال دقائق. العملاء وأرصدتهم من «العملاء والولاء».
+            </p>
           </div>
           <div>
             <strong className="small">إغلاق الوردية في الكاشير</strong>

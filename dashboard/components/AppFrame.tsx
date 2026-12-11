@@ -73,6 +73,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: '/settings', label: 'بيانات المنشأة', perm: ['org.settings'] },
     { href: '/branches', label: 'الفروع والأجهزة', perm: ['org.branches'] },
     { href: '/users', label: 'الموظفون والصلاحيات', perm: ['org.users'] },
+    { href: '/customers', label: 'العملاء والولاء', perm: ['customers.manage'] },
     { href: '/payment-methods', label: 'طرق الدفع', perm: ['org.settings'] },
     // الأسباب: شاشة واحدة بتبويبين (الإلغاء والمرتجع، النقص والرفض)
     { href: '/order-reasons', label: 'الأسباب', perm: ['org.settings'], match: ['/reasons'] },

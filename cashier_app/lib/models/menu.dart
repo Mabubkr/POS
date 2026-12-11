@@ -159,6 +159,8 @@ class StoreInfo {
   final bool keepOrderType;
   /// الدرايف ثرو: رقم السيارة إلزامي قبل الدفع
   final bool driveThruPlateRequired;
+  /// برنامج الولاء مفعّل: يظهر حقل جوال العميل (اختياري) في كل أنواع الطلب لتسجيل نقاطه
+  final bool loyaltyEnabled;
   /// بلد الفرع: العملة ومنازلها والضريبة، وهل تُصدر فواتير الهيئة
   final StoreCountry country;
   StoreInfo.fromJson(Map<String, dynamic>? j)
@@ -180,6 +182,7 @@ class StoreInfo {
         blindCashCount = j?['blindCashCount'] == true,
         keepOrderType = j?['keepOrderType'] == true,
         driveThruPlateRequired = j?['driveThruPlateRequired'] == true,
+        loyaltyEnabled = j?['loyaltyEnabled'] == true,
         country = StoreCountry.fromJson(j?['country'] as Map<String, dynamic>?);
 }
 

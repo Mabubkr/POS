@@ -350,6 +350,26 @@ extension _SalesView on _SalesScreenState {
     );
   }
 
+  /// جوال العميل لبرنامج الولاء (اختياري): يسجّل نقاط الطلب على حسابه
+  Widget _loyaltyPhoneField() {
+    final d = PosDesign.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SizedBox(
+        height: 50,
+        child: TextFormField(
+          key: ValueKey('loyaltyPhone$_cartGen'),
+          initialValue: cart.customerPhone,
+          keyboardType: TextInputType.phone,
+          maxLength: 13,
+          style: TextStyle(fontSize: 18, color: d.text),
+          decoration: _fieldDeco(tr('جوال العميل لنقاط الولاء (اختياري)')),
+          onChanged: (v) => cart.customerPhone = v,
+        ),
+      ),
+    );
+  }
+
   /// بيانات الدرايف ثرو: رقم السيارة وجوال العميل ولون السيارة في صف واحد (اختيارية)
   Widget _driveThruFields() {
     final d = PosDesign.of(context);
@@ -472,7 +492,8 @@ extension _SalesView on _SalesScreenState {
             const SizedBox(height: 8),
             _orderTypeBar(types),
             const SizedBox(height: 8),
-            if (cart.type == OrderType.DRIVE_THRU) _driveThruFields(),
+            if (cart.type == OrderType.DRIVE_THRU) _driveThruFields()
+            else if (widget.sync.menu?.store.loyaltyEnabled ?? false) _loyaltyPhoneField(),
             if (cart.type == OrderType.DELIVERY)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),

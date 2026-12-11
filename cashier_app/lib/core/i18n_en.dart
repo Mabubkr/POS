@@ -93,6 +93,7 @@ const enStrings = <String, String>{
   'الكاشير': 'Cashier',
   'السيارة': 'Car',
   'جوال العميل': 'Customer mobile',
+  'جوال العميل لنقاط الولاء (اختياري)': 'Customer mobile for loyalty points (optional)',
   'أخذ الطلب': 'Order taken',
   'التسليم بعد الدفع': 'Handover after payment',
   'وقت الخدمة الإجمالي': 'Total service time',
