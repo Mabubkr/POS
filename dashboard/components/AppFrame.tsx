@@ -122,7 +122,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   const [authed, setAuthed] = useState<boolean | null>(null);
   useEffect(() => { setAuthed(!!getToken()); }, [path]);
   const landing = path === '/' && authed === false;
-  const bare = landing || path === '/login' || path === '/support-session' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m' || path === '/driver'
+  const bare = landing || path === '/login' || path === '/support-session' || path.startsWith('/platform') || path.startsWith('/demo') || path === '/m' || path === '/j' || path === '/driver'
     || path === '/forgot-password' || path === '/reset-password' || path === '/terms' || path === '/privacy';
   // الصفحات العامة (التعريفية، الدخول، التجربة، إدارة المنصة) لا تحمل شعار أي شركة: أيقونة المتصفح لشعار الشركة داخل حسابها فقط
   useEffect(() => {
