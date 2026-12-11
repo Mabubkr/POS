@@ -85,38 +85,20 @@ export default function SettingsPage() {
 
   return (
     <Shell title="بيانات المنشأة">
-      <div className="set-grid">
-      <div className="card">
-        <h2>الشعار</h2>
-        <div className="logo-field">
-          <div className="logo-box">
-            {logo ? <img src={imageSrc(logo)!} alt="شعار المنشأة" /> : <span className="muted small">بدون شعار</span>}
-          </div>
-          <div className="fields">
-            <label className="btn">
-              {busy ? 'جارٍ الرفع…' : logo ? 'تغيير الشعار' : 'رفع شعار'}
-              <input type="file" hidden accept="image/png,image/jpeg" disabled={busy}
-                onChange={(e) => uploadLogo(e.target.files?.[0])} />
-            </label>
-            {logo && <button className="btn ghost small" onClick={removeLogo}>حذف الشعار</button>}
-            <span className="muted small">
-              PNG بخلفية شفافة ومربع (512×512 مثالي)، حتى 1 ميجابايت. يظهر في أيقونة المتصفح، والقائمة،
-              وشاشة الكاشير، ورأس الفاتورة المطبوعة.
-            </span>
-          </div>
-        </div>
-      </div>
+      <div className="set-page">
+        <p className="muted set-sub">إدارة المعلومات الأساسية للمنشأة، إعدادات الفاتورة، وأنواع الطلب</p>
 
-      <div className="card set-wide">
-        <h2>البيانات النظامية</h2>
-        <p className="muted small">تظهر في رأس الفاتورة وفي رمز QR وملفات الفوترة الإلكترونية.</p>
-        <div className="fields">
-          <label>اسم المنشأة (كما في السجل) *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-          <label>الاسم بالإنجليزية<input dir="ltr" value={form.nameEn} onChange={(e) => setForm({ ...form, nameEn: e.target.value })} /></label>
-          <label>الرقم الضريبي (15 رقمًا)<input dir="ltr" inputMode="numeric" maxLength={15} value={form.vatNumber}
-            onChange={(e) => setForm({ ...form, vatNumber: e.target.value.replace(/\D/g, '') })} /></label>
-          <label>رقم السجل التجاري<input dir="ltr" value={form.crNumber} onChange={(e) => setForm({ ...form, crNumber: e.target.value })} /></label>
-          <label>بداية يوم العمل
+        <div className="set-top">
+          <section className="card">
+            <h2>بيانات المنشأة الأساسية</h2>
+            <p className="muted small">تظهر في رأس الفاتورة وفي رمز QR وملفات الفوترة الإلكترونية.</p>
+            <div className="set-fields">
+              <label>اسم المنشأة (كما في السجل) *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+              <label>الاسم بالإنجليزية<input dir="ltr" value={form.nameEn} onChange={(e) => setForm({ ...form, nameEn: e.target.value })} /></label>
+              <label>الرقم الضريبي (15 رقمًا)<input dir="ltr" inputMode="numeric" maxLength={15} value={form.vatNumber}
+                onChange={(e) => setForm({ ...form, vatNumber: e.target.value.replace(/\D/g, '') })} /></label>
+              <label>رقم السجل التجاري<input dir="ltr" value={form.crNumber} onChange={(e) => setForm({ ...form, crNumber: e.target.value })} /></label>
+              <label className="set-full">بداية يوم العمل
             <select value={form.dayCutoff} onChange={(e) => setForm({ ...form, dayCutoff: Number(e.target.value) })}>
               {[0, 60, 120, 180, 240, 300, 360].map((m) => (
                 <option key={m} value={m}>{m === 0 ? '12:00 منتصف الليل (اليوم التقويمي)' : `${m / 60}:00 صباحًا`}</option>
@@ -124,6 +106,30 @@ export default function SettingsPage() {
             </select>
             <span className="muted small">إن أُغلقت آخر وردية مع «إقفال يوم العمل» يُقفل اليوم فورًا ولو بعد منتصف الليل، وما يُفتح بعدها يتبع اليوم التالي. بدونه: مبيعات ما بعد منتصف الليل وقبل هذا الوقت تُحسب لليوم السابق في التقارير وإقفال اليوم. وردية الليل كلها تتبع يوم فتحها. التغيير يسري على الطلبات الجديدة. ويمكن تحديد وقت مختلف لفرع بعينه من شاشة الفروع (للفروع التي تعمل 24 ساعة أو تُغلق متأخرًا).</span>
           </label>
+            </div>
+          </section>
+
+          <section className="card">
+            <h2>شعار المنشأة</h2>
+            <div className="logo-field set-logo">
+              <div className="logo-box">
+                {logo ? <img src={imageSrc(logo)!} alt="شعار المنشأة" /> : <span className="muted small">بدون شعار</span>}
+              </div>
+              <div className="set-logo-actions">
+                <label className="btn">
+                  {busy ? 'جارٍ الرفع…' : logo ? 'تحديث الشعار' : 'رفع شعار'}
+                  <input type="file" hidden accept="image/png,image/jpeg" disabled={busy} onChange={(e) => uploadLogo(e.target.files?.[0])} />
+                </label>
+                {logo && <button className="btn ghost small" onClick={removeLogo}>حذف</button>}
+              </div>
+              <span className="muted small">PNG بخلفية شفافة ومربع (512×512 مثالي)، حتى 1 ميجابايت. يظهر في المتصفح والقائمة وشاشة الكاشير والفاتورة المطبوعة.</span>
+            </div>
+          </section>
+        </div>
+
+        <section className="card">
+          <h2>إعدادات الكاشير وأنواع الطلب</h2>
+          <div className="set-stack">
           <div>
             <strong className="small">أنواع الطلب في الكاشير</strong>
             <p className="muted small" style={{ margin: '2px 0 6px' }}>المفعّلة تظهر في الكاشير بهذا الترتيب، والأول هو النوع الافتراضي لكل طلب جديد.</p>
@@ -153,23 +159,26 @@ export default function SettingsPage() {
               </select>
             </label>
             {form.orderTypes.includes('DRIVE_THRU') && (
-              <label className="inline check" style={{ marginTop: 6 }}>
+              <label className="switch" style={{ marginTop: 10 }}>
                 <input type="checkbox" checked={form.plateRequired} onChange={(e) => setForm({ ...form, plateRequired: e.target.checked })} />
                 الدرايف ثرو: رقم السيارة إلزامي قبل الدفع
               </label>
             )}
           </div>
-          <div>
-            <strong className="small">إغلاق الوردية في الكاشير</strong>
-            <label className="inline check" style={{ marginTop: 4 }}>
-              <input type="checkbox" checked={form.blindCount} onChange={(e) => setForm({ ...form, blindCount: e.target.checked })} />
-              العدّ الأعمى: لا يرى الكاشير النقد المتوقع حتى يُدخل ما عدّه
-            </label>
-            <p className="muted small" style={{ margin: '2px 0 0' }}>
-              يعدّ الكاشير النقد دون أن يعرف الرقم المطلوب، ثم يظهر له الفرق ويمكنه إعادة العدّ قبل الإغلاق. أقوى رقابة على الصندوق.
-              يصل للأجهزة خلال دقائق. تصحيح المبلغ بعد الإغلاق من «نهاية اليوم» لمن يملك صلاحية «تصحيح النقد المعدود».
-            </p>
-          </div>
+
+            <div className="set-sep" />
+            <div>
+              <strong className="small">إغلاق الوردية في الكاشير</strong>
+              <label className="switch" style={{ marginTop: 8 }}>
+                <input type="checkbox" checked={form.blindCount} onChange={(e) => setForm({ ...form, blindCount: e.target.checked })} />
+                العدّ الأعمى: لا يرى الكاشير النقد المتوقع حتى يُدخل ما عدّه
+              </label>
+              <p className="muted small" style={{ margin: '6px 0 0' }}>
+                يعدّ الكاشير النقد دون أن يعرف الرقم المطلوب، ثم يظهر له الفرق ويمكنه إعادة العدّ قبل الإغلاق. أقوى رقابة على الصندوق.
+                يصل للأجهزة خلال دقائق. تصحيح المبلغ بعد الإغلاق من «نهاية اليوم» لمن يملك صلاحية «تصحيح النقد المعدود».
+              </p>
+            </div>
+            <div className="set-sep" />
           <div>
             <label>التحقق الثنائي لدخول لوحة التحكم
               <select value={form.tfa} onChange={(e) => setForm({ ...form, tfa: e.target.value as TfaPolicy })}>
@@ -182,6 +191,7 @@ export default function SettingsPage() {
               رمز من تطبيق على الجوال بعد كلمة المرور. من لم يفعّله بعد يُطلب منه إعداده عند دخوله التالي قبل أي شاشة. لا يؤثر على رمز PIN في الكاشير.
             </p>
           </div>
+            <div className="set-sep" />
           <div>
             <strong className="small">صيغة رقم الفاتورة</strong>
             <p className="muted small" style={{ margin: '2px 0 6px' }}>
@@ -200,15 +210,17 @@ export default function SettingsPage() {
               مثال: <span dir="ltr" className="mono">{invoicePreview(form.invoiceFormat)}</span>
             </span>
           </div>
-        </div>
-        <ErrorBox error={error} />
-        {saved && <div className="ok-box">تم الحفظ — تصل للكاشير خلال 5 دقائق أو عند إعادة تشغيله</div>}
-        <button className="btn primary" onClick={save}>حفظ</button>
-      </div>
-      </div>
+          </div>
+        </section>
 
-      <NotifySettings />
+        <ErrorBox error={error} />
+        <div className="set-savebar">
+          {saved && <span className="pos small">تم الحفظ — تصل للكاشير خلال 5 دقائق أو عند إعادة تشغيله</span>}
+          <button className="btn primary" onClick={save}>حفظ التغييرات</button>
+        </div>
+
+        <NotifySettings />
+      </div>
     </Shell>
   );
 }
-

@@ -26,7 +26,7 @@ export default function NotifySettings() {
 
   const load = useCallback(() => api<Data>('/admin/notifications').then(setD).catch((e) => setError((e as Error).message)), []);
   useEffect(() => { load(); }, [load]);
-  if (!d) return error ? <div className="card set-notify mt"><ErrorBox error={error} /></div> : null;
+  if (!d) return error ? <div className="card"><ErrorBox error={error} /></div> : null;
 
   // يظهر التغيير فورًا، ويرجع إن رفضه الخادم
   const toggle = async (k: keyof Data['settings']) => {
@@ -51,7 +51,7 @@ export default function NotifySettings() {
   const prov = (p: string) => (p === 'log' ? <span className="badge b-warn">غير مضبوط</span> : <span className="badge b-ok">{p}</span>);
 
   return (
-    <div className="card set-notify mt">
+    <div className="card">
       <h2>الإشعارات</h2>
       <p className="muted small">
         البريد: {prov(d.providers.email)} · رسائل الجوال: {prov(d.providers.sms)}
@@ -61,11 +61,11 @@ export default function NotifySettings() {
         <p className="muted small">مزوّد البريد والرسائل ورابط النظام تُضبط على الخادم. حتى تُضبط تُسجَّل الرسائل هنا ولا تُرسل.</p>
       )}
       <div className="fields">
-        <label className="inline check">
+        <label className="switch">
           <input type="checkbox" checked={d.settings.notifyDigest} onChange={() => toggle('notifyDigest')} />
           ملخص يومي بالبريد صباحًا لكل مستخدم بما ينتظره: طلبات توريد، إشعارات دائنة، تنبيهات الأسطول، فواتير لم تقبلها الهيئة
         </label>
-        <label className="inline check">
+        <label className="switch">
           <input type="checkbox" checked={d.settings.notifySms} onChange={() => toggle('notifySms')} />
           إرسال رابط الرحلة برسالة لجوال السائق عند خروج الرحلة
         </label>
