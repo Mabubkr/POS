@@ -13,20 +13,26 @@ import Contact from '../../components/platform/Contact';
 import Support from '../../components/platform/Support';
 import Plans from '../../components/platform/Plans';
 import Team from '../../components/platform/Team';
-import Errors from '../../components/platform/Errors';
 import Resources from '../../components/platform/Resources';
+import System from '../../components/platform/System';
 
-/** تبويبات لوحة المنصة، ومن يراها حسب دوره */
+/** أقسام لوحة المنصة (شريط جانبي) ومن يراها حسب دوره */
 const TABS: { key: string; label: string; icon: string; ability?: string; ownerOnly?: boolean }[] = [
   { key: 'overview', label: 'نظرة عامة', icon: 'pulse' },
   { key: 'companies', label: 'الشركات', icon: 'store' },
+  { key: 'plans', label: 'الباقات', icon: 'tag' },
   { key: 'demo', label: 'طلبات الديمو', icon: 'spark', ability: 'demo' },
   { key: 'contact', label: 'رسائل التواصل', icon: 'mail', ability: 'contact' },
   { key: 'support', label: 'الدعم الفني', icon: 'support', ability: 'support' },
   { key: 'resources', label: 'موارد الخادم', icon: 'gauge' },
-  { key: 'errors', label: 'الأخطاء', icon: 'bug' },
-  { key: 'plans', label: 'الباقات', icon: 'tag' },
+  { key: 'system', label: 'النظام', icon: 'shield' },
   { key: 'team', label: 'فريق المنصة', icon: 'team', ability: 'team.manage' },
+];
+const GROUPS: [string, string[]][] = [
+  ['المنصة', ['overview', 'companies', 'plans']],
+  ['التواصل والدعم', ['demo', 'contact', 'support']],
+  ['الخادم', ['resources', 'system']],
+  ['الإدارة', ['team']],
 ];
 
 function Console() {
@@ -35,7 +41,9 @@ function Console() {
   const [me, setMe] = useState<PMe | null>(null);
   const [badges, setBadges] = useState<{ support: number; demo: number; contact: number }>({ support: 0, demo: 0, contact: 0 });
   const [pw, setPw] = useState<{ current: string; next: string; error?: string; done?: boolean } | null>(null);
-  const tab = params.get('tab') ?? 'overview';
+  // روابط قديمة: قسم الأخطاء صار داخل «النظام»
+  const rawTab = params.get('tab') ?? 'overview';
+  const tab = rawTab === 'errors' ? 'system' : rawTab;
   const go = (k: string) => router.replace(`/platform?tab=${k}`, { scroll: false });
 
   // العنوان يُعاد ضبطه عند كل تبديل تبويب (التنقل من جهة العميل يعيد عنوان الصفحة الافتراضي)
@@ -76,30 +84,42 @@ function Console() {
   };
 
   return (
-    <div className="platform">
-      <header className="platform-head">
+    <div className="platform ps-shell">
+      <aside className="ps-side">
         <div className="platform-brand">
           <span className="brand-logo mark" aria-hidden>⌂</span>
           <div><strong>إدارة المنصة</strong><div className="small faint">الشركات والاشتراكات والدعم</div></div>
         </div>
-        <div className="actions">
-          {me && <span className="small muted">{me.name} · {me.roleLabel}</span>}
-          <button className="btn ghost small" onClick={() => setPw({ current: '', next: '' })}>كلمة المرور</button>
-          <button className="btn ghost small icon" title="تسجيل الخروج" aria-label="تسجيل الخروج" onClick={platformLogout}><Icon name="logout" /></button>
+        <nav className="ps-nav" aria-label="أقسام المنصة">
+          {GROUPS.map(([title, keys]) => {
+            const items = tabs.filter((t) => keys.includes(t.key));
+            if (!items.length) return null;
+            return (
+              <div key={title} className="ps-group">
+                <div className="ps-group-title">{title}</div>
+                {items.map((t) => {
+                  const n = t.key === 'support' ? badges.support : t.key === 'demo' ? badges.demo : t.key === 'contact' ? badges.contact : 0;
+                  return (
+                    <button key={t.key} className={current === t.key ? 'on' : ''} aria-current={current === t.key ? 'page' : undefined} onClick={() => go(t.key)}>
+                      <Icon name={t.icon} size={17} /> <span>{t.label}</span>
+                      {n > 0 && <span className="tab-badge">{n}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+        <div className="ps-user">
+          {me && <div className="small muted">{me.name} · {me.roleLabel}</div>}
+          <div className="ps-user-actions">
+            <button className="btn ghost small" onClick={() => setPw({ current: '', next: '' })}>كلمة المرور</button>
+            <button className="btn ghost small icon" title="تسجيل الخروج" aria-label="تسجيل الخروج" onClick={platformLogout}><Icon name="logout" /></button>
+          </div>
         </div>
-      </header>
-      <nav className="platform-tabs" aria-label="أقسام المنصة">
-        {tabs.map((t) => {
-          const n = t.key === 'support' ? badges.support : t.key === 'demo' ? badges.demo : t.key === 'contact' ? badges.contact : 0;
-          return (
-            <button key={t.key} className={current === t.key ? 'on' : ''} aria-current={current === t.key ? 'page' : undefined} onClick={() => go(t.key)}>
-              <Icon name={t.icon} size={16} /> {t.label}
-              {n > 0 && <span className="tab-badge">{n}</span>}
-            </button>
-          );
-        })}
-      </nav>
+      </aside>
       <main className="platform-body">
+        {me && !needsSetup(me) && !me.mustChangePassword && !needsTfa(me) && <h1 className="ps-title">{tabs.find((t) => t.key === current)?.label}</h1>}
         {me?.mustChangePassword ? (
           <section className="card narrow-card">
             <h2>غيّر كلمة المرور المؤقتة</h2>
@@ -125,7 +145,7 @@ function Console() {
             {current === 'contact' && <Contact me={me} onChange={loadBadges} />}
             {current === 'support' && <Support me={me} onChange={loadBadges} />}
             {current === 'resources' && <Resources />}
-            {current === 'errors' && <Errors me={me} />}
+            {current === 'system' && <System me={me} />}
             {current === 'plans' && <Plans me={me} />}
             {current === 'team' && <Team me={me} />}
           </>
