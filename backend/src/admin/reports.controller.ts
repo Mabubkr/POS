@@ -1,4 +1,5 @@
 import { limiter } from '../common/limiter';
+import { reportCacheMs, ttlCache } from '../common/ttl-cache';
 import { intersect, sinceSql, sinceWhere } from '../auth/scope';
 import { aggregateSql, AggSpec, F } from '../reports/engine';
 import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
@@ -7,6 +8,8 @@ import { branchSql, resolveBranches } from '../org/branch-filter';
 import { businessDateOf, cutoffLabel, dateOnly, dayBounds, ymd } from '../org/business-day';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '../auth/admin-auth.guard';
+
+const salesCache = ttlCache<unknown>();
 
 /**
  * تقرير المبيعات لفترة: الإجماليات، اليومي، حسب الفرع، الصنف، طريقة الدفع، الموظف.
@@ -19,7 +22,7 @@ export class ReportsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get('sales')
-  async sales(
+  sales(
     @CurrentAdmin() a: AdminContext,
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -27,6 +30,20 @@ export class ReportsController {
     @Query('regionId') regionId?: string,
     @Query('ownership') ownership?: string,
     @Query('franchiseeId') franchiseeId?: string,
+  ) {
+    // كاش 30 ثانية على الإنتاج: المفتاح يشمل كل ما يغيّر الناتج (المنشأة، نطاق الفروع والتاريخ المسموح للمستخدم، الفلاتر)
+    const key = JSON.stringify([a.companyId, a.branchIds ?? null, a.since ?? null, a.franchiseeId ?? null, from ?? null, to ?? null, branchId ?? null, regionId ?? null, ownership ?? null, franchiseeId ?? null]);
+    return salesCache(key, reportCacheMs(), () => this.computeSales(a, from, to, branchId, regionId, ownership, franchiseeId));
+  }
+
+  private async computeSales(
+    a: AdminContext,
+    from?: string,
+    to?: string,
+    branchId?: string,
+    regionId?: string,
+    ownership?: string,
+    franchiseeId?: string,
   ) {
     // الفرع أو المنطقة أو نوع الملكية أو شركة الامتياز → قائمة فروع
     const ids = intersect(await resolveBranches(this.prisma, a.companyId, { branchId, regionId, ownership, franchiseeId }), a.branchIds);
