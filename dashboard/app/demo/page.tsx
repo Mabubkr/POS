@@ -79,7 +79,7 @@ function DemoForm() {
         <div className="row-3">
           <label>النشاط
             <select value={f.businessType} onChange={set('businessType')}>
-              <option value="COFFEE">مقهى</option><option value="SWEETS">حلويات ومخبوزات</option><option value="RESTAURANT">مطعم</option><option value="OTHER">أخرى</option>
+              <option value="COFFEE">مقهى</option><option value="SWEETS">حلويات ومخبوزات</option><option value="RESTAURANT">مطعم</option><option value="RETAIL">تجزئة (بقالة / كشك)</option><option value="OTHER">أخرى</option>
             </select>
           </label>
           <label>عدد الفروع<input dir="ltr" inputMode="numeric" value={f.branches} onChange={(e) => setF({ ...f, branches: e.target.value.replace(/\D/g, '') })} /></label>
