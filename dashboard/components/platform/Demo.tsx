@@ -15,7 +15,7 @@ interface Req {
 const STATUS: Record<string, [string, string]> = {
   NEW: ['جديد', 'b-warn'], CONTACTED: ['تم التواصل', 'b-wait'], CONVERTED: ['أصبح عميلًا', 'b-ok'], LOST: ['لم يكمل', 'b-err'],
 };
-const TYPE: Record<string, string> = { COFFEE: 'مقهى', RESTAURANT: 'مطعم', SWEETS: 'حلويات', OTHER: 'أخرى' };
+const TYPE: Record<string, string> = { COFFEE: 'مقهى', RESTAURANT: 'مطعم', SWEETS: 'حلويات', RETAIL: 'تجزئة', OTHER: 'أخرى' };
 const wa = (phone: string) => `https://wa.me/966${phone.replace(/^0/, '')}`;
 
 export default function Demo({ me, onChange }: { me: PMe; onChange: () => void }) {

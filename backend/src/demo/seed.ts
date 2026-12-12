@@ -1,5 +1,5 @@
 /**
- * بيانات تجريبية لمقهى بفرعين، تُبنى داخل منشأة موجودة (شركة الديمو) عبر خدمات النظام نفسها،
+ * بيانات تجريبية لنشاط بفرعين (مقهى أو مطعم أو حلويات أو تجزئة حسب ملف النشاط)، تُبنى داخل منشأة موجودة (شركة الديمو) عبر خدمات النظام نفسها،
  * فتكون القيود ومتوسط التكلفة والتقارير حقيقية:
  *   موردون ← فواتير مشتريات بأسعار متغيرة ← مرتجع ← سداد
  *   ← تحضير التيراميسو والكولد برو في الفرع الرئيسي ← تحويل للفرع الآخر ← هالك وجرد
@@ -13,83 +13,7 @@ import { StockService } from '../inventory/stock.service';
 import { PurchasesService } from '../inventory/purchases.service';
 import { ProductionService } from '../inventory/production.service';
 import { SupplyService } from '../supply/supply.service';
-
-// [الاسم، التصنيف، الوحدة الأساسية، وحدة الشراء، المعامل، سعر وحدة الشراء قبل الضريبة، حد الطلب]
-type Raw = [string, string, string, string, number, number, number];
-const RAW: Raw[] = [
-  ['بن إسبريسو', 'بن', 'جم', 'كيس 1 كجم', 1000, 95, 3000],
-  ['بن قهوة سعودية', 'بن', 'جم', 'كيس 500 جم', 500, 45, 1000],
-  ['حليب كامل الدسم', 'ألبان', 'مل', 'كرتون 12 لتر', 12000, 66, 24000],
-  ['حليب مكثف محلى', 'ألبان', 'جم', 'كرتون 24 علبة', 9600, 110, 2000],
-  ['كريمة خفق', 'ألبان', 'مل', 'كرتون 12 لتر', 12000, 140, 3000],
-  ['جبن ماسكاربوني', 'ألبان', 'جم', 'علبة 500 جم', 500, 28, 1000],
-  ['بسكويت أصابع', 'مخبوزات', 'جم', 'علبة 400 جم', 400, 18, 800],
-  ['كروسان مجمد', 'مخبوزات', 'حبة', 'كرتون 60', 60, 150, 40],
-  ['كوكيز جاهز', 'مخبوزات', 'حبة', 'علبة 24', 24, 60, 24],
-  ['بودرة ماتشا', 'بودرات', 'جم', 'علبة 500 جم', 500, 160, 300],
-  ['شاي أسود', 'شاي', 'جم', 'علبة 500 جم', 500, 30, 300],
-  ['هيل', 'بهارات', 'جم', 'كيس 500 جم', 500, 60, 200],
-  ['سكر', 'أخرى', 'جم', 'كيس 10 كجم', 10000, 45, 3000],
-  ['ثلج', 'أخرى', 'جم', 'كيس 10 كجم', 10000, 12, 10000],
-  ['أكواب ورقية', 'تغليف', 'حبة', 'كرتون 1000', 1000, 180, 500],
-  ['أغطية أكواب', 'تغليف', 'حبة', 'كرتون 1000', 1000, 90, 500],
-  ['مياه صغيرة', 'مشروبات', 'حبة', 'كرتون 40', 40, 12, 40],
-  ['حليب شوفان', 'ألبان', 'مل', 'كرتون 6 لتر', 6000, 78, 3000],
-  ['حليب لوز', 'ألبان', 'مل', 'كرتون 6 لتر', 6000, 84, 3000],
-  ['سيرب فانيلا', 'نكهات', 'مل', 'عبوة 750 مل', 750, 38, 500],
-  ['سيرب بندق', 'نكهات', 'مل', 'عبوة 750 مل', 750, 38, 500],
-  ['صوص كراميل', 'نكهات', 'مل', 'عبوة 1 لتر', 1000, 42, 500],
-];
-// المحضّرات داخليًا: [الاسم، التصنيف، الوحدة، الناتج القياسي، المكونات]
-type Prep = [string, string, string, number, [string, number][]];
-const PREP: Prep[] = [
-  ['كيكة تيراميسو', 'حلويات محضرة', 'قطعة', 12, [['بن إسبريسو', 60], ['كريمة خفق', 900], ['جبن ماسكاربوني', 1000], ['بسكويت أصابع', 600], ['سكر', 200]]],
-  ['كولد برو مركز', 'مشروبات محضرة', 'مل', 5000, [['بن إسبريسو', 450]]],
-];
-const CUP: [string, number][] = [['أكواب ورقية', 1], ['أغطية أكواب', 1]];
-// المنيو: [الاسم، التصنيف، السعر شامل الضريبة، الوزن في المبيعات، الوصفة، إضافات القهوة؟]
-type Menu = [string, string, number, number, [string, number][], boolean];
-const MENU: Menu[] = [
-  ['إسبريسو', 'قهوة ساخنة', 9, 7, [['بن إسبريسو', 18], ['أكواب ورقية', 1]], true],
-  ['أمريكانو', 'قهوة ساخنة', 12, 10, [['بن إسبريسو', 18], ...CUP], true],
-  ['لاتيه', 'قهوة ساخنة', 15, 15, [['بن إسبريسو', 18], ['حليب كامل الدسم', 220], ...CUP], true],
-  ['كابتشينو', 'قهوة ساخنة', 15, 9, [['بن إسبريسو', 18], ['حليب كامل الدسم', 160], ...CUP], true],
-  ['سبانش لاتيه', 'قهوة ساخنة', 17, 13, [['بن إسبريسو', 18], ['حليب كامل الدسم', 200], ['حليب مكثف محلى', 30], ...CUP], true],
-  ['آيس لاتيه', 'قهوة باردة', 16, 13, [['بن إسبريسو', 18], ['حليب كامل الدسم', 200], ['ثلج', 150], ...CUP], true],
-  ['آيس سبانش لاتيه', 'قهوة باردة', 18, 15, [['بن إسبريسو', 18], ['حليب كامل الدسم', 200], ['حليب مكثف محلى', 30], ['ثلج', 150], ...CUP], true],
-  ['كولد برو', 'قهوة باردة', 16, 7, [['كولد برو مركز', 250], ['ثلج', 150], ...CUP], false],
-  ['قهوة سعودية', 'قهوة سعودية', 20, 5, [['بن قهوة سعودية', 30], ['هيل', 5]], false],
-  ['شاي كرك', 'شاي', 10, 8, [['شاي أسود', 6], ['حليب كامل الدسم', 120], ['حليب مكثف محلى', 20], ['هيل', 1], ['سكر', 10], ...CUP], false],
-  ['آيس ماتشا لاتيه', 'مشروبات أخرى', 19, 6, [['بودرة ماتشا', 4], ['حليب كامل الدسم', 220], ['ثلج', 150], ...CUP], false],
-  ['كيكة تيراميسو', 'حلويات ومخبوزات', 21, 7, [['كيكة تيراميسو', 1]], false],
-  ['كروسان زبدة', 'حلويات ومخبوزات', 9, 8, [['كروسان مجمد', 1]], false],
-  ['كوكيز', 'حلويات ومخبوزات', 8, 6, [['كوكيز جاهز', 1]], false],
-  ['مياه', 'مشروبات أخرى', 2, 4, [['مياه صغيرة', 1]], false],
-];
-// للمنيو الإلكتروني: [السعرات، الوصف] — قيم توضيحية للبيانات التجريبية
-const MENU_INFO: Record<string, [number, string]> = {
-  'إسبريسو': [5, 'جرعة مركّزة من بن مختص محمّص محليًا'],
-  'أمريكانو': [10, 'إسبريسو مع ماء ساخن'],
-  'لاتيه': [190, 'إسبريسو مع حليب مبخّر ورغوة خفيفة'],
-  'كابتشينو': [130, 'إسبريسو مع حليب ورغوة كثيفة'],
-  'سبانش لاتيه': [260, 'لاتيه بالحليب المكثّف المحلّى'],
-  'آيس لاتيه': [170, 'إسبريسو مع حليب بارد وثلج'],
-  'آيس سبانش لاتيه': [240, 'الحليب المكثّف مع الإسبريسو على الثلج'],
-  'كولد برو': [15, 'قهوة منقوعة على البارد 18 ساعة'],
-  'قهوة سعودية': [20, 'بالهيل، تقدم في دلة صغيرة مع فناجين'],
-  'شاي كرك': [180, 'شاي بالحليب والهيل'],
-  'آيس ماتشا لاتيه': [200, 'ماتشا يابانية مع حليب بارد'],
-  'كيكة تيراميسو': [420, 'تحضير يومي في فرع العليا'],
-  'كروسان زبدة': [270, 'يُخبز طازجًا كل صباح'],
-  'كوكيز': [210, 'بقطع الشوكولاتة'],
-  'مياه': [0, '330 مل'],
-};
-const SUPPLIERS: [string, string[]][] = [
-  ['محمصة البن المختص', ['بن إسبريسو', 'بن قهوة سعودية']],
-  ['شركة الألبان الطازجة', ['حليب كامل الدسم', 'حليب مكثف محلى', 'كريمة خفق', 'جبن ماسكاربوني', 'حليب شوفان', 'حليب لوز']],
-  ['مخابز الصباح', ['كروسان مجمد', 'كوكيز جاهز', 'بسكويت أصابع']],
-  ['توزيع مستلزمات المقاهي', ['سيرب فانيلا', 'سيرب بندق', 'صوص كراميل', 'بودرة ماتشا', 'شاي أسود', 'هيل', 'سكر', 'ثلج', 'أكواب ورقية', 'أغطية أكواب', 'مياه صغيرة']],
-];
+import { DemoProfile, PROFILES } from './profiles';
 
 const sar = (x: number) => Math.round(x * 100);
 const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
@@ -102,10 +26,17 @@ export interface DemoSeedResult { orders: number; days: number; branches: { id: 
  * يملأ منشأة الديمو. company و adminUserId موجودان مسبقًا (أُنشئا عند التسجيل).
  * يُنشئ الفروع والأجهزة والكاشيرية والمنيو والمخزون والعمليات.
  */
-export async function seedCoffeeDemo(
+export type DemoSeedOpts = { companyId: string; adminUserId: string; days?: number; ordersPerDay?: [number, number]; onDay?: (i: number, of: number) => void };
+
+/** المقهى هو الملف الافتراضي (للتوافق) */
+export const seedCoffeeDemo = (prisma: PrismaService, opts: DemoSeedOpts) => seedDemo(prisma, { ...opts, profile: PROFILES.COFFEE });
+
+export async function seedDemo(
   prisma: PrismaService,
-  opts: { companyId: string; adminUserId: string; days?: number; ordersPerDay?: [number, number]; onDay?: (i: number, of: number) => void },
+  opts: DemoSeedOpts & { profile: DemoProfile },
 ): Promise<DemoSeedResult> {
+  const P = opts.profile;
+  const { raw: RAW, prep: PREP, menu: MENU, menuInfo: MENU_INFO } = P;
   const stock = new StockService(prisma);
   const purchases = new PurchasesService(prisma);
   const production = new ProductionService(prisma, stock);
@@ -129,9 +60,9 @@ export async function seedCoffeeDemo(
   // الفرع الأول أُنشئ مع الشركة: نعيد تسميته
   const first = await prisma.branch.findFirst({ where: { companyId: C }, orderBy: { createdAt: 'asc' } });
   const main = first
-    ? await prisma.branch.update({ where: { id: first.id }, data: { name: 'فرع العليا (والتحضير)', city: 'الرياض', district: 'العليا', street: 'طريق الملك فهد', buildingNumber: '2121', postalCode: '12211' } })
-    : await prisma.branch.create({ data: { companyId: C, name: 'فرع العليا (والتحضير)', city: 'الرياض' } });
-  const second = await prisma.branch.create({ data: { companyId: C, name: 'فرع الملقا', city: 'الرياض', district: 'الملقا', street: 'طريق أنس بن مالك', buildingNumber: '3344', postalCode: '13521' } });
+    ? await prisma.branch.update({ where: { id: first.id }, data: { name: P.main.name, city: 'الرياض', district: P.main.district, street: P.main.street, buildingNumber: P.main.building, postalCode: P.main.postal } })
+    : await prisma.branch.create({ data: { companyId: C, name: P.main.name, city: 'الرياض' } });
+  const second = await prisma.branch.create({ data: { companyId: C, name: P.second.name, city: 'الرياض', district: P.second.district, street: P.second.street, buildingNumber: P.second.building, postalCode: P.second.postal } });
   // المنيو الإلكتروني مفعّل في الفرعين ليجربه العميل من جواله
   const code = () => randomUUID().replace(/-/g, '').slice(0, 10);
   await prisma.branch.update({ where: { id: main.id }, data: { menuEnabled: true, menuCode: code() } });
@@ -143,14 +74,14 @@ export async function seedCoffeeDemo(
   await prisma.region.create({ data: { companyId: C, code: 'R-WEST', name: 'المنطقة الغربية', nameEn: 'Western', sortOrder: 2 } });
   await prisma.region.create({ data: { companyId: C, code: 'R-EAST', name: 'المنطقة الشرقية', nameEn: 'Eastern', sortOrder: 3 } });
   const fr = await prisma.franchisee.create({ data: {
-    companyId: C, code: 'FR-001', name: 'مؤسسة الملقا للضيافة', vatNumber: '310987654300003', crNumber: '1010765432',
+    companyId: C, code: 'FR-001', name: P.franchisee, vatNumber: '310987654300003', crNumber: '1010765432',
     contactName: 'أبو فيصل', phone: '0550000000', royaltyBp: 600, marketingBp: 200, marketingThreshold: 15000000,
   } });
   await prisma.branch.update({ where: { id: main.id }, data: { code: 'BR-0001', regionId: north.id, costCenter: 'CC-1001', warehouseCode: 'WH-1001', paymentProvider: 'جيديا' } });
   await prisma.branch.update({ where: { id: second.id }, data: { code: 'BR-0002', regionId: north.id, ownership: 'FRANCHISE', franchiseeId: fr.id, paymentProvider: 'نيوليب' } });
   await prisma.company.update({ where: { id: C }, data: {
-    menuNote: 'الأسعار شاملة ضريبة القيمة المضافة 15%',
-    orderTypes: ['DRIVE_THRU', 'TAKEAWAY', 'DINE_IN', 'DELIVERY'],
+    menuNote: P.menuNote,
+    orderTypes: P.orderTypes,
   } });
   const cashierRole = (await prisma.role.findFirst({ where: { companyId: C, name: 'كاشير' } }))
     ?? (await prisma.role.create({ data: { companyId: C, name: 'كاشير', permissions: ['orders.create', 'orders.pay', 'shift.open', 'shift.close'] } }));
@@ -174,7 +105,7 @@ export async function seedCoffeeDemo(
   const item = new Map<string, string>();
   for (const r of RAW) {
     const it = await prisma.inventoryItem.create({ data: {
-      companyId: C, name: r[0], type: r[1] === 'تغليف' ? 'PACKAGING' : r[0] === 'مياه صغيرة' ? 'RESALE' : 'RAW', categoryId: cats.get(r[1]), group: r[1], baseUnit: r[2], purchaseUnit: r[3],
+      companyId: C, name: r[0], type: r[1] === 'تغليف' ? 'PACKAGING' : P.resale.includes(r[0]) ? 'RESALE' : 'RAW', categoryId: cats.get(r[1]), group: r[1], baseUnit: r[2], purchaseUnit: r[3],
       purchaseFactor: String(r[4]), reorderLevel: String(r[6]),
     } });
     item.set(r[0], it.id);
@@ -192,40 +123,38 @@ export async function seedCoffeeDemo(
   for (const [i, name] of Array.from(new Set(MENU.map((m) => m[1]))).entries()) {
     menuCats.set(name, (await prisma.category.create({ data: { companyId: C, name, sortOrder: i, color: colors[i % colors.length] } })).id);
   }
-  const milk = await prisma.modifierGroup.create({ data: { companyId: C, name: 'نوع الحليب', minSelect: 0, maxSelect: 1,
-    modifiers: { create: [{ name: 'حليب عادي', price: 0 }, { name: 'حليب شوفان', price: sar(3) }, { name: 'حليب لوز', price: sar(3) }] } } });
-  const extras = await prisma.modifierGroup.create({ data: { companyId: C, name: 'إضافات', minSelect: 0, maxSelect: 4,
-    modifiers: { create: [{ name: 'شوت إسبريسو إضافي', price: sar(4) }, { name: 'نكهة فانيلا', price: sar(2) }, { name: 'نكهة بندق', price: sar(2) }, { name: 'صوص كراميل', price: sar(2) }] } } });
-  const sugar = await prisma.modifierGroup.create({ data: { companyId: C, name: 'السكر', minSelect: 0, maxSelect: 1,
-    modifiers: { create: [{ name: 'بدون سكر', price: 0 }, { name: 'سكر خفيف', price: 0 }, { name: 'سكر عادي', price: 0 }] } } });
-  // وصفات الإضافات: الحليب البديل يحل محل الحليب العادي بكمية وصفة المنتج، والباقي يُضاف بكميته
-  const modByName = new Map((await prisma.modifier.findMany({ where: { groupId: { in: [milk.id, extras.id] } } })).map((m) => [m.name, m]));
-  const MOD_RECIPES: [string, string, number | 'replace'][] = [
-    ['حليب شوفان', 'حليب شوفان', 'replace'], ['حليب لوز', 'حليب لوز', 'replace'],
-    ['شوت إسبريسو إضافي', 'بن إسبريسو', 18], ['نكهة فانيلا', 'سيرب فانيلا', 15], ['نكهة بندق', 'سيرب بندق', 15], ['صوص كراميل', 'صوص كراميل', 15],
-  ];
-  for (const [mod, it, q] of MOD_RECIPES) {
-    await stock.setModifierRecipe(C, modByName.get(mod)!.id, [q === 'replace'
-      ? { itemId: idOf(it), replacesItemId: idOf('حليب كامل الدسم') }
-      : { itemId: idOf(it), quantity: String(q) }]);
+  // مجموعات الإضافات ووصفاتها: البديل يحل محل صنف في وصفة المنتج، والباقي يُضاف بكميته
+  const groupId = new Map<string, string>();
+  const modByName = new Map<string, { id: string; name: string; price: number }>();
+  for (const g of P.modGroups) {
+    const grp = await prisma.modifierGroup.create({ data: { companyId: C, name: g.name, minSelect: g.min, maxSelect: g.max,
+      modifiers: { create: g.mods.map((m) => ({ name: m.name, price: sar(m.price) })) } }, include: { modifiers: true } });
+    groupId.set(g.name, grp.id);
+    for (const m of grp.modifiers) modByName.set(m.name, m);
+    for (const m of g.mods) {
+      if (!m.recipe) continue;
+      await stock.setModifierRecipe(C, modByName.get(m.name)!.id, [m.recipe.replaces
+        ? { itemId: idOf(m.recipe.item), replacesItemId: idOf(m.recipe.replaces) }
+        : { itemId: idOf(m.recipe.item), quantity: String(m.recipe.qty) }]);
+    }
   }
-  const saleMods = MOD_RECIPES.map(([mod]) => modByName.get(mod)!);
-  const products: { id: string; name: string; price: number; weight: number; mods: boolean }[] = [];
+  // الخيارات التي تُباع فعلًا (ذات وصفة) لكل مجموعة، وتُستخدم في توليد الطلبات وتقدير الاستهلاك
+  const poolOf = (groups: string[]) => P.modGroups.filter((g) => groups.includes(g.name))
+    .flatMap((g) => g.mods.filter((m) => m.recipe).map((m) => ({ def: m, row: modByName.get(m.name)! })));
+  const products: { id: string; name: string; price: number; weight: number; pool: { def: (typeof P.modGroups)[number]['mods'][number]; row: { id: string; name: string; price: number } }[] }[] = [];
   for (const [i, m] of MENU.entries()) {
-    // المياه منتج جاهز (RD) يُخصم صنف مخزونه نفسه، والباقي مُحضّر بوصفة (FG)
-    const rd = m[0] === 'مياه';
+    // المنتج الجاهز (RD) يُخصم صنف مخزونه نفسه (وصفته صنف واحد بكمية 1 يُباع كما اشتُري)، والباقي مُحضّر بوصفة (FG)
+    const rd = m[4].length === 1 && m[4][0][1] === 1 && P.resale.includes(m[4][0][0]);
     const p = await prisma.product.create({ data: {
       companyId: C, categoryId: menuCats.get(m[1])!, name: m[0], price: sar(m[2]), sortOrder: i,
-      kind: rd ? 'RD' : 'FG', stockItemId: rd ? idOf('مياه صغيرة') : null,
+      kind: rd ? 'RD' : 'FG', stockItemId: rd ? idOf(m[4][0][0]) : null,
       calories: MENU_INFO[m[0]]?.[0] ?? null, description: MENU_INFO[m[0]]?.[1] ?? null,
     } });
     await stock.setRecipe(C, p.id, m[4].map(([n, q]) => ({ itemId: idOf(n), quantity: String(q) })));
-    if (m[5]) {
-      await prisma.productModifierGroup.createMany({ data: [milk, extras, sugar].map((g, k) => ({ productId: p.id, groupId: g.id, sortOrder: k })) });
-    } else if (m[1] === 'شاي' || m[0] === 'قهوة سعودية') {
-      await prisma.productModifierGroup.create({ data: { productId: p.id, groupId: sugar.id } });
+    if (m[5].length) {
+      await prisma.productModifierGroup.createMany({ data: m[5].map((g, k) => ({ productId: p.id, groupId: groupId.get(g)!, sortOrder: k })) });
     }
-    products.push({ id: p.id, name: m[0], price: sar(m[2]), weight: m[3], mods: m[5] });
+    products.push({ id: p.id, name: m[0], price: sar(m[2]), weight: m[3], pool: poolOf(m[5]) });
   }
   await backfillCodes(prisma, C);
 
@@ -240,15 +169,19 @@ export async function seedCoffeeDemo(
 
   // ═════════════ الاستهلاك اليومي المتوقع (لتحديد كميات الشراء) ═════════════
   const totalW = products.reduce((s, p) => s + p.weight, 0);
-  const AVG_ITEMS = 1.8;
-  const MOD_RATE = 0.3;
+  const AVG_ITEMS = P.basket.reduce((s, [n, w]) => s + n * w, 0) / P.basket.reduce((s, [, w]) => s + w, 0);
+  const MOD_RATE = P.modRate;
   const usage = (ordersPerDay: number) => {
     const u = new Map<string, number>();
     for (const m of MENU) {
       const sold = (ordersPerDay * AVG_ITEMS * m[3]) / totalW;
       for (const [n, q] of m[4]) u.set(n, (u.get(n) ?? 0) + q * sold);
-      // نحو 30% من مشروبات القهوة تُطلب مع إضافة، موزعة بالتساوي على الإضافات الست
-      if (m[5]) for (const [, it, q] of MOD_RECIPES) u.set(it, (u.get(it) ?? 0) + (q === 'replace' ? 200 : q) * sold * (MOD_RATE / MOD_RECIPES.length));
+      // نسبة من الطلبات تُطلب مع إضافة، موزعة بالتساوي على إضافات المنتج
+      const pool = poolOf(m[5]);
+      for (const { def } of pool) {
+        const r = def.recipe!;
+        u.set(r.item, (u.get(r.item) ?? 0) + (r.replaces ? P.replaceQty : r.qty ?? 0) * sold * (MOD_RATE / pool.length));
+      }
     }
     return u;
   };
@@ -310,12 +243,11 @@ export async function seedCoffeeDemo(
       if (qty > 0) lines.push({ itemId: idOf(p[0]), quantity: String(qty) });
     }
     if (!lines.length) return;
-    const d = await stock.createDoc(C, U, { type: 'TRANSFER', branchId: main.id, toBranchId: second.id, date: day, reason: 'تزويد فرع الملقا بالمحضّرات', lines });
+    const d = await stock.createDoc(C, U, { type: 'TRANSFER', branchId: main.id, toBranchId: second.id, date: day, reason: P.transferReason, lines });
     await stock.postDoc(C, U, d.id);
   }
 
-  // ساعات المقهى: ذروة الصباح والمساء
-  const HOURS: [number, number][] = [[7, 6], [8, 9], [9, 8], [10, 5], [11, 4], [12, 4], [13, 4], [14, 4], [15, 6], [16, 8], [17, 7], [18, 6], [19, 8], [20, 9], [21, 8], [22, 6], [23, 3]];
+  const HOURS = P.hours;
   let orders = 0;
   async function sell(day: string, branchId: string, deviceId: string, base: number) {
     // وردية اليوم: تفتح 6:30 ص وتُغلق بعد منتصف الليل بعد عدّ النقد (وردية اليوم الحالي تبقى مفتوحة)
@@ -331,13 +263,13 @@ export async function seedCoffeeDemo(
     const count = Math.round(base * factor * between(0.85, 1.15));
     const ids: string[] = [];
     for (let k = 0; k < count; k++) {
-      const type = pick<'DRIVE_THRU' | 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'>([['DRIVE_THRU', 40], ['DINE_IN', 15], ['TAKEAWAY', 27], ['DELIVERY', 18]]);
+      const type = pick(P.typeMix);
       const provider = type === 'DELIVERY' ? pick<(typeof providers)[number] | null>([[providers[0], 50], [providers[1], 35], [null, 15]]) : null;
-      const n = pick([[1, 45], [2, 35], [3, 15], [4, 5]]);
-      const lines: { p: (typeof products)[number]; q: number; unit: number; mod?: (typeof saleMods)[number] }[] = [];
+      const n = pick(P.basket);
+      const lines: { p: (typeof products)[number]; q: number; unit: number; mod?: { id: string; name: string; price: number } }[] = [];
       for (let j = 0; j < n; j++) {
         const p = pick(products.map((x) => [x, x.weight] as [typeof x, number]));
-        const mod = p.mods && rnd() < MOD_RATE ? saleMods[Math.floor(rnd() * saleMods.length)] : undefined;
+        const mod = p.pool.length && rnd() < MOD_RATE ? p.pool[Math.floor(rnd() * p.pool.length)].row : undefined;
         const unit = (provider ? Math.round((p.price * (10000 + provider.markupBp)) / 10000) : p.price) + (mod?.price ?? 0);
         const ex = lines.find((l) => l.p.id === p.id && l.mod?.id === mod?.id);
         if (ex) ex.q++; else lines.push({ p, q: 1, unit, mod });
@@ -425,19 +357,24 @@ export async function seedCoffeeDemo(
 
     if (i === 3) {
       // مرتجع جزئي: كريمة تالفة من أول فاتورة ألبان
-      const inv = await prisma.purchaseInvoice.findFirst({ where: { companyId: C, supplierId: supplierOf.get('كريمة خفق') }, orderBy: { date: 'asc' } });
+      const [retItem, retQty] = P.returnItem ?? ['', 0];
+      const inv = retItem ? await prisma.purchaseInvoice.findFirst({ where: { companyId: C, supplierId: supplierOf.get(retItem) }, orderBy: { date: 'asc' } }) : null;
       if (inv) {
         const r = await purchases.returnable(C, inv.id);
-        const line = r.lines.find((l) => l.itemName === 'كريمة خفق');
-        if (line && Number(line.remainingBaseQty) >= 2000) {
-          const ret = await purchases.createReturn(C, U, inv.id, { date: day, reason: 'كريمة منتهية عند الاستلام', lines: [{ invoiceLineId: line.invoiceLineId, baseQty: '2000' }] });
+        const line = r.lines.find((l) => l.itemName === retItem);
+        if (line && Number(line.remainingBaseQty) >= retQty) {
+          const ret = await purchases.createReturn(C, U, inv.id, { date: day, reason: P.returnReason, lines: [{ invoiceLineId: line.invoiceLineId, baseQty: String(retQty) }] });
           await purchases.postReturn(C, U, ret.id);
         }
       }
     }
     if (i % 7 === 6) {
-      const w = await stock.createDoc(C, U, { type: 'WASTE', branchId: second.id, date: day, reason: 'حليب منتهي الصلاحية', lines: [{ itemId: idOf('حليب كامل الدسم'), quantity: '2000' }] });
-      await stock.postDoc(C, U, w.id);
+      // لا نُهدر أكثر من الموجود فعلًا
+      const wasteQty = Math.min(P.wasteQty, Math.floor(await levelOf(second.id, idOf(P.wasteItem))));
+      if (wasteQty > 0) {
+        const w = await stock.createDoc(C, U, { type: 'WASTE', branchId: second.id, date: day, reason: P.wasteReason, lines: [{ itemId: idOf(P.wasteItem), quantity: String(wasteQty) }] });
+        await stock.postDoc(C, U, w.id);
+      }
     }
     if (i % 10 === 9) {
       for (const s of supplierIds) {
@@ -448,7 +385,7 @@ export async function seedCoffeeDemo(
     }
     if (i === DAYS - 2) {
       const lines = [];
-      for (const n of ['حليب كامل الدسم', 'بن إسبريسو', 'أكواب ورقية', 'كروسان مجمد']) {
+      for (const n of P.countItems) {
         const have = await levelOf(second.id, idOf(n));
         lines.push({ itemId: idOf(n), quantity: String(Math.max(0, Math.round(have * between(0.95, 1.01)))) });
       }
@@ -460,10 +397,10 @@ export async function seedCoffeeDemo(
   }
 
   // أمر تحضير مخطط لليوم وفاتورة مسودة لعرض الدورة
-  await production.create(C, U, { branchId: main.id, date: today(), outputItemId: idOf('كيكة تيراميسو'), plannedQty: '24', reason: 'تحضير المساء' });
+  if (P.plannedPrep) await production.create(C, U, { branchId: main.id, date: today(), outputItemId: idOf(P.plannedPrep[0]), plannedQty: String(P.plannedPrep[1]), reason: 'تحضير المساء' });
   await purchases.createInvoice(C, U, {
-    supplierId: supplierOf.get('بن إسبريسو')!, branchId: main.id, supplierInvoiceNo: `INV-${invoiceSeq++}`, date: today(),
-    lines: [{ itemId: idOf('بن إسبريسو'), unit: 'PURCHASE', quantity: '10', unitPrice: '9500', lineDiscount: 0, taxRateBp: 1500 }],
+    supplierId: supplierOf.get(P.draftInvoice.item)!, branchId: main.id, supplierInvoiceNo: `INV-${invoiceSeq++}`, date: today(),
+    lines: [{ itemId: idOf(P.draftInvoice.item), unit: 'PURCHASE', quantity: String(P.draftInvoice.qty), unitPrice: String(P.draftInvoice.unitPriceHalalas), lineDiscount: 0, taxRateBp: 1500 }],
   });
 
   // التوريد: العليا فرع بمطبخ مركزي يحضّر ويورّد، والملقا (امتياز) تستلم منها بسيارتها بأسعار قائمة التوريد، وطلب ينتظر المراجعة
@@ -491,7 +428,7 @@ export async function seedCoffeeDemo(
     }).filter((x) => Number(x.unitPrice) > 0),
   });
   const pars = [];
-  for (const n of ['حليب كامل الدسم', 'بن إسبريسو', 'أكواب ورقية', 'كروسان مجمد']) {
+  for (const n of P.parItems) {
     const have = Math.ceil(await levelOf(second.id, idOf(n)));
     if (have > 0) pars.push({ itemId: idOf(n), minQty: String(have), maxQty: String(have * 2) });
   }

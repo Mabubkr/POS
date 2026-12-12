@@ -11,7 +11,8 @@ import { forgetCompany } from '../auth/access';
 import { PlatformGuard, PlatformRoles } from '../platform/platform.guard';
 import { assertTeamMember } from '../platform/team-member';
 import { recordError } from '../platform/errors';
-import { seedCoffeeDemo } from './seed';
+import { seedDemo } from './seed';
+import { profileFor } from './profiles';
 
 class DemoSignupDto {
   @IsString() @MinLength(2) @MaxLength(120) companyName: string;
@@ -20,7 +21,7 @@ class DemoSignupDto {
   @Matches(/^(\+?966|0)?5\d{8}$/, { message: 'رقم الجوال غير صحيح (مثال: 0501234567)' }) phone: string;
   @IsEmail({}, { message: 'البريد الإلكتروني غير صحيح' }) email: string;
   @IsOptional() @IsString() @MaxLength(60) city?: string;
-  @IsOptional() @IsIn(['COFFEE', 'RESTAURANT', 'SWEETS', 'OTHER']) businessType?: string;
+  @IsOptional() @IsIn(['COFFEE', 'RESTAURANT', 'SWEETS', 'RETAIL', 'OTHER']) businessType?: string;
   @IsOptional() @IsInt() @Min(1) @Max(1000) branches?: number;
   @IsOptional() @IsString() @MaxLength(600) notes?: string;
   @IsString() @MinLength(8, { message: 'كلمة المرور 8 أحرف على الأقل' }) @MaxLength(100) password: string;
@@ -65,11 +66,11 @@ export class DemoSeeder implements OnModuleInit {
     await this.prisma.demoRequest.updateMany({ where: { seedState: 'PENDING', companyId: { not: null } }, data: { seedState: 'FAILED', seedError: 'انقطع التجهيز بإعادة تشغيل الخادم' } }).catch(() => undefined);
   }
 
-  enqueue(requestId: string, companyId: string, adminUserId: string) {
+  enqueue(requestId: string, companyId: string, adminUserId: string, businessType?: string | null) {
     this.chain = this.chain.then(async () => {
       const t0 = Date.now();
       try {
-        const r = await seedCoffeeDemo(this.prisma, { companyId, adminUserId });
+        const r = await seedDemo(this.prisma, { companyId, adminUserId, profile: profileFor(businessType) });
         await this.prisma.demoRequest.update({ where: { id: requestId }, data: { seedState: 'READY', seedError: null } });
         this.log.log(`Demo ready: ${r.orders} orders in ${Math.round((Date.now() - t0) / 1000)}s`);
       } catch (e) {
@@ -137,7 +138,7 @@ export class DemoController {
       } });
       return { company: c, user: u, request: d };
     });
-    this.seeder.enqueue(r.request.id, r.company.id, r.user.id);
+    this.seeder.enqueue(r.request.id, r.company.id, r.user.id, dto.businessType);
     return {
       token: signJwt({ sub: r.user.id, companyId: r.company.id, permissions: ['*'], tv: 0 }),
       trialEndsAt: r.company.subscriptionEndsAt,
