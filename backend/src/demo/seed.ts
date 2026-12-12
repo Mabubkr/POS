@@ -36,7 +36,7 @@ export async function seedDemo(
   opts: DemoSeedOpts & { profile: DemoProfile },
 ): Promise<DemoSeedResult> {
   const P = opts.profile;
-  const { raw: RAW, prep: PREP, menu: MENU, menuInfo: MENU_INFO } = P;
+  const { raw: RAW, prep: PREP, menu: MENU, menuInfo: MENU_INFO, suppliers: SUPPLIERS } = P;
   const stock = new StockService(prisma);
   const purchases = new PurchasesService(prisma);
   const production = new ProductionService(prisma, stock);
