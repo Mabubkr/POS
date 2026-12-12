@@ -35,6 +35,8 @@ test.describe('الموردون', () => {
   });
 
   test('S2: الاسم الفارغ يُرفض برسالة والمربع يبقى مفتوحًا ولا يُنشأ صف', async ({ page }) => {
+    // الجدول يُحمَّل بعد ظهور الزر، وبيانات الديمو فيها موردون: نعدّ بعد ظهور الصفوف (S1 أضاف واحدًا على الأقل)
+    await expect(row(page)).toBeVisible();
     const before = await page.locator('tbody tr').count();
     await page.getByRole('button', { name: '+ مورد' }).click();
     await field(page, 'الجوال').fill('0500000001');
