@@ -51,6 +51,39 @@ void main() {
     await TerminalSettings(type: TerminalType.simulator, simOutcome: SimOutcome.decline).save(db);
     final s = await TerminalSettings.load(db);
     expect([s.type, s.simOutcome], [TerminalType.simulator, SimOutcome.decline]);
-    expect(s.create(), isA<SimulatedTerminal>());
+    final t = s.create(db: db);
+    expect(t, isA<LoggedTerminal>());
+    expect((t as LoggedTerminal).inner, isA<SimulatedTerminal>());
   });
+
+  test('التغليف يسجّل العملية، وأي استثناء من الربط يصير خطأ لا انهيارًا', () async {
+    final db = FakeDb();
+    final log = TerminalLog(db);
+    final ok = LoggedTerminal(sim(), log: log);
+    expect((await ok.sale(req)).approved, isTrue);
+    final bad = LoggedTerminal(_Throwing(), log: log);
+    final r = await bad.sale(const TerminalRequest(amount: 700, currency: 'SAR', paymentId: 'pay-9'));
+    expect(r.status, TerminalStatus.error);
+    expect(r.message, contains('boom'));
+    expect(await bad.ping(), isFalse);
+    final lines = (await log.read()).join('\n');
+    expect(lines, contains('pay=pay-1'));
+    expect(lines, contains('pay=pay-9'));
+    expect(lines, isNot(contains('****')), reason: 'لا يُسجَّل رقم البطاقة');
+  });
+}
+
+class _Throwing implements PaymentTerminal {
+  @override
+  String get name => 'x';
+  @override
+  Future<TerminalResult> sale(TerminalRequest request) async => throw Exception('boom');
+  @override
+  Future<TerminalResult> voidSale(TerminalResult sale) async => throw Exception('boom');
+  @override
+  Future<TerminalResult> refund(TerminalRequest request, {required String originalReference}) async => throw Exception('boom');
+  @override
+  Future<void> cancel() async => throw Exception('boom');
+  @override
+  Future<bool> ping() async => throw Exception('boom');
 }

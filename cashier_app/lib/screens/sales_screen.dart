@@ -463,7 +463,7 @@ class _SalesScreenState extends State<SalesScreen> {
 
   void _useTerminal(TerminalSettings t) {
     _terminalSettings = t;
-    _terminal = t.create();
+    _terminal = t.create(db: widget.sync.db);
   }
 
   Future<void> _terminalSetup() async {
