@@ -214,6 +214,8 @@ class TerminalLog {
     await db.set(_key, lines.join('\n'));
   }
 
+  Future<void> clear() => db.set(_key, '');
+
   Future<List<String>> read() async {
     final v = await db.get(_key);
     return (v == null || v.isEmpty) ? <String>[] : v.split('\n');
