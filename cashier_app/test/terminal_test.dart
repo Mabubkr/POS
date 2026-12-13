@@ -69,6 +69,8 @@ void main() {
     final lines = (await log.read()).join('\n');
     expect(lines, contains('pay=pay-1'));
     expect(lines, contains('pay=pay-9'));
+    expect(lines, contains('amount=15.00 SAR'));
+    expect(lines, contains('amount=7.00 SAR'));
     expect(lines, isNot(contains('****')), reason: 'لا يُسجَّل رقم البطاقة');
     await log.clear();
     expect(await log.read(), isEmpty);

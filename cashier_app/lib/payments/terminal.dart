@@ -224,6 +224,9 @@ class TerminalLog {
 
 /// يغلّف أي جهاز: يسجّل كل عملية، ويحوّل أي استثناء غير متوقع من الربط إلى نتيجة خطأ
 /// بدل أن ينهار الدفع، فلا يبقى الكاشير عالقًا ولا يُخصم من العميل دون علمه.
+/// المبلغ في السجل بالوحدة الأساسية (35.00 SAR) لا بالهللة، حتى لا يُقرأ 3500 على أنه 3500 ريال
+String _money(TerminalRequest r) => '${(r.amount / 100).toStringAsFixed(2)} ${r.currency}';
+
 class LoggedTerminal implements PaymentTerminal {
   LoggedTerminal(this.inner, {this.log});
   final PaymentTerminal inner;
@@ -252,7 +255,7 @@ class LoggedTerminal implements PaymentTerminal {
   }
 
   @override
-  Future<TerminalResult> sale(TerminalRequest r) => _run('بيع', 'pay=${r.paymentId} amount=${r.amount}', () => inner.sale(r));
+  Future<TerminalResult> sale(TerminalRequest r) => _run('بيع', 'pay=${r.paymentId} amount=${_money(r)}', () => inner.sale(r));
 
   @override
   Future<TerminalResult> voidSale(TerminalResult sale) => _run('إلغاء', 'ref=${sale.reference}', () => inner.voidSale(sale));
