@@ -34,7 +34,7 @@ export class PlansBootstrap implements OnModuleInit {
       { code: 'basic', name: 'أساسية', description: 'نقاط البيع والمنيو والتقارير والفوترة الإلكترونية', maxBranches: 1, maxDevices: 2, maxUsers: 3, features: ['zatca'], sort: 10 },
       { code: 'pro', name: 'احترافية', description: 'الأساسية + المخزون والوصفات والمشتريات وقنوات التوصيل', maxBranches: 5, maxDevices: 10, maxUsers: 10, features: ['zatca', 'inventory', 'purchasing', 'channels', 'import', 'qrmenu'], sort: 20 },
       { code: 'enterprise', name: 'المؤسسات', description: 'كل الخصائص بما فيها التصنيع، بحدود حسب الاتفاق', features: DEFAULT_FEATURES, sort: 30 },
-    ] });
+    ], skipDuplicates: true }); // نسختان تبدآن معًا على قاعدة فارغة (اختبارات متوازية، أو أكثر من خادم): لا تتعارضان
     this.log.log('Default plans created');
   }
 }

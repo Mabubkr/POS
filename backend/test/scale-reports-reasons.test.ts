@@ -16,6 +16,8 @@ describe('قوائم الأسباب والإقفال الجماعي والتقا
   const bizDay = businessDateOf(new Date(), 240);
   const lastMonth = new Date(Date.UTC(bizDay.getUTCFullYear(), bizDay.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
   const today = ymd(bizDay);
+  // تقارير التوريد والمشتريات (53، 55، 57) بتاريخ المستند بتوقيت الرياض لا بيوم العمل: بين منتصف الليل والرابعة يختلفان
+  const docDay = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 
   before(async () => {
     c = await startApp();
@@ -86,17 +88,17 @@ describe('قوائم الأسباب والإقفال الجماعي والتقا
   });
 
   it('تقرير المرفوض والناقص يجمع بالسبب والمورد، ويفلتر بالسبب', async () => {
-    const r = await call('GET', `/admin/report-center/57?from=${today}&to=${today}`, undefined, O);
+    const r = await call('GET', `/admin/report-center/57?from=${docDay}&to=${docDay}`, undefined, O);
     assert.equal(r.s, 200, JSON.stringify(r.j));
     const row = r.j.rows.find((x: { reason: string }) => x.reason === 'تالف أو مكسور');
     assert.ok(row, JSON.stringify(r.j.rows));
     assert.equal(row.lines, 1);
     assert.equal(row.value, 1000, '20 حبة × 50 هللة');
-    const byParty = await call('GET', `/admin/report-center/57?from=${today}&to=${today}&groupBy=party`, undefined, O);
+    const byParty = await call('GET', `/admin/report-center/57?from=${docDay}&to=${docDay}&groupBy=party`, undefined, O);
     assert.equal(byParty.j.rows[0].party, `مزرعة ${f.tag}`);
-    const other = await call('GET', `/admin/report-center/57?from=${today}&to=${today}&reasonCode=EXPIRED`, undefined, O);
+    const other = await call('GET', `/admin/report-center/57?from=${docDay}&to=${docDay}&reasonCode=EXPIRED`, undefined, O);
     assert.equal(other.j.rows.length, 0);
-    const detail = await call('GET', `/admin/report-center/57?from=${today}&to=${today}&groupBy=detail`, undefined, O);
+    const detail = await call('GET', `/admin/report-center/57?from=${docDay}&to=${docDay}&groupBy=detail`, undefined, O);
     assert.equal(detail.j.rows[0].short, 20);
   });
 
@@ -142,10 +144,10 @@ describe('قوائم الأسباب والإقفال الجماعي والتقا
       assert.equal(r.s, 200, `${q}: ${JSON.stringify(r.j).slice(0, 300)}`);
     }
     // الموردون: الصافي من استلام أمر الشراء (80 × 50)
-    const rank = await call('GET', `/admin/report-center/53?from=${today}&to=${today}`, undefined, O);
+    const rank = await call('GET', `/admin/report-center/53?from=${docDay}&to=${docDay}`, undefined, O);
     assert.equal(rank.j.rows[0].net, 4000);
     assert.equal(rank.j.rows[0].share, 1);
-    const prices = await call('GET', `/admin/report-center/55?from=${today}&to=${today}`, undefined, O);
+    const prices = await call('GET', `/admin/report-center/55?from=${docDay}&to=${docDay}`, undefined, O);
     assert.equal(Number(prices.j.rows[0].lastCost), 50);
   });
 
