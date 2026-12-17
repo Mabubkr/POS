@@ -189,8 +189,100 @@ class TerminalSettings {
   }
 
   /// الجهاز حسب الإعداد (null = إدخال يدوي)
-  PaymentTerminal? create() => switch (type) {
-        TerminalType.none => null,
-        TerminalType.simulator => SimulatedTerminal(outcome: simOutcome),
-      };
+  PaymentTerminal? create({LocalDb? db}) {
+    final t = switch (type) {
+      TerminalType.none => null,
+      TerminalType.simulator => SimulatedTerminal(outcome: simOutcome),
+    };
+    return t == null ? null : LoggedTerminal(t, log: db == null ? null : TerminalLog(db));
+  }
+}
+
+
+/// سجل عمليات الجهاز على الكاشير (آخر 200 سطر) لتشخيص المشاكل عند ربط الجهاز الحقيقي.
+/// لا يُكتب فيه رقم البطاقة ولا أي بيانات حساسة: المبلغ ومعرّف الدفعة والنتيجة ورقم العملية فقط.
+class TerminalLog {
+  TerminalLog(this.db);
+  final LocalDb db;
+  static const _key = 'terminal_log';
+  static const _max = 200;
+
+  Future<void> add(String line) async {
+    final lines = await read();
+    lines.add('${DateTime.now().toIso8601String()} $line');
+    if (lines.length > _max) lines.removeRange(0, lines.length - _max);
+    await db.set(_key, lines.join('\n'));
+  }
+
+  Future<void> clear() => db.set(_key, '');
+
+  Future<List<String>> read() async {
+    final v = await db.get(_key);
+    return (v == null || v.isEmpty) ? <String>[] : v.split('\n');
+  }
+}
+
+/// يغلّف أي جهاز: يسجّل كل عملية، ويحوّل أي استثناء غير متوقع من الربط إلى نتيجة خطأ
+/// بدل أن ينهار الدفع، فلا يبقى الكاشير عالقًا ولا يُخصم من العميل دون علمه.
+/// المبلغ في السجل بالوحدة الأساسية (35.00 SAR) لا بالهللة، حتى لا يُقرأ 3500 على أنه 3500 ريال
+String _money(TerminalRequest r) => '${(r.amount / 100).toStringAsFixed(2)} ${r.currency}';
+
+class LoggedTerminal implements PaymentTerminal {
+  LoggedTerminal(this.inner, {this.log});
+  final PaymentTerminal inner;
+  final TerminalLog? log;
+
+  @override
+  String get name => inner.name;
+
+  Future<TerminalResult> _run(String op, String detail, Future<TerminalResult> Function() f) async {
+    await _note('$op بدأ $detail');
+    TerminalResult r;
+    try {
+      r = await f();
+    } catch (e) {
+      // النتيجة غير معروفة: تُراجع على شاشة الجهاز قبل أي إعادة محاولة
+      r = TerminalResult(TerminalStatus.error, message: 'خطأ في الربط بالجهاز: $e');
+    }
+    await _note('$op ${r.status.name} $detail${r.reference != null ? ' ref=${r.reference}' : ''}${r.message != null ? ' msg=${r.message}' : ''}');
+    return r;
+  }
+
+  Future<void> _note(String line) async {
+    try {
+      await log?.add(line);
+    } catch (_) {/* السجل لا يعطّل الدفع */}
+  }
+
+  @override
+  Future<TerminalResult> sale(TerminalRequest r) => _run('بيع', 'pay=${r.paymentId} amount=${_money(r)}', () => inner.sale(r));
+
+  @override
+  Future<TerminalResult> voidSale(TerminalResult sale) => _run('إلغاء', 'ref=${sale.reference}', () => inner.voidSale(sale));
+
+  @override
+  Future<TerminalResult> refund(TerminalRequest r, {required String originalReference}) =>
+      _run('استرجاع', 'pay=${r.paymentId} amount=${r.amount} orig=$originalReference', () => inner.refund(r, originalReference: originalReference));
+
+  @override
+  Future<void> cancel() async {
+    await _note('إلغاء العملية الجارية');
+    try {
+      await inner.cancel();
+    } catch (e) {
+      await _note('فشل الإلغاء: $e');
+    }
+  }
+
+  @override
+  Future<bool> ping() async {
+    try {
+      final ok = await inner.ping();
+      await _note('فحص الاتصال: ${ok ? 'ناجح' : 'فشل'}');
+      return ok;
+    } catch (e) {
+      await _note('فحص الاتصال خطأ: $e');
+      return false;
+    }
+  }
 }
