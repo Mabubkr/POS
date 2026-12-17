@@ -13,8 +13,12 @@ export const FEATURES = [
   { key: 'import', label: 'استيراد البيانات من Excel' },
   { key: 'qrmenu', label: 'المنيو الإلكتروني (QR)' },
   { key: 'insights', label: 'التحليلات الذكية (الملخص اليومي، المزامنة، الحالات غير المعتادة، الامتياز، الهامش، المنيو، الفروع، القنوات)' },
+  // بالطلب فقط: لا تدخل في «كل الخصائص» الافتراضية، حتى لا تظهر عند المطاعم ولا يتغيّر كاشيرها
+  { key: 'retail', label: 'التجزئة: الباركود والبيع بالوزن وملصقات الموازين', optIn: true },
 ] as const;
 export const ALL_FEATURES: string[] = FEATURES.map((f) => f.key);
+/** ما تحصل عليه منشأة بلا باقة، والباقات الشاملة الافتراضية: كل الخصائص عدا التي بالطلب */
+export const DEFAULT_FEATURES: string[] = FEATURES.filter((f) => !('optIn' in f && f.optIn)).map((f) => f.key);
 
 /** الخاصية التي يحتاجها مسار الطلب (أو null إن كان من الأساسيات) */
 export function featureForPath(path: string): string | null {
@@ -61,7 +65,7 @@ export async function companyState(prisma: PrismaService, companyId: string): Pr
     v = {
       suspended: c.status === 'SUSPENDED' || trialOver,
       reason: c.status === 'SUSPENDED' ? 'حساب المنشأة موقوف — تواصل مع مزوّد النظام' : trialOver ? 'انتهت الفترة التجريبية — تواصل معنا لتفعيل الاشتراك' : null,
-      features: effectiveFeatures(c.planRef ? c.planRef.features : ALL_FEATURES, c.features),
+      features: effectiveFeatures(c.planRef ? c.planRef.features : DEFAULT_FEATURES, c.features),
       isDemo: c.isDemo,
     };
   }

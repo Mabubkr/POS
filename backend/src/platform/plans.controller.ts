@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { ALL_FEATURES, FEATURES, forgetCompany } from '../auth/access';
+import { ALL_FEATURES, DEFAULT_FEATURES, FEATURES, forgetCompany } from '../auth/access';
 import { PlatformGuard, PlatformRoles } from './platform.guard';
 
 class PlanDto {
@@ -30,10 +30,10 @@ export class PlansBootstrap implements OnModuleInit {
   async onModuleInit() {
     if (await this.prisma.plan.count()) return;
     await this.prisma.plan.createMany({ data: [
-      { code: 'trial', name: 'تجريبية', description: 'لرابط الديمو: كل الخصائص لفترة محدودة', maxBranches: 2, maxDevices: 3, maxUsers: 3, features: ALL_FEATURES, isTrial: true, trialDays: 14, sort: 0 },
+      { code: 'trial', name: 'تجريبية', description: 'لرابط الديمو: كل الخصائص لفترة محدودة', maxBranches: 2, maxDevices: 3, maxUsers: 3, features: DEFAULT_FEATURES, isTrial: true, trialDays: 14, sort: 0 },
       { code: 'basic', name: 'أساسية', description: 'نقاط البيع والمنيو والتقارير والفوترة الإلكترونية', maxBranches: 1, maxDevices: 2, maxUsers: 3, features: ['zatca'], sort: 10 },
       { code: 'pro', name: 'احترافية', description: 'الأساسية + المخزون والوصفات والمشتريات وقنوات التوصيل', maxBranches: 5, maxDevices: 10, maxUsers: 10, features: ['zatca', 'inventory', 'purchasing', 'channels', 'import', 'qrmenu'], sort: 20 },
-      { code: 'enterprise', name: 'المؤسسات', description: 'كل الخصائص بما فيها التصنيع، بحدود حسب الاتفاق', features: ALL_FEATURES, sort: 30 },
+      { code: 'enterprise', name: 'المؤسسات', description: 'كل الخصائص بما فيها التصنيع، بحدود حسب الاتفاق', features: DEFAULT_FEATURES, sort: 30 },
     ] });
     this.log.log('Default plans created');
   }

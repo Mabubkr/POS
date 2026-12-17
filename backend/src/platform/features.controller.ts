@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { ALL_FEATURES, FEATURES, effectiveFeatures, forgetCompany } from '../auth/access';
+import { ALL_FEATURES, DEFAULT_FEATURES, FEATURES, effectiveFeatures, forgetCompany } from '../auth/access';
 import { CurrentPlatform, PlatformCtx, PlatformGuard, PlatformRoles } from './platform.guard';
 
 class OverrideDto {
@@ -32,7 +32,7 @@ export class CompanyFeaturesController {
   async get(@Param('id', ParseUUIDPipe) id: string) {
     const c = await this.prisma.company.findUnique({ where: { id }, include: { planRef: true, features: { orderBy: { feature: 'asc' } } } });
     if (!c) throw new NotFoundException();
-    const plan = c.planRef ? c.planRef.features : ALL_FEATURES;
+    const plan = c.planRef ? c.planRef.features : DEFAULT_FEATURES;
     return {
       catalog: FEATURES,
       plan: { code: c.planCode, name: c.planRef?.name ?? null, features: plan },
@@ -47,7 +47,7 @@ export class CompanyFeaturesController {
   async save(@CurrentPlatform() p: PlatformCtx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: OverridesDto) {
     const c = await this.prisma.company.findUnique({ where: { id }, include: { planRef: true, features: true } });
     if (!c) throw new NotFoundException();
-    const plan = c.planRef ? c.planRef.features : ALL_FEATURES;
+    const plan = c.planRef ? c.planRef.features : DEFAULT_FEATURES;
     const keys = new Set<string>();
     for (const o of dto.overrides) {
       if (keys.has(o.feature)) throw new BadRequestException(`الخاصية مكررة: ${label(o.feature)}`);
@@ -81,6 +81,9 @@ export class CompanyFeaturesController {
       }
     });
     forgetCompany(id);
+    // تفعيل التجزئة أو إيقافها يغيّر ما يصل للكاشير (الباركودات وصيغ الملصقات): الأجهزة تسحب المنيو من جديد
+    const touchesRetail = dto.overrides.some((o) => o.feature === 'retail') || c.features.some((o) => o.feature === 'retail' && !keys.has(o.feature));
+    if (changes.length && touchesRetail) await this.prisma.company.update({ where: { id }, data: { menuChangedAt: new Date() } });
     if (changes.length) {
       await this.audit.record({
         companyId: id, userId: null, userName: `${p.name} (فريق المنصة)`, action: 'platform.features',
