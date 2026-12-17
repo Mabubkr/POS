@@ -3,6 +3,8 @@ import '../core/money.dart';
 import 'menu.dart';
 import 'promotions.dart';
 import '../core/i18n.dart';
+import '../retail/catalog.dart';
+import '../retail/measure.dart';
 
 // ح-06: معرّفات مرتبة زمنيًا (الإصدار 7): الطلبات الجديدة تُضاف لآخر فهرس المفتاح في الخادم بدل مواضع عشوائية
 // في فهرس بعشرات الملايين (أقل قراءة من القرص مع كل طلب)
@@ -24,14 +26,36 @@ class CartLine {
   int quantity;
   String? notes;
 
-  /// سعر الصنف حسب قناة البيع (محلي/سفري/توصيل/مزود)
+  /// سعر الصنف حسب قناة البيع (محلي/سفري/توصيل/مزود). لسطر القياس: سعر الوحدة الكاملة (الكيلو)
   int basePrice;
 
-  CartLine(this.product, {this.modifiers = const [], this.quantity = 1, int? basePrice})
+  // ───── التجزئة ─────
+  /// سطر قياس: الوزن بالجرام (أو مل/مم)، والسعر = round(basePrice × measureMilli / 1000)
+  final int? measureMilli;
+  /// سطر ملصق سعر: ما طبعه الميزان شاملًا الضريبة، لا يتغيّر بتغيير القناة
+  final int? labelPrice;
+  /// الباركود أو الملصق الممسوح (للتدقيق وكشف تكرار الملصق)
+  final String? scanCode;
+
+  CartLine(this.product, {this.modifiers = const [], this.quantity = 1, int? basePrice, this.measureMilli, this.labelPrice, this.scanCode})
       : basePrice = basePrice ?? product.price;
 
+  bool get isMeasured => measureMilli != null;
+  /// سطر وزن أو ملصق: كل قطعة سطر مستقل بكمية 1 (لا يُدمج ولا تُزاد كميته)
+  bool get fixedQty => measureMilli != null || labelPrice != null;
+
   /// سعر الوحدة شاملًا الإضافات والضريبة
-  int get unitGross => basePrice + modifiers.fold(0, (s, m) => s + m.price);
+  int get unitGross {
+    if (measureMilli != null) return measuredPrice(basePrice, measureMilli!);
+    if (labelPrice != null) return labelPrice!;
+    return basePrice + modifiers.fold(0, (s, m) => s + m.price);
+  }
+
+  /// السعر الذي تراه العروض: سعر الجزء لسطر الوزن والملصق، وسعر الصنف بلا إضافات لغيرهما
+  int get promoPrice => fixedQty ? unitGross : basePrice;
+
+  /// «0.365 كجم × 6.50» لسطر القياس
+  String? get measureText => measureMilli == null ? null : formatMeasure(measureMilli!, product.measureUnit ?? 'KG');
   int get lineGross => unitGross * quantity;
   int get lineNet => netFromGross(lineGross, product.taxRateBp);
   int get lineVat => lineGross - lineNet;
@@ -76,11 +100,11 @@ class Cart {
     if (promotions.isEmpty || lines.isEmpty) return PromoResult.none;
     final now = clock();
     final key = '${type.name}|${now.year}${now.month}${now.day}${now.hour}${now.minute}|'
-        '${lines.map((l) => '${l.id}:${l.product.id}:${l.basePrice}:${l.quantity}').join(',')}';
+        '${lines.map((l) => '${l.id}:${l.product.id}:${l.promoPrice}:${l.quantity}').join(',')}';
     if (key != _promoKey) {
       _promoKey = key;
       _promo = evaluatePromotions(
-        [for (final l in lines) (id: l.id, product: l.product, price: l.basePrice, quantity: l.quantity)],
+        [for (final l in lines) (id: l.id, product: l.product, price: l.promoPrice, quantity: l.quantity)],
         promotions,
         now,
         type.name,
@@ -91,7 +115,7 @@ class Cart {
 
   int priceOf(Product p) => channelPrice(p, type.name, type == OrderType.DELIVERY ? provider : null);
 
-  /// تغيير القناة يعيد تسعير كل الأسطر
+  /// تغيير القناة يعيد تسعير كل الأسطر (سطر الوزن بسعر كيلو القناة، وملصق السعر يبقى كما طُبع)
   void setChannel(OrderType t, DeliveryProvider? p) {
     type = t;
     provider = t == OrderType.DELIVERY ? p : null;
@@ -160,11 +184,42 @@ class Cart {
     discountById = null;
   }
 
+  /// صنف بباركود عادي: يُدمج مع سطره (بلا إضافات) وتزيد كميته بعدد حبات الباركود (الكرتونة)
+  void addScanned(Product p, int quantity) {
+    startedAt ??= DateTime.now();
+    for (final l in lines) {
+      if (l.product.id == p.id && l.modifiers.isEmpty && !l.fixedQty) {
+        l.quantity += quantity;
+        return;
+      }
+    }
+    lines.add(CartLine(p, quantity: quantity, basePrice: priceOf(p)));
+  }
+
+  /// سطر وزن (ملصق وزن أو وزن يدوي): سطر مستقل دائمًا، وسعره بسعر الكيلو في القناة الحالية
+  CartLine addMeasured(Product p, int milli, {String? scanCode}) {
+    startedAt ??= DateTime.now();
+    final l = CartLine(p, basePrice: priceOf(p), measureMilli: milli, scanCode: scanCode);
+    lines.add(l);
+    return l;
+  }
+
+  /// سطر ملصق سعر: يُباع بالسعر المطبوع كما هو
+  CartLine addLabelPriced(Product p, int price, String scanCode) {
+    startedAt ??= DateTime.now();
+    final l = CartLine(p, basePrice: priceOf(p), labelPrice: price, scanCode: scanCode);
+    lines.add(l);
+    return l;
+  }
+
+  /// الملصق نفسه في السلة (مسح مرتين بالخطأ؟). الباركود العادي يتكرر طبيعيًا فلا يُسأل عنه
+  bool hasLabel(String code) => lines.any((l) => l.fixedQty && l.scanCode == code);
+
   void add(Product p, List<Modifier> mods) {
     startedAt ??= DateTime.now();
-    // دمج الصنف المكرر بنفس الإضافات في سطر واحد
+    // دمج الصنف المكرر بنفس الإضافات في سطر واحد (عدا أسطر الوزن والملصقات)
     for (final l in lines) {
-      if (l.product.id == p.id &&
+      if (l.product.id == p.id && !l.fixedQty &&
           l.modifiers.map((m) => m.id).join() == mods.map((m) => m.id).join()) {
         l.quantity++;
         return;
@@ -208,6 +263,9 @@ class Cart {
               'quantity': l.quantity,
               if (l.notes != null) 'notes': l.notes,
               'modifiers': l.modifiers.map((m) => m.toJson()).toList(),
+              if (l.measureMilli != null) 'measureMilli': l.measureMilli,
+              if (l.labelPrice != null) 'labelPrice': l.labelPrice,
+              if (l.scanCode != null) 'scanCode': l.scanCode,
             }
         ],
       };
@@ -232,7 +290,8 @@ class Cart {
       for (final x in menu.products) {
         if (x.id == l['productId']) p = x;
       }
-      if (p == null) {
+      // صنف وزن لم يعد يُباع بالوزن: لا يُسترجع بسعر الكيلو كأنه حبة
+      if (p == null || (l['measureMilli'] != null && !p.byMeasure)) {
         missing.add(l['name'] as String);
         continue;
       }
@@ -243,6 +302,10 @@ class Cart {
         ],
         quantity: l['quantity'] as int,
         basePrice: priceOf(p),
+        // الوزن يُسعّر بسعر الكيلو الحالي، والملصق بسعره المطبوع
+        measureMilli: p.byMeasure ? l['measureMilli'] as int? : null,
+        labelPrice: l['labelPrice'] as int?,
+        scanCode: l['scanCode'] as String?,
       )..notes = l['notes'] as String?;
       lines.add(line);
     }

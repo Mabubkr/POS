@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/money.dart';
@@ -9,6 +10,9 @@ import '../models/order_build.dart';
 import '../models/cart.dart';
 import '../models/cash.dart';
 import '../models/menu.dart';
+import '../retail/catalog.dart';
+import '../retail/measure.dart';
+import '../retail/scan_buffer.dart';
 import '../sync/sync_service.dart';
 import 'lang_button.dart';
 import '../core/flat_icon.dart';
@@ -76,6 +80,7 @@ class _SalesScreenState extends State<SalesScreen> {
   void initState() {
     super.initState();
     widget.sync.addListener(_onSync);
+    HardwareKeyboard.instance.addHandler(_onKey);
     _applyOrderTypes();
     _loadQuick();
     _loadZatca();
@@ -96,6 +101,7 @@ class _SalesScreenState extends State<SalesScreen> {
   @override
   void dispose() {
     widget.sync.removeListener(_onSync);
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _tick?.cancel();
     super.dispose();
   }
@@ -340,9 +346,81 @@ class _SalesScreenState extends State<SalesScreen> {
     if (missing.isNotEmpty) _snack(tr('أصناف لم تعد في المنيو ولم تُسترجع: {0}', [missing.join('، ')]));
   }
 
+  // ───── التجزئة: قارئ الباركود ─────
+
+  final _scan = ScanBuffer();
+
+  /// يلتقط القارئ عندما لا يكون حقل نص في التركيز (الحقل يستقبل الكتابة بنفسه، والبحث يعالج المسح عند Enter).
+  /// لا يعمل إلا للمنشأة المفعّلة لها التجزئة، فشاشة المطاعم كما هي.
+  bool _onKey(KeyEvent e) {
+    final menu = widget.sync.menu;
+    if (menu?.retail == null || e is! KeyDownEvent || !mounted) return false;
+    // نافذة مفتوحة فوق الشاشة (دفع، إضافات…): لا نضيف للسلة من خلفها
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+    final focus = FocusManager.instance.primaryFocus?.context;
+    if (focus != null && (focus.widget is EditableText || focus.findAncestorWidgetOfExactType<EditableText>() != null)) return false;
+    final now = DateTime.now();
+    if (e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      final code = _scan.enter(now);
+      if (code == null) return false;
+      unawaited(_onScan(code, menu!));
+      return true; // لا يضغط Enter زرًا في التركيز
+    }
+    final ch = e.character;
+    if (ch != null && ch.length == 1) _scan.add(ch, now);
+    return false;
+  }
+
+  /// يضيف ما قرأه القارئ (أو ما كُتب في البحث) للسلة. يعيد true إن كان باركودًا (صالحًا أو لا)
+  Future<bool> _onScan(String raw, Menu menu) async {
+    final r = resolveScan(raw, menu);
+    switch (r) {
+      case ScanInvalid():
+        _snack(tr('قراءة غير صالحة — أعد المسح'));
+      case ScanUnknown(:final code):
+        _snack(tr('باركود غير معروف: {0}', [code]));
+      case ScanItem(:final product, :final quantity):
+        setState(() => cart.addScanned(product, quantity));
+        if (quantity > 1) _snack(tr('أُضيف «{0}» × {1}', [product.label, quantity]));
+      case ScanMeasured(:final product, :final milli, :final code):
+        if (!await _confirmRepeatLabel(code)) return true;
+        setState(() => cart.addMeasured(product, milli, scanCode: code));
+      case ScanPriced(:final product, :final price, :final code):
+        if (!await _confirmRepeatLabel(code)) return true;
+        setState(() => cart.addLabelPriced(product, price, code));
+    }
+    return true;
+  }
+
+  /// الملصق نفسه ممسوح بالفعل: غالبًا مسح مرتين بالخطأ، ونادرًا قطعتان بوزن وسعر متطابقين
+  Future<bool> _confirmRepeatLabel(String code) async {
+    if (!cart.hasLabel(code)) return true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('الملصق ممسوح بالفعل')),
+        content: Text(tr('هذا الملصق موجود في السلة. هل هي قطعة ثانية فعلًا؟')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('لا، تجاهل'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('نعم، أضفها'))),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
   // ───── إضافة صنف ─────
 
   Future<void> _addProduct(Product p, Menu menu) async {
+    // صنف بالقياس من الشاشة (بلا ملصق): يُكتب وزنه
+    if (p.byMeasure && (menu.sizes[p.id] ?? const <Product>[]).isEmpty) {
+      final milli = await showDialog<int>(
+        context: context,
+        builder: (_) => _MeasureDialog(product: p, unitPrice: cart.priceOf(p)),
+      );
+      if (milli != null && mounted) setState(() => cart.addMeasured(p, milli));
+      return;
+    }
     final sizes = menu.sizes[p.id] ?? const <Product>[];
     // إضافات المقاس = إضافات المنتج الأب + الخاصة بالمقاس
     List<ModifierGroup> groupsOf(Product x) => {...p.modifierGroupIds, ...x.modifierGroupIds}

@@ -1,5 +1,6 @@
 import 'cart.dart';
 
+
 /// يبني الطلب المدفوع كما يُحفظ على الجهاز ويُرسل للخادم.
 /// دالة مستقلة عن الشاشة حتى تختبرها اختبارات تطابق الأرقام بالكود نفسه الذي يبيع به الكاشير.
 Map<String, dynamic> paidOrderMap({
@@ -47,6 +48,13 @@ Map<String, dynamic> paidOrderMap({
             'lineTotal': l.lineNet,
             'modifiers': l.modifiers.map((m) => m.toJson()).toList(),
             if (l.notes != null) 'notes': l.notes,
+            // التجزئة: الخادم يعيد حساب سعر الجزء من الوزن وسعر الكيلو ويرفض أي فرق
+            if (l.measureMilli != null) ...{
+              'measureMilli': l.measureMilli,
+              'measureUnit': l.product.measureUnit ?? 'KG',
+              'measureUnitPrice': l.basePrice,
+            },
+            if (l.scanCode != null) 'scanCode': l.scanCode,
           }
       ],
       'payments': payments,

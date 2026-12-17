@@ -2,6 +2,7 @@
 import '../core/i18n.dart';
 import '../core/money.dart';
 import 'promotions.dart';
+import '../retail/catalog.dart';
 import '../zatca/device_signer.dart';
 
 class Category {
@@ -41,10 +42,17 @@ class Product {
   final String? sizeCode;
   final int sortOrder;
   final String? nameEn;
+  /// التجزئة: null = بالحبة. KG | L | M = يُباع بالقياس و«price» سعر الوحدة الكاملة (الكيلو)
+  final String? measureUnit;
+  /// كود الصنف في ملصق الميزان شاملًا البادئة (مثل 2260028)
+  final String? scaleCode;
+  bool get byMeasure => measureUnit != null;
   /// الاسم بلغة الواجهة (للعرض فقط؛ الفاتورة بالاسم العربي)
   String get label => nm(name, nameEn);
   Product.fromJson(Map<String, dynamic> j)
       : imageUrl = j['imageUrl'],
+        measureUnit = j['measureUnit'],
+        scaleCode = j['scaleCode'],
         nameEn = j['nameEn'],
         kind = j['kind'] ?? 'FG',
         shortName = j['shortName'],
@@ -316,6 +324,8 @@ class Menu {
   /// أسباب إلغاء الفاتورة والمرتجع من لوحة التحكم
   final List<Reason> voidReasons;
   final List<Reason> returnReasons;
+  /// التجزئة (خاصية retail): الباركودات وصيغ ملصقات الموازين، وnull عند غير المفعّلة لها
+  final RetailCatalog? retail;
 
   /// مقاسات كل منتج أب مرتبة (صغير ← كبير)
   late final Map<String, List<Product>> sizes = () {
@@ -362,7 +372,8 @@ class Menu {
             ? Tender.fallback
             : (j['tenders'] as List).map((e) => Tender.fromJson(e)).toList(),
         voidReasons = _reasons(j['reasons']?['ORDER_VOID'], Reason.voidFallback),
-        returnReasons = _reasons(j['reasons']?['ORDER_RETURN'], Reason.returnFallback);
+        returnReasons = _reasons(j['reasons']?['ORDER_RETURN'], Reason.returnFallback),
+        retail = RetailCatalog.fromJson(j['retail']);
 
   static List<Reason> _reasons(dynamic list, List<Reason> fallback) =>
       list is List && list.isNotEmpty ? [for (final r in list) Reason.fromJson(r as Map)] : fallback;
