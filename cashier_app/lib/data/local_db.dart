@@ -478,9 +478,18 @@ class LocalDb implements SignerStorage {
   /// الورديات المرسلة كما أُرسلت: إغلاق الوردية أثناء المزامنة يتركها معلّقة لتُرسل مغلقة
   Future<void> markShiftsSent(List<Map<String, dynamic>> sent) async {
     for (final s in sent) {
-      await db.update('shifts', {'synced': 1},
-          where: 'id = ? AND closed_at IS ? AND closing_cash IS ? AND expected_cash IS ? AND ends_day = ?',
-          whereArgs: [s['id'], s['closedAt'], s['closingCash'], s['expectedCash'], s['endsDay'] == true ? 1 : 0]);
+      // null لا يُمرَّر كوسيط (sqflite يحذّر وسيرفض لاحقًا): نكتب IS NULL مباشرة
+      final args = <Object?>[s['id']];
+      String eq(String col, Object? v) {
+        if (v == null) return '$col IS NULL';
+        args.add(v);
+        return '$col = ?';
+      }
+
+      final where = 'id = ? AND ${eq('closed_at', s['closedAt'])} AND ${eq('closing_cash', s['closingCash'])} '
+          'AND ${eq('expected_cash', s['expectedCash'])} AND ends_day = ?';
+      args.add(s['endsDay'] == true ? 1 : 0);
+      await db.update('shifts', {'synced': 1}, where: where, whereArgs: args);
     }
   }
 }
