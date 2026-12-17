@@ -9,11 +9,12 @@ import { api } from './api';
 export interface Win { from: string; to: string; branchId: string }
 export const PAGE = 100;
 
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** التاريخ بتوقيت الرياض (كما تُؤرَّخ المستندات: today() في lib/inventory) لا بتوقيت جهاز المستخدم،
+ *  وإلا اختفى مستند اليوم من القائمة على جهاز بتوقيت آخر في الساعات الأولى من اليوم */
+const riyadhDay = (ms: number) => new Date(ms + 3 * 3600_000).toISOString().slice(0, 10);
 export function lastDays(days: number): Win {
-  const to = new Date();
-  const from = new Date(Date.now() - (days - 1) * 86400_000);
-  return { from: iso(from), to: iso(to), branchId: '' };
+  const now = Date.now();
+  return { from: riyadhDay(now - (days - 1) * 86400_000), to: riyadhDay(now), branchId: '' };
 }
 
 export function withWin(path: string, w: Partial<Win> | null, offset: number, limit = PAGE) {
