@@ -161,8 +161,7 @@ export default function Companies({ me }: { me: PMe }) {
       <div className="card companies-table">
         <table>
           <thead><tr>
-            <th>المنشأة</th><th>الباقة</th><th>الفروع</th><th>أجهزة الكاشير</th><th>مستخدمو اللوحة</th>
-            <th>اليوم</th><th>30 يومًا</th><th>آخر نشاط</th><th>الاشتراك</th><th>يحتاج متابعة</th><th></th>
+            <th>المنشأة</th><th>الباقة</th><th>الاستخدام</th><th>الطلبات</th><th>آخر نشاط</th><th>الاشتراك</th><th>يحتاج متابعة</th><th></th>
           </tr></thead>
           <tbody>
             {shown.map((c) => {
@@ -181,14 +180,17 @@ export default function Companies({ me }: { me: PMe }) {
                       <span className="badge b-info" title={c.overrides.map((o) => `${o.mode === 'ADD' ? '+' : '−'} ${o.feature}${o.expiresAt ? ` حتى ${o.expiresAt.slice(0, 10)}` : ''}`).join('\n')}>مخصّصة</span>
                     )}
                   </td>
-                  <td>{limit(c.branches, c.maxBranches)}</td>
-                  <td>
-                    {limit(c.devices.active, c.maxDevices)}
-                    {c.devices.online > 0 && <div className="small pos">● {c.devices.online} متصل</div>}
+                  {/* الفروع والأجهزة والمستخدمون في عمود واحد حتى يتسع الجدول للشاشة دون تمرير أفقي */}
+                  <td className="small nowrap">
+                    <div>فروع {limit(c.branches, c.maxBranches)}</div>
+                    <div>أجهزة {limit(c.devices.active, c.maxDevices)}{c.devices.online > 0 && <span className="pos"> · ● {c.devices.online} متصل</span>}</div>
+                    <div>مستخدمون {limit(c.users, c.maxUsers)} <span className="faint">· دخول {ago(c.lastLoginAt, 'لم يدخل')}</span></div>
                   </td>
-                  <td>{limit(c.users, c.maxUsers)}<div className="faint small">دخول {ago(c.lastLoginAt, 'لم يدخل')}</div></td>
-                  <td>{c.ordersToday.toLocaleString('en-US')}</td>
-                  <td className="nowrap">{c.orders30.toLocaleString('en-US')}<div className="faint small">{sar(c.sales30)}</div></td>
+                  <td className="small nowrap">
+                    <div>اليوم <strong>{c.ordersToday.toLocaleString('en-US')}</strong></div>
+                    <div>30 يومًا {c.orders30.toLocaleString('en-US')}</div>
+                    <div className="faint">{sar(c.sales30)}</div>
+                  </td>
                   <td className="small nowrap">{ago(c.lastOrderAt, 'لا مبيعات')}</td>
                   <td className="small nowrap">
                     {c.subscriptionEndsAt
@@ -218,7 +220,7 @@ export default function Companies({ me }: { me: PMe }) {
                 </tr>
               );
             })}
-            {!shown.length && <tr><td colSpan={11} className="empty">{list.length ? 'لا توجد نتائج' : 'لا توجد شركات بعد'}</td></tr>}
+            {!shown.length && <tr><td colSpan={8} className="empty">{list.length ? 'لا توجد نتائج' : 'لا توجد شركات بعد'}</td></tr>}
           </tbody>
         </table>
       </div>
