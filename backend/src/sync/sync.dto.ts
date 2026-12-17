@@ -32,6 +32,11 @@ export class SyncOrderItemDto {
   @IsInt() @Min(0) lineTotal: number;
   @IsOptional() @IsArray() modifiers?: { id: string; name: string; price: number }[];
   @IsOptional() @IsString() notes?: string;
+  // سطر القياس (التجزئة): تُفحص معًا في measuredLineError
+  @IsOptional() @IsInt() measureMilli?: number | null;
+  @IsOptional() @IsString() @MaxLength(4) measureUnit?: string | null;
+  @IsOptional() @IsInt() @Min(0) measureUnitPrice?: number | null;
+  @IsOptional() @IsString() @MaxLength(32) scanCode?: string | null;
 }
 
 export class SyncPaymentDto {

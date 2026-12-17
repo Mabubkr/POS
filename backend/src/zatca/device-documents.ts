@@ -61,9 +61,13 @@ export function ublFromDevice(raw: unknown): UblDocument {
     if (!l || typeof l !== 'object') fail(`lines[${i}]`);
     const q = l.quantity;
     if (typeof q !== 'number' || !(q > 0) || q > 1e6) fail(`lines[${i}].quantity`);
+    // وحدة سطر القياس (التجزئة) من الجهاز؛ غيابها = PCE كما كان
+    const u = l.unitCode;
+    if (u !== undefined && u !== 'KGM' && u !== 'LTR' && u !== 'MTR') fail(`lines[${i}].unitCode`);
     return {
       name: str(l.name, `lines[${i}].name`, 500),
       quantity: q,
+      ...(u ? { unitCode: u as string } : {}),
       net: int(l.net, `lines[${i}].net`),
       vat: int(l.vat, `lines[${i}].vat`),
       taxRateBp: int(l.taxRateBp, `lines[${i}].taxRateBp`),

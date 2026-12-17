@@ -17,6 +17,7 @@ import { countryOf } from '../org/countries';
 import { DeviceDocInput, isB64Hash, ublFromDevice } from './device-documents';
 import { assembleSigned, CertParts, certificateFromToken } from './signer';
 import { certificateRef, certParts, documentXml } from './document-xml';
+import { ublQuantity } from '../retail/measure';
 
 const PAYMENT_MEANS: Record<string, string> = { CASH: '10', CARD: '48', ONLINE: '30', OTHER: '1' };
 const SUBMIT_BATCH = 200;
@@ -371,7 +372,8 @@ export class ZatcaService implements OnModuleInit, OnModuleDestroy {
       },
       lines: order.items.map((i) => ({
         name: i.nameSnapshot,
-        quantity: i.quantity,
+        // سطر القياس (التجزئة) بالكيلو ووحدته، والعادي بعدد الحبات كما كان
+        ...ublQuantity(i),
         net: i.lineTotal,
         vat: i.unitPrice * i.quantity - i.lineTotal,
         taxRateBp: i.taxRateBp,

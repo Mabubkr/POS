@@ -423,6 +423,9 @@ model Product {
   parentId    String?  @db.Uuid
   sizeName    String?  // صغير، وسط، كبير
   sizeCode    String?  // S، M، L (لاحقة الكود)
+  // التجزئة (خاصية retail): null = يُباع بالحبة. KG | L | M = يُباع بالقياس و«price» سعر الوحدة الكاملة
+  measureUnit String?
+  scaleCode   String?  // كود الصنف في ملصق الميزان شاملًا البادئة كما يطبعه الميزان، مثل 2260028
   isActive    Boolean  @default(true)
   updatedAt   DateTime @updatedAt
 
@@ -438,10 +441,46 @@ model Product {
   recipe      RecipeLine[]
   channelPrices ProductChannelPrice[]
   channelCosts  ChannelCost[]
+  barcodes    ProductBarcode[]
 
   @@unique([companyId, sku])
+  @@unique([companyId, scaleCode])
   @@index([companyId, updatedAt])
   @@index([parentId])
+}
+
+/// باركودات الصنف (التجزئة): أكثر من باركود للصنف (موردون أو عبوات)، والكرتونة تضيف packQty حبة
+model ProductBarcode {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  productId String   @db.Uuid
+  code      String   // منظّف: أرقام فقط، وUPC-A مكمّل لـ13 خانة (normalizeBarcode)
+  packQty   Int      @default(1)
+  createdAt DateTime @default(now())
+
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+  @@index([productId])
+}
+
+/// صيغة ملصق ميزان (التجزئة): GS1 يترك بنية البادئات 20-29 لكل سوق، فتُضبط لكل منشأة
+model ScaleLabelFormat {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String   @db.Uuid
+  name            String
+  prefix          String   // 2 أو 22 أو 226…  والأطول يفوز عند التداخل
+  identityLength  Int      // طول كود الصنف شاملًا البادئة
+  valueKind       String   // WEIGHT | PRICE
+  valueLength     Int
+  valueDecimals   Int      // الوزن بالكيلو (3 = جرام)، السعر (2 = هللة)
+  priceCheckDigit Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([companyId, prefix])
+  @@index([companyId])
 }
 
 // سعر مختلف للصنف في فرع معيّن (اختياري)
@@ -738,6 +777,11 @@ model OrderItem {
   lineTotal   Int
   modifiers   Json?   // [{ id, name, price }]
   notes       String?
+  // سطر القياس (التجزئة): الكمية 1 وunitPrice سعر الجزء = round(measureUnitPrice × measureMilli / 1000)
+  measureMilli     Int?    // جرام أو مل أو مم
+  measureUnit      String? // KG | L | M
+  measureUnitPrice Int?    // سعر الوحدة الكاملة بالهللة شامل الضريبة
+  scanCode         String? // الباركود أو الملصق الممسوح (للتدقيق وكشف تكرار الملصق)
 
   order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 

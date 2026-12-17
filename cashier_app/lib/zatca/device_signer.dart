@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
+import '../retail/measure.dart';
 import 'csr.dart';
 import 'key_store.dart';
 import 'onboarding.dart';
@@ -87,7 +88,9 @@ UblDocument ublForOrder(
       for (final i in (order['items'] as List).cast<Map<String, dynamic>>())
         UblLine(
           name: i['nameSnapshot'] as String,
-          quantity: i['quantity'] as num,
+          // سطر القياس (التجزئة) بالكيلو ووحدته، والعادي بعدد الحبات كما كان
+          quantity: ublQuantity(i).quantity,
+          unitCode: ublQuantity(i).unitCode,
           net: i['lineTotal'] as int,
           vat: (i['unitPrice'] as int) * (i['quantity'] as num).toInt() - (i['lineTotal'] as int),
           taxRateBp: i['taxRateBp'] as int,
@@ -121,7 +124,8 @@ Map<String, dynamic> ublToJson(UblDocument d) => {
         'postalCode': d.seller.postalCode,
       },
       'lines': [
-        for (final l in d.lines) {'name': l.name, 'quantity': l.quantity, 'net': l.net, 'vat': l.vat, 'taxRateBp': l.taxRateBp},
+        for (final l in d.lines)
+          {'name': l.name, 'quantity': l.quantity, if (l.unitCode != null) 'unitCode': l.unitCode, 'net': l.net, 'vat': l.vat, 'taxRateBp': l.taxRateBp},
       ],
       'discountNet': d.discountNet,
       'subtotal': d.subtotal,

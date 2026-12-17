@@ -1,0 +1,49 @@
+{
+  "_doc": "حالات اختبار مشتركة بين الخادم (backend/test/retail-measure.test.ts) والكاشير (cashier_app/test/retail_measure_test.dart). أي تعديل هنا يُختبر في الطرفين. مصدر الأرقام: فاتورتان من متجرين وملصق ميزان حقيقي.",
+  "measuredPrice": [
+    { "unitPrice": 495, "milli": 1034, "expected": 512, "source": "فاتورة 1: بطاطس 4.95 × 1.034 = 5.12" },
+    { "unitPrice": 650, "milli": 365, "expected": 237, "source": "فاتورة 1: فلفل 6.50 × 0.365 = 2.37" },
+    { "unitPrice": 395, "milli": 1096, "expected": 433, "source": "فاتورة 1: ذرة 3.95 × 1.096 = 4.33" },
+    { "unitPrice": 1720, "milli": 310, "expected": 533, "source": "فاتورة 1: زيتون 17.20 × 0.310 = 5.33" },
+    { "unitPrice": 1295, "milli": 630, "expected": 816, "source": "فاتورة 1: جبنة فيتا 12.95 × 0.630 = 8.16" },
+    { "unitPrice": 500, "milli": 710, "expected": 355, "source": "فاتورة 2: طماطم 5.00 × 0.710 = 3.55" },
+    { "unitPrice": 999, "milli": 605, "expected": 604, "source": "فاتورة 2: كمثرى 9.99 × 0.605 = 6.04" },
+    { "unitPrice": 499, "milli": 900, "expected": 449, "source": "فاتورة 2: برتقال 4.99 × 0.900 = 4.49" },
+    { "unitPrice": 1495, "milli": 145, "expected": 217, "source": "ملصق رامز: 14.95 × 0.145 = 2.17" },
+    { "unitPrice": 1, "milli": 500, "expected": 1, "source": "النصف يُقرَّب لأعلى" },
+    { "unitPrice": 3, "milli": 500, "expected": 2, "source": "1.5 هللة ← 2" },
+    { "unitPrice": 1, "milli": 499, "expected": 0, "source": "أقل من النصف يُقرَّب لأسفل" }
+  ],
+  "barcodes": [
+    { "raw": "2230154002171", "valid": true, "normalized": "2230154002171", "source": "ملصق رامز" },
+    { "raw": "2230154002172", "valid": false, "source": "رقم تحقق خاطئ" },
+    { "raw": "96385074", "valid": true, "normalized": "96385074", "source": "EAN-8" },
+    { "raw": "036000291452", "valid": true, "normalized": "0036000291452", "source": "UPC-A يُكمَّل لـ13 خانة" },
+    { "raw": " 2260095003654\r", "valid": true, "normalized": "2260095003654", "source": "مسافات وأحرف نهاية من القارئ" },
+    { "raw": "22600950036A4", "valid": false, "source": "حرف داخل الرقم" },
+    { "raw": "12345", "valid": false, "source": "طول غير مدعوم" }
+  ],
+  "labelFormats": [
+    { "id": "price22", "prefix": "22", "identityLength": 7, "valueKind": "PRICE", "valueLength": 5, "valueDecimals": 2, "priceCheckDigit": false },
+    { "id": "weight226", "prefix": "226", "identityLength": 7, "valueKind": "WEIGHT", "valueLength": 5, "valueDecimals": 3, "priceCheckDigit": false },
+    { "id": "weight227", "prefix": "227", "identityLength": 7, "valueKind": "WEIGHT", "valueLength": 5, "valueDecimals": 3, "priceCheckDigit": false },
+    { "id": "verifier20", "prefix": "20", "identityLength": 6, "valueKind": "PRICE", "valueLength": 5, "valueDecimals": 2, "priceCheckDigit": true }
+  ],
+  "labels": [
+    { "code": "2230154002171", "expected": { "formatId": "price22", "identity": "2230154", "valueKind": "PRICE", "price": 217 }, "source": "ملصق رامز: السعر 2.17" },
+    { "code": "2260095003654", "expected": { "formatId": "weight226", "identity": "2260095", "valueKind": "WEIGHT", "milli": 365 }, "source": "البادئة الأطول تفوز على 22" },
+    { "code": "2260028010346", "expected": { "formatId": "weight226", "identity": "2260028", "valueKind": "WEIGHT", "milli": 1034 } },
+    { "code": "2270062003105", "expected": { "formatId": "weight227", "identity": "2270062", "valueKind": "WEIGHT", "milli": 310 } },
+    { "code": "2012345002173", "expected": { "formatId": "verifier20", "identity": "201234", "valueKind": "PRICE", "price": 217 }, "source": "خانة تحقق السعر تُتخطّى" },
+    { "code": "2260095003655", "expected": null, "source": "رقم تحقق خاطئ: لا يُقرأ ملصقًا" },
+    { "code": "6281115923406", "expected": null, "source": "باركود عادي صالح (628 السعودية) لا يطابق أي بادئة" },
+    { "code": "2400777123458", "expected": null, "source": "بادئة 24 غير معرّفة" }
+  ],
+  "invalidFormats": [
+    { "format": { "prefix": "22", "identityLength": 7, "valueKind": "PRICE", "valueLength": 4, "valueDecimals": 2, "priceCheckDigit": false }, "source": "الأطوال لا تكمل 13 خانة" },
+    { "format": { "prefix": "2A", "identityLength": 7, "valueKind": "PRICE", "valueLength": 5, "valueDecimals": 2, "priceCheckDigit": false }, "source": "بادئة بحرف" },
+    { "format": { "prefix": "2260", "identityLength": 3, "valueKind": "PRICE", "valueLength": 9, "valueDecimals": 2, "priceCheckDigit": false }, "source": "البادئة أطول من كود الصنف" },
+    { "format": { "prefix": "22", "identityLength": 7, "valueKind": "WEIGHT", "valueLength": 5, "valueDecimals": 4, "priceCheckDigit": false }, "source": "كسور الوزن أكثر من 3" },
+    { "format": { "prefix": "22", "identityLength": 7, "valueKind": "COUNT", "valueLength": 5, "valueDecimals": 0, "priceCheckDigit": false }, "source": "نوع قيمة غير معروف" }
+  ]
+}
