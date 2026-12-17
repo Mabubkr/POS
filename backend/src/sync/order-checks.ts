@@ -44,7 +44,7 @@ interface OrderIn {
   discountById?: string | null;
   promotions?: unknown;
   voidedById?: string | null;
-  items: { productId: string; nameSnapshot: string; quantity: number; unitPrice: number; modifiers?: { id: string; name?: string; price?: number }[] | null }[];
+  items: { productId: string; nameSnapshot: string; quantity: number; unitPrice: number; measureUnitPrice?: number | null; modifiers?: { id: string; name?: string; price?: number }[] | null }[];
 }
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -61,7 +61,7 @@ export async function orderFlags(db: Db, ctx: { companyId: string; branchId: str
     db.product.findMany({
       where: { companyId: ctx.companyId, id: { in: productIds } },
       select: {
-        id: true, price: true, updatedAt: true,
+        id: true, price: true, updatedAt: true, measureUnit: true,
         branchPrices: { where: { branchId: ctx.branchId }, select: { price: true } },
         channelPrices: { where: { orderType: o.type as never }, select: { providerId: true, price: true } },
       },
@@ -106,6 +106,14 @@ export async function orderFlags(db: Db, ctx: { companyId: string; branchId: str
       const exact = provider ? p.channelPrices.find((c) => c.providerId === provider.id)?.price : undefined;
       const byType = p.channelPrices.find((c) => c.providerId === null)?.price;
       const channel = exact ?? byType ?? (provider && provider.markupBp > 0 ? Math.round((base * (10000 + provider.markupBp)) / 10000) : base);
+      // صنف بالقياس (التجزئة): سعره في المنيو لكل كيلو، فيُقارن سعر الكيلو في السطر لا سعر الجزء.
+      // ملصق السعر (بلا سعر كيلو في السطر) سعره ما طبعه الميزان ولا يُقارن.
+      if (p.measureUnit) {
+        if (i.measureUnitPrice != null && i.measureUnitPrice < channel) {
+          under.push({ name: i.nameSnapshot, quantity: 1, unitPrice: i.measureUnitPrice, expected: channel, recentChange: Math.abs(+p.updatedAt - +at) < 48 * 3600_000 });
+        }
+        continue;
+      }
       const mod = (i.modifiers ?? []).reduce((t, m) => t + (modPrice.get(m.id) ?? 0), 0);
       const expected = channel + mod;
       if (i.unitPrice < expected) {

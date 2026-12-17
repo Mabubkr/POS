@@ -20,6 +20,8 @@ import { InvalidItem, SyncCashMovementDto, SyncOrderDto, SyncPushDto } from './s
 import { recordError } from '../platform/errors';
 import { branchCutoffs } from '../org/cutoff';
 import { countryOf } from '../org/countries';
+import { measuredLineError } from '../retail/measure';
+import { companyState } from '../auth/access';
 
 /** يوم عمل الفرع: بدايته بالدقائق بعد منتصف الليل، ومنطقته الزمنية */
 type DayRule = { minutes: number; tz: string };
@@ -84,7 +86,17 @@ export class SyncService {
       this.transferCheck.set(device.companyId, Date.now());
       await applyDueTransfers(this.prisma, device.companyId);
     }
-    const [branch, categories, products, modifierGroups, tables, users, promotions, voidReasons, returnReasons] =
+    // التجزئة (خاصية بالطلب): الباركودات وصيغ ملصقات الموازين فقط للمنشأة المفعّلة لها، فمنيو المطاعم كما هو
+    const retail = (await companyState(this.prisma, device.companyId)).features.includes('retail');
+    const retailQuery = () =>
+      Promise.all([
+        this.prisma.productBarcode.findMany({ where: { companyId: device.companyId }, select: { productId: true, code: true, packQty: true } }),
+        this.prisma.scaleLabelFormat.findMany({
+          where: { companyId: device.companyId, isActive: true },
+          select: { id: true, prefix: true, identityLength: true, valueKind: true, valueLength: true, valueDecimals: true, priceCheckDigit: true },
+        }),
+      ]).then(([barcodes, labelFormats]) => ({ barcodes, labelFormats }));
+    const [branch, categories, products, modifierGroups, tables, users, promotions, voidReasons, returnReasons, retailData] =
       await Promise.all([
         this.prisma.branch.findUniqueOrThrow({
           where: { id: device.branchId },
@@ -136,6 +148,7 @@ export class SyncService {
         // أسباب الإلغاء والمرتجع من لوحة التحكم (تُحفظ على الجهاز للعمل دون إنترنت)
         reasonsOf(this.prisma, device.companyId, 'ORDER_VOID'),
         reasonsOf(this.prisma, device.companyId, 'ORDER_RETURN'),
+        retail ? retailQuery() : Promise.resolve(null),
       ]);
     const country = countryOf(branch.countryCode);
 
@@ -199,6 +212,7 @@ export class SyncService {
           ? all.some((x) => x.id === p.parentId)
           : !products.some((x) => x.parentId === p.id) || all.some((x) => x.parentId === p.id)),
       modifierGroups,
+      retail: retailData,
       tables,
       // رمز الكاشير: مفتاح الفرع (PBKDF2) — والصيغة القديمة لمن لم يُعَد تعيين رمزه بعد
       users: users.map(({ pinHash, branches, ...u }) => {
@@ -675,6 +689,10 @@ export class SyncService {
               lineTotal: i.lineTotal,
               modifiers: i.modifiers ?? Prisma.JsonNull,
               notes: i.notes,
+              measureMilli: i.measureMilli ?? null,
+              measureUnit: i.measureUnit ?? null,
+              measureUnitPrice: i.measureUnitPrice ?? null,
+              scanCode: i.scanCode ?? null,
             })),
           },
           payments: { create: pays },
@@ -740,6 +758,11 @@ function cleanPromotions(list?: { id: string; name: string; amount: number }[]):
 
 /** فحص سلامة الأرقام القادمة من الجهاز قبل حفظها */
 export function validateTotals(o: SyncOrderDto): string | null {
+  // سطر القياس (التجزئة): سعره = الوزن × سعر الوحدة بالتقريب نفسه في الكاشير. السطر العادي لا يتأثر
+  for (const i of o.items) {
+    const bad = measuredLineError(i);
+    if (bad) return bad;
+  }
   const itemsSum = o.items.reduce((s, i) => s + i.lineTotal, 0);
   if (itemsSum - o.discount !== o.subtotal) {
     return `subtotal mismatch: items ${itemsSum} - discount ${o.discount} != ${o.subtotal}`;
