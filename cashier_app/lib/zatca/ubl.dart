@@ -27,10 +27,12 @@ class UblSeller {
 class UblLine {
   final String name;
   final num quantity;
+  /// وحدة الكمية (KGM, LTR, MTR) لسطر القياس؛ null = PCE كما كان (لا يتغيّر مستند قائم)
+  final String? unitCode;
   final int net; // صافي السطر قبل الضريبة (هللة)
   final int vat; // ضريبة السطر (هللة)
   final int taxRateBp; // 1500 = 15%
-  const UblLine({required this.name, required this.quantity, required this.net, required this.vat, required this.taxRateBp});
+  const UblLine({required this.name, required this.quantity, this.unitCode, required this.net, required this.vat, required this.taxRateBp});
 }
 
 /// INVOICE | CREDIT_NOTE | DEBIT_NOTE
@@ -223,7 +225,7 @@ String buildCanonicalXml(UblDocument d, [SignatureParts? sig]) {
     for (var i = 0; i < d.lines.length; i++)
       el('cac:InvoiceLine', [
         el('cbc:ID', '${i + 1}'),
-        el('cbc:InvoicedQuantity', d.lines[i].quantity.toDouble().toStringAsFixed(6), {'unitCode': 'PCE'}),
+        el('cbc:InvoicedQuantity', d.lines[i].quantity.toDouble().toStringAsFixed(6), {'unitCode': d.lines[i].unitCode ?? 'PCE'}),
         _money('cbc:LineExtensionAmount', d.lines[i].net),
         el('cac:TaxTotal', [
           _money('cbc:TaxAmount', d.lines[i].vat),

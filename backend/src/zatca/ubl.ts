@@ -36,6 +36,8 @@ export interface UblStandard {
 export interface UblLine {
   name: string;
   quantity: number;
+  /** وحدة الكمية (KGM, LTR, MTR) لسطر القياس؛ غيابها = PCE كما كان (لا يتغيّر مستند قائم) */
+  unitCode?: string;
   net: number; // صافي السطر قبل الضريبة (هللة)
   vat: number; // ضريبة السطر (هللة)
   taxRateBp: number; // 1500 = 15%
@@ -233,7 +235,7 @@ export function buildCanonicalXml(d: UblDocument, sig?: SignatureParts): string 
     ...d.lines.map((l, i) =>
       el('cac:InvoiceLine', [
         el('cbc:ID', String(i + 1)),
-        el('cbc:InvoicedQuantity', l.quantity.toFixed(6), { unitCode: 'PCE' }),
+        el('cbc:InvoicedQuantity', l.quantity.toFixed(6), { unitCode: l.unitCode ?? 'PCE' }),
         money('cbc:LineExtensionAmount', l.net),
         el('cac:TaxTotal', [money('cbc:TaxAmount', l.vat), money('cbc:RoundingAmount', l.net + l.vat)]),
         el('cac:Item', [el('cbc:Name', l.name), taxCategory('cac:ClassifiedTaxCategory', l.taxRateBp)]),
