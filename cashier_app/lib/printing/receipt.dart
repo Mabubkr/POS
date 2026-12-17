@@ -253,22 +253,25 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
       contentPadding: const EdgeInsets.all(12),
       content: SizedBox(
         width: ReceiptView.width,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            RepaintBoundary(
-              key: _key,
-              child: ReceiptView(
-                order: widget.order,
-                store: widget.store,
-                cashierName: widget.cashierName,
-                tableName: widget.tableName,
-                logo: widget.logo,
+        // رسالة الحالة خارج منطقة التمرير حتى لا تختفي تحت الإيصال الطويل
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: RepaintBoundary(
+                key: _key,
+                child: ReceiptView(
+                  order: widget.order,
+                  store: widget.store,
+                  cashierName: widget.cashierName,
+                  tableName: widget.tableName,
+                  logo: widget.logo,
+                ),
               ),
             ),
-            if (_status != null)
-              Padding(padding: const EdgeInsets.only(top: 8), child: Text(_status!)),
-          ]),
-        ),
+          ),
+          if (_status != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_status!)),
+        ]),
       ),
       actions: [
         TextButton.icon(
