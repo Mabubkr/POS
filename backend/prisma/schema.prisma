@@ -449,7 +449,7 @@ model Product {
   @@index([parentId])
 }
 
-/** باركودات الصنف (التجزئة): أكثر من باركود للصنف (موردون أو عبوات)، والكرتونة تضيف packQty حبة */
+/// باركودات الصنف (التجزئة): أكثر من باركود للصنف (موردون أو عبوات)، والكرتونة تضيف packQty حبة
 model ProductBarcode {
   id        String   @id @default(uuid()) @db.Uuid
   companyId String   @db.Uuid
@@ -464,7 +464,7 @@ model ProductBarcode {
   @@index([productId])
 }
 
-/** صيغة ملصق ميزان (التجزئة): GS1 يترك بنية البادئات 20-29 لكل سوق، فتُضبط لكل منشأة */
+/// صيغة ملصق ميزان (التجزئة): GS1 يترك بنية البادئات 20-29 لكل سوق، فتُضبط لكل منشأة
 model ScaleLabelFormat {
   id              String   @id @default(uuid()) @db.Uuid
   companyId       String   @db.Uuid
