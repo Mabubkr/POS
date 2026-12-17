@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminBootstrap, AuthController } from '../auth/auth.controller';
 import { MenuAdminController } from './menu.controller';
+import { RetailAdminController } from './retail.controller';
 import { OrgAdminController } from './org.controller';
 import { ReportsController } from './reports.controller';
 import { ReportCenterController } from '../reports/reports.controller';
@@ -14,7 +15,7 @@ import { StructureController } from './structure.controller';
 import { TendersController } from './tenders.controller';
 
 @Module({
-  controllers: [AuthController, MenuAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, SyncChecksController, ChannelsController, PromotionsController, StructureController, TendersController, ReportCenterController, FranchiseFeesController],
+  controllers: [AuthController, MenuAdminController, RetailAdminController, OrgAdminController, ReportsController, ImportController, PeriodsController, SyncChecksController, ChannelsController, PromotionsController, StructureController, TendersController, ReportCenterController, FranchiseFeesController],
   providers: [AdminBootstrap],
 })
 export class AdminModule {}

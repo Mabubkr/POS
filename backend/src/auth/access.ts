@@ -32,6 +32,7 @@ export function featureForPath(path: string): string | null {
   if (p.startsWith('/admin/import')) return 'import';
   if (p.startsWith('/admin/menu-qr')) return 'qrmenu';
   if (p.startsWith('/admin/insights')) return 'insights';
+  if (p.startsWith('/admin/retail')) return 'retail';
   return null;
 }
 

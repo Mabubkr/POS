@@ -6,7 +6,7 @@ import { AuditRoute, Ctx, diff, matchRoute, Snap } from './audit.registry';
 
 /** تعديلات تمس ما يسحبه الكاشير: تُحدّث علامة المنيو فتسحبه الأجهزة مع دفعها التالي (خلال ثوانٍ) */
 const CASHIER_FACING = ['/admin/menu/', '/admin/promotions', '/admin/tenders', '/admin/channels', '/admin/branches', '/admin/company',
-  '/admin/roles', '/admin/tables', '/admin/users', '/admin/import', '/admin/zatca', '/admin/devices'];
+  '/admin/roles', '/admin/tables', '/admin/users', '/admin/import', '/admin/zatca', '/admin/devices', '/admin/retail'];
 
 /**
  * يسجّل كل تعديل ناجح من لوحة التحكم: الحدث، من قام به، ولقطة «قبل/بعد» للكيانات المعروفة

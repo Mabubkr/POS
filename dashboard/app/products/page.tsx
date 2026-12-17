@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Shell, { ErrorBox, Modal } from '../../components/Shell';
 import {
-  api, Branch, Category, del, imageSrc, ModifierGroup, post, Product, put, sar, toHalalas, toRiyals,
+  api, Branch, Category, del, getSession, hasFeature, imageSrc, ModifierGroup, post, Product, put, sar, toHalalas, toRiyals,
 } from '../../lib/api';
 
 interface Form {
@@ -30,7 +30,21 @@ interface Form {
   sizeCode: string;
   // مقاسات المنتج الأب (تُحفظ معه)
   sizes: SizeRow[];
+  // التجزئة (خاصية retail): '' = بالحبة
+  measureUnit: '' | 'KG' | 'L' | 'M';
+  scaleCode: string;
+  barcodes: BarcodeRow[];
 }
+interface BarcodeRow { code: string; packQty: string }
+
+/** وحدات البيع بالقياس: السعر في النموذج لكل وحدة كاملة */
+const MEASURE_UNITS: { value: Form['measureUnit']; label: string; per: string }[] = [
+  { value: '', label: 'بالحبة', per: '' },
+  { value: 'KG', label: 'بالوزن (كيلو)', per: 'الكيلو' },
+  { value: 'L', label: 'بالحجم (لتر)', per: 'اللتر' },
+  { value: 'M', label: 'بالطول (متر)', per: 'المتر' },
+];
+const perUnit = (u?: string | null) => MEASURE_UNITS.find((x) => x.value === (u ?? ''))?.per ?? '';
 interface SizeRow { id?: string; sizeName: string; sizeCode: string; price: string; isActive: boolean }
 interface StockOpt { id: string; name: string; sku: string | null; type: string; isActive: boolean }
 
@@ -41,6 +55,7 @@ const emptyForm = (categoryId = ''): Form => ({
   categoryId, name: '', nameEn: '', description: '', sku: '', price: '', kitchenStation: '', calories: '',
   sortOrder: '0', isActive: true, modifierGroupIds: [], imageUrl: null,
   kind: 'FG', shortName: '', sapCode: '', stockItemId: '', parentId: null, sizeName: '', sizeCode: '', sizes: [],
+  measureUnit: '', scaleCode: '', barcodes: [],
 });
 
 const sizesOf = (all: Product[], id: string) => all.filter((x) => x.parentId === id).sort((a, b) => a.sortOrder - b.sortOrder || a.price - b.price);
@@ -93,6 +108,8 @@ export default function ProductsPage() {
     kind: p.kind ?? 'FG', shortName: p.shortName ?? '', sapCode: p.sapCode ?? '', stockItemId: p.stockItemId ?? '',
     parentId: p.parentId, sizeName: p.sizeName ?? '', sizeCode: p.sizeCode ?? '',
     sizes: sizesOf(products, p.id).map((z) => ({ id: z.id, sizeName: z.sizeName ?? '', sizeCode: z.sizeCode ?? '', price: toRiyals(z.price), isActive: z.isActive })),
+    measureUnit: p.measureUnit ?? '', scaleCode: p.scaleCode ?? '',
+    barcodes: (p.barcodes ?? []).map((b) => ({ code: b.code, packQty: String(b.packQty) })),
   });
 
   return (
@@ -134,6 +151,7 @@ export default function ProductsPage() {
               </span>
               <span className="price">
                 {sizes.length ? `${sizes.map((z) => z.sizeCode).join(' / ')} · ${sar(Math.min(...sizes.map((z) => z.price)))}+` : sar(p.price)}
+                {p.measureUnit ? ` / ${perUnit(p.measureUnit)}` : ''}
               </span>
             </div>
           </button>
@@ -178,6 +196,9 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm({ ...form, [k]: v });
+  // التجزئة: تظهر حقولها للمنشأة المفعّلة لها فقط، وللصنف بلا مقاسات
+  const retail = hasFeature(getSession(), 'retail') && getSession()?.company.features != null;
+  const canRetail = retail && !form.parentId && !form.sizes.some((z) => z.id || z.sizeName.trim());
 
   useEffect(() => {
     if (!file) return setPreview(null);
@@ -202,6 +223,16 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
     const price = activeSizes.length ? String(Math.min(...activeSizes.map((z) => parseFloat(z.price)))) : form.price;
     if (price === '' || isNaN(parseFloat(price))) return setError('السعر مطلوب');
     if (form.kind === 'RD' && !form.stockItemId) return setError('اختر صنف المخزون الذي يُخصم عند بيع المنتج الجاهز');
+    const barcodeRows = form.barcodes.filter((b) => b.code.trim());
+    if (canRetail) {
+      if (form.measureUnit && form.modifierGroupIds.length) return setError('الصنف المباع بالوزن بلا إضافات: أزل مجموعات الإضافات أو اختر «بالحبة»');
+      if (form.scaleCode.trim() && !/^\d{3,10}$/.test(form.scaleCode.trim())) return setError('كود الميزان أرقام من 3 إلى 10 خانات كما يطبعه الميزان');
+      for (const b of barcodeRows) {
+        if (!/^\d{8}$|^\d{12,13}$/.test(b.code.trim())) return setError(`الباركود ${b.code} يجب أن يكون 8 أو 12 أو 13 رقمًا`);
+        const q = parseInt(b.packQty || '1');
+        if (!(q >= 1 && q <= 1000)) return setError(`عدد الحبات للباركود ${b.code} من 1 إلى 1000`);
+      }
+    }
     setBusy(true);
     try {
       const body = {
@@ -221,6 +252,12 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
         sortOrder: parseInt(form.sortOrder) || 0,
         isActive: form.isActive,
         modifierGroupIds: form.modifierGroupIds,
+        // التجزئة: تُرسل فقط للمنشأة المفعّلة لها (غيرها لا يرسل شيئًا فيبقى الصنف كما هو)
+        ...(canRetail ? {
+          measureUnit: form.measureUnit || null,
+          scaleCode: form.scaleCode.trim() || null,
+          barcodes: barcodeRows.map((b) => ({ code: b.code.trim(), packQty: parseInt(b.packQty || '1') })),
+        } : {}),
       };
       const saved = form.id
         ? await put<Product>(`/admin/menu/products/${form.id}`, body)
@@ -324,7 +361,7 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
             {form.sizes.some((z) => z.isActive && (z.id || z.sizeName)) ? (
               <label>السعر<input value="حسب المقاس — أدناه" disabled /></label>
             ) : (
-              <label>السعر شامل الضريبة (ر.س) *
+              <label>{form.measureUnit && canRetail ? `سعر ${perUnit(form.measureUnit)} شامل الضريبة (ر.س) *` : 'السعر شامل الضريبة (ر.س) *'}
                 <input type="number" min="0" step="0.01" value={form.price} dir="ltr" onChange={(e) => set('price', e.target.value)} />
               </label>
             )}
@@ -359,6 +396,19 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
               ) : (
                 <label>رقم الصنف في SAP<input value={form.sapCode} dir="ltr" placeholder="يُربط عند تفعيل SAP" onChange={(e) => set('sapCode', e.target.value)} /></label>
               )}
+            </div>
+          )}
+          {canRetail && (
+            <div className="row-2">
+              <label>طريقة البيع
+                <select value={form.measureUnit} onChange={(e) => set('measureUnit', e.target.value as Form['measureUnit'])}>
+                  {MEASURE_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+                </select>
+              </label>
+              <label>كود الميزان (كما يطبعه على الملصق)
+                <input value={form.scaleCode} dir="ltr" inputMode="numeric" placeholder="مثل 2260028"
+                  onChange={(e) => set('scaleCode', e.target.value.replace(/\D/g, '').slice(0, 10))} />
+              </label>
             </div>
           )}
           <div className="row-2">
@@ -407,12 +457,40 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
         </div>
       ) : <p className="muted small">لا توجد مجموعات — أضفها من صفحة الإضافات.</p>}
 
+      {canRetail && <BarcodesEditor rows={form.barcodes} onChange={(barcodes) => set('barcodes', barcodes)} />}
+
       {product && branches.length > 0 && <BranchPrices product={product} branches={branches} onChanged={onSaved} />}
 
       <datalist id="stations">
         <option value="مشويات" /><option value="مقلي" /><option value="مشروبات" /><option value="حلويات" /><option value="سلطات" />
       </datalist>
     </Modal>
+  );
+}
+
+/** باركودات الصنف (التجزئة): أكثر من باركود (موردون أو عبوات)، والكرتونة تضيف عدد حباتها للسلة */
+function BarcodesEditor({ rows, onChange }: { rows: BarcodeRow[]; onChange: (rows: BarcodeRow[]) => void }) {
+  const setRow = (i: number, patch: Partial<BarcodeRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <>
+      <h3>الباركود</h3>
+      <p className="muted small">الباركود المطبوع على العبوة (EAN-13 أو EAN-8 أو UPC). للكرتونة اكتب عدد الحبات فيها فتُضاف كلها بمسحة واحدة.</p>
+      {rows.map((r, i) => (
+        <div className="row-2" key={i}>
+          <label>الباركود
+            <input value={r.code} dir="ltr" inputMode="numeric" placeholder="6281000000000"
+              onChange={(e) => setRow(i, { code: e.target.value.replace(/\D/g, '').slice(0, 13) })} />
+          </label>
+          <span className="row-2">
+            <label>عدد الحبات
+              <input type="number" min="1" max="1000" value={r.packQty} dir="ltr" onChange={(e) => setRow(i, { packQty: e.target.value })} />
+            </label>
+            <button className="btn ghost small" onClick={() => onChange(rows.filter((_, j) => j !== i))}>حذف</button>
+          </span>
+        </div>
+      ))}
+      <button className="btn small" onClick={() => onChange([...rows, { code: '', packQty: '1' }])}>+ باركود</button>
+    </>
   );
 }
 

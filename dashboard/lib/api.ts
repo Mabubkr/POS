@@ -262,6 +262,11 @@ export interface Product {
   parentId: string | null;
   sizeName: string | null;
   sizeCode: string | null;
+  /** التجزئة: null = بالحبة. KG | L | M = بالقياس، والسعر لكل وحدة كاملة */
+  measureUnit?: 'KG' | 'L' | 'M' | null;
+  /** كود الصنف في ملصق الميزان شاملًا البادئة */
+  scaleCode?: string | null;
+  barcodes?: { code: string; packQty: number }[];
 }
 
 export interface Modifier {
