@@ -245,3 +245,70 @@ class _HeldDialogState extends State<_HeldDialog> {
 }
 
 /// نافذة الدفع المختلط: مبلغ لكل طريقة، والنقد بالمستلم من العميل (يُحسب الباقي)
+
+/// إدخال الوزن يدويًا لصنف يُباع بالقياس (لا ملصق ولا ميزان متصل): يعرض سعر الجزء أثناء الكتابة
+class _MeasureDialog extends StatefulWidget {
+  const _MeasureDialog({required this.product, required this.unitPrice});
+  final Product product;
+  /// سعر الوحدة الكاملة (الكيلو) في القناة الحالية
+  final int unitPrice;
+
+  @override
+  State<_MeasureDialog> createState() => _MeasureDialogState();
+}
+
+class _MeasureDialogState extends State<_MeasureDialog> {
+  final _ctl = TextEditingController();
+
+  int? get _milli => parseMeasureInput(_ctl.text);
+  // جزء سعره صفر (وزن ضئيل جدًا) لا يُباع
+  bool get _valid => _milli != null && measuredPrice(widget.unitPrice, _milli!) > 0;
+
+  void _done() {
+    if (_valid) Navigator.pop(context, _milli);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final unit = widget.product.measureUnit ?? 'KG';
+    final milli = _milli;
+    return AlertDialog(
+      title: Text(widget.product.label),
+      content: SizedBox(
+        width: 360,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('السعر {0} لكل {1}', [formatSar(widget.unitPrice), unitLabel(unit)])),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _ctl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
+            decoration: InputDecoration(
+              labelText: tr('الوزن ({0})', [unitLabel(unit)]),
+              hintText: '0.000',
+              errorText: _ctl.text.isNotEmpty && !_valid ? tr('وزن غير صالح') : null,
+            ),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _done(),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            milli == null ? ' ' : '${formatMeasure(milli, unit)} = ${formatSar(measuredPrice(widget.unitPrice, milli))}',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('إلغاء'))),
+        FilledButton(onPressed: _valid ? _done : null, child: Text(tr('إضافة'))),
+      ],
+    );
+  }
+}

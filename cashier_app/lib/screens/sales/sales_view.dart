@@ -72,6 +72,15 @@ extension _SalesView on _SalesScreenState {
               child: TextField(
                 controller: _search,
                 onChanged: (_) => _update(() {}),
+                // التجزئة: القارئ يكتب في البحث إن كان في التركيز، فيُعامل ما يُدخل بـ Enter كمسح
+                onSubmitted: menu.retail == null
+                    ? null
+                    : (v) {
+                        final t = v.trim();
+                        if (!RegExp(r'^\d{8,14}$').hasMatch(t)) return;
+                        _update(_search.clear);
+                        unawaited(_onScan(t, menu));
+                      },
                 style: TextStyle(fontSize: 17, color: d.text),
                 decoration: InputDecoration(
                   filled: true,
@@ -541,16 +550,30 @@ extension _SalesView on _SalesScreenState {
                         ]),
                       ),
                       const SizedBox(width: 10),
-                      _qtyButton(Icons.remove, tr('تقليل الكمية'), () {
-                        _logRemoval(l);
-                        _update(() {
-                          if (--l.quantity == 0) cart.lines.remove(l);
-                        });
-                      }),
-                      const SizedBox(width: 4),
-                      SizedBox(width: 38, child: Text('${l.quantity}', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: d.text))),
-                      const SizedBox(width: 4),
-                      _qtyButton(Icons.add, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
+                      // سطر الوزن والملصق قطعة واحدة: يُحذف كاملًا ولا تُزاد كميته (قطعة أخرى = ملصق آخر)
+                      if (l.fixedQty) ...[
+                        _qtyButton(Icons.delete_outline, tr('حذف السطر'), () {
+                          _logRemoval(l);
+                          _update(() => cart.lines.remove(l));
+                        }),
+                        const SizedBox(width: 4),
+                        SizedBox(
+                          width: 88, // مكان الكمية وزر الزيادة نفسه (4 + 38 + 4 + 46)
+                          child: Text(l.measureText ?? '1',
+                              textAlign: TextAlign.center, maxLines: 1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: d.text)),
+                        ),
+                      ] else ...[
+                        _qtyButton(Icons.remove, tr('تقليل الكمية'), () {
+                          _logRemoval(l);
+                          _update(() {
+                            if (--l.quantity == 0) cart.lines.remove(l);
+                          });
+                        }),
+                        const SizedBox(width: 4),
+                        SizedBox(width: 38, child: Text('${l.quantity}', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: d.text))),
+                        const SizedBox(width: 4),
+                        _qtyButton(Icons.add, tr('زيادة الكمية'), () => _update(() => l.quantity++)),
+                      ],
                       const SizedBox(width: 10),
                       SizedBox(
                         width: 92,
@@ -726,7 +749,14 @@ extension _SalesView on _SalesScreenState {
   /// سعر الوحدة، وتحته اسم العرض المطبّق على السطر وقيمة خصمه
   Widget _lineSubtitle(CartLine l) {
     final d = PosDesign.of(context);
-    final base = Text(formatSar(l.unitGross), style: TextStyle(fontSize: 16, color: d.sub));
+    // سطر الوزن: سعر الكيلو، وملصق السعر: يُعرف بأنه من الملصق
+    final base = Text(
+        l.isMeasured
+            ? tr('{0} لكل {1}', [formatSar(l.basePrice), unitLabel(l.product.measureUnit ?? 'KG')])
+            : l.labelPrice != null
+                ? tr('{0} — سعر الملصق', [formatSar(l.unitGross)])
+                : formatSar(l.unitGross),
+        style: TextStyle(fontSize: 16, color: d.sub));
     final disc = cart.promo.byLine[l.id] ?? 0;
     if (disc <= 0) return base;
     final names = (cart.promo.namesByLine[l.id] ?? const <String>[]).join(isEn ? ', ' : '، ');

@@ -40,6 +40,13 @@ class PrinterSettings {
   }
 }
 
+/// «0.365 كجم kg» على الإيصال (ثنائي اللغة كباقي الإيصال)
+String _measure(Map i) {
+  final m = i['measureMilli'] as int;
+  final u = switch (i['measureUnit']) { 'L' => 'لتر L', 'M' => 'م m', _ => 'كجم kg' };
+  return '${m ~/ 1000}.${(m % 1000).toString().padLeft(3, '0')} $u';
+}
+
 /// المبالغ في الإيصال بالعربية دائمًا
 String _sar(int v) => formatSar(v, arabic: true);
 
@@ -136,8 +143,12 @@ class ReceiptView extends StatelessWidget {
         dashed(),
         for (final i in order['items'] as List) ...[
           Text(i['nameSnapshot'], style: bold),
-          row('  ${i['quantity']} × ${_sar(i['unitPrice'])}',
-              _sar((i['unitPrice'] as int) * (i['quantity'] as int))),
+          // سطر الوزن (التجزئة): الوزن × سعر الكيلو، والمبلغ سعر الجزء كما حُسب وأُرسل للهيئة
+          if (i['measureMilli'] is int)
+            row('  ${_measure(i)} × ${_sar(i['measureUnitPrice'])}', _sar(i['unitPrice']))
+          else
+            row('  ${i['quantity']} × ${_sar(i['unitPrice'])}',
+                _sar((i['unitPrice'] as int) * (i['quantity'] as int))),
         ],
         dashed(),
         // العروض المطبّقة تلقائيًا (المبلغ شامل الضريبة كأسعار الأصناف أعلاه)

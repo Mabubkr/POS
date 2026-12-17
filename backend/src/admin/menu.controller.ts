@@ -21,6 +21,8 @@ import { AdminAuthGuard, AdminContext, CurrentAdmin, RequirePermission } from '.
 import { deleteUpload, saveUpload } from '../storage/files';
 import { BranchPriceDto, CategoryDto, ModifierGroupDto, ProductDto } from './menu.dto';
 import { checkCode, keepCode, nextCode, PRODUCT_PREFIX } from '../org/codes';
+import { companyState } from '../auth/access';
+import { normalizeBarcode } from '../retail/measure';
 
 const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -93,7 +95,7 @@ export class MenuAdminController {
       .findMany({
         where: { companyId: a.companyId },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        include: { modifierGroups: true, branchPrices: true },
+        include: { modifierGroups: true, branchPrices: true, barcodes: { select: { code: true, packQty: true }, orderBy: { createdAt: 'asc' } } },
       })
       .then((list) =>
         list.map(({ modifierGroups, ...p }) => ({ ...p, modifierGroupIds: modifierGroups.map((g) => g.groupId) })),
@@ -114,6 +116,7 @@ export class MenuAdminController {
         ? checkCode(dto.sku, PRODUCT_PREFIX[kind])
         : await nextCode(this.prisma, a.companyId, PRODUCT_PREFIX[kind], (c) => this.skuTaken(a, c));
     if (await this.skuTaken(a, sku)) throw new BadRequestException(`الكود ${sku} مستخدم من قبل`);
+    const barcodes = await this.retailCheck(a, null, dto, dto.measureUnit ?? null, !!parent, false, dto.modifierGroupIds ?? []);
     const { modifierGroupIds, ...data } = this.productData(dto, kind, parent);
     return this.prisma.$transaction(async (tx) => {
       const p = await tx.product.create({
@@ -125,6 +128,7 @@ export class MenuAdminController {
         },
       });
       await this.syncResaleRecipe(tx, p.id, kind, data.stockItemId ?? null);
+      await this.saveBarcodes(tx, a, p.id, barcodes);
       return p;
     });
   }
@@ -148,6 +152,8 @@ export class MenuAdminController {
     // كود قديم فارغ (قبل الأكواد): يُعيَّن الآن
     const sku = existing.sku ?? (parent ? `${parent.sku}-${dto.sizeCode!.toUpperCase()}`
       : dto.sku?.trim() ? checkCode(dto.sku, PRODUCT_PREFIX[kind]) : await nextCode(this.prisma, a.companyId, PRODUCT_PREFIX[kind], (c) => this.skuTaken(a, c)));
+    const groups = dto.modifierGroupIds ?? (await this.prisma.productModifierGroup.findMany({ where: { productId: id }, select: { groupId: true } })).map((g) => g.groupId);
+    const barcodes = await this.retailCheck(a, id, dto, dto.measureUnit === undefined ? existing.measureUnit : dto.measureUnit, !!parent, hasSizes > 0, groups);
     const { modifierGroupIds, ...data } = this.productData(dto, kind, parent);
     return this.prisma.$transaction(async (tx) => {
       if (modifierGroupIds) {
@@ -166,6 +172,7 @@ export class MenuAdminController {
           WHERE "parentId" = ${id}::uuid`;
       }
       await this.syncResaleRecipe(tx, id, kind, data.stockItemId ?? null);
+      await this.saveBarcodes(tx, a, id, barcodes);
       return p;
     });
   }
@@ -295,6 +302,57 @@ export class MenuAdminController {
 
   // ───────────── أدوات ─────────────
 
+  /**
+   * التجزئة: البيع بالقياس وكود الميزان والباركودات، لمنشأة مفعّلة لها الخاصية فقط.
+   * يعيد الباركودات منظّفة للحفظ، أو undefined إن لم تُرسل (تبقى كما هي).
+   */
+  private async retailCheck(
+    a: AdminContext, selfId: string | null,
+    dto: Pick<ProductDto, 'measureUnit' | 'scaleCode' | 'barcodes'>,
+    /** وحدة القياس بعد الحفظ (المرسلة، أو الحالية إن لم تُرسل) */
+    measureUnit: string | null,
+    isSize: boolean, hasSizes: boolean, groupIds: string[],
+  ): Promise<{ code: string; packQty: number }[] | undefined> {
+    // الشرط على الصنف بالوزن يسري دائمًا (حتى لو لم تُرسل حقول التجزئة في هذا التعديل)
+    if (measureUnit) {
+      if (isSize || hasSizes) throw new BadRequestException('الصنف المباع بالوزن لا تكون له مقاسات: سجّل كل صنف وحده');
+      if (groupIds.length) throw new BadRequestException('الصنف المباع بالوزن بلا إضافات: سعره سعر الكيلو × الوزن فقط');
+    }
+    // تفعيل حقول التجزئة يحتاج الخاصية؛ تعديل صنف لا يرسلها يمرّ كما كان
+    const touches = dto.measureUnit != null || dto.scaleCode != null || (dto.barcodes?.length ?? 0) > 0;
+    if (!touches) return dto.barcodes === undefined ? undefined : [];
+    if (!(await companyState(this.prisma, a.companyId)).features.includes('retail')) {
+      throw new BadRequestException('خاصية التجزئة (الباركود والبيع بالوزن) غير مفعّلة لهذه المنشأة');
+    }
+    if (dto.scaleCode) {
+      const other = await this.prisma.product.findFirst({ where: { companyId: a.companyId, scaleCode: dto.scaleCode, NOT: selfId ? { id: selfId } : undefined }, select: { name: true } });
+      if (other) throw new BadRequestException(`كود الميزان ${dto.scaleCode} مستخدم للصنف «${other.name}»`);
+    }
+    if (dto.barcodes === undefined) return undefined;
+    const out: { code: string; packQty: number }[] = [];
+    for (const b of dto.barcodes) {
+      const code = normalizeBarcode(b.code);
+      if (!code) throw new BadRequestException(`الباركود ${b.code} غير صالح (رقم التحقق أو الطول)`);
+      if (out.some((x) => x.code === code)) throw new BadRequestException(`الباركود ${code} مكرر في نفس الصنف`);
+      out.push({ code, packQty: b.packQty ?? 1 });
+    }
+    if (out.length) {
+      const taken = await this.prisma.productBarcode.findFirst({
+        where: { companyId: a.companyId, code: { in: out.map((x) => x.code) }, NOT: selfId ? { productId: selfId } : undefined },
+        select: { code: true, product: { select: { name: true } } },
+      });
+      if (taken) throw new BadRequestException(`الباركود ${taken.code} مستخدم للصنف «${taken.product.name}»`);
+    }
+    return out;
+  }
+
+  /** يستبدل باركودات الصنف بالقائمة المرسلة (undefined = بلا تغيير) */
+  private async saveBarcodes(tx: Prisma.TransactionClient, a: AdminContext, productId: string, list: { code: string; packQty: number }[] | undefined) {
+    if (list === undefined) return;
+    await tx.productBarcode.deleteMany({ where: { productId } });
+    if (list.length) await tx.productBarcode.createMany({ data: list.map((b) => ({ ...b, companyId: a.companyId, productId })) });
+  }
+
   private async skuTaken(a: AdminContext, sku: string) {
     return (await this.prisma.product.count({ where: { companyId: a.companyId, sku } })) > 0;
   }
@@ -321,7 +379,7 @@ export class MenuAdminController {
   }
 
   private productData(dto: ProductDto, kind: string, parent: { id: string; categoryId: string; name: string; nameEn: string | null } | null) {
-    const { sku: _s, parentId: _p, ...rest } = dto;
+    const { sku: _s, parentId: _p, barcodes: _b, ...rest } = dto;
     return {
       ...rest,
       ...(parent ? {

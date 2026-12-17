@@ -6,6 +6,7 @@ import '../core/money.dart';
 import '../core/permissions.dart';
 import '../models/menu.dart';
 import '../printing/receipt.dart';
+import '../retail/catalog.dart';
 import '../sync/sync_service.dart';
 import 'shift_summary.dart';
 import '../core/i18n.dart';
@@ -232,7 +233,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               for (final i in o['items'] as List)
-                _row('${i['quantity']} × ${i['nameSnapshot']}',
+                _row('${itemQuantityText(i)} × ${i['nameSnapshot']}',
                     formatSar((i['unitPrice'] as int) * (i['quantity'] as int))),
               const Divider(),
               for (final p in (o['promotions'] as List? ?? const []))
@@ -592,6 +593,9 @@ class _RefundDialogState extends State<_RefundDialog> {
         'taxRateBp': l['taxRateBp'],
         'lineTotal': net,
         'modifiers': l['modifiers'] ?? const [],
+        // سطر الوزن يُرجع كاملًا (كميته 1) بوزنه وسعر كيلوه كما بيع
+        for (final f in const ['measureMilli', 'measureUnit', 'measureUnitPrice', 'scanCode'])
+          if (l[f] != null) f: l[f],
       });
     }
     final ratio = fullGross == 0 ? 1.0 : (o['total'] as int) / fullGross;

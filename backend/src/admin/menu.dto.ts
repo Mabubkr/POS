@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -48,6 +49,30 @@ export class ProductDto {
   @IsOptional() @IsUUID() parentId?: string | null;
   @IsOptional() @IsString() @MaxLength(20) sizeName?: string;
   @IsOptional() @Matches(/^[A-Za-z0-9]{1,4}$/, { message: 'رمز المقاس حروف أو أرقام إنجليزية (مثل S أو M)' }) sizeCode?: string;
+  // التجزئة (خاصية retail): لا تُرسلها لوحة المطاعم فيبقى الصنف كما هو
+  /** null = بالحبة. KG | L | M = بالقياس، والسعر لكل وحدة كاملة */
+  @IsOptional() @IsIn(['KG', 'L', 'M', null]) measureUnit?: string | null;
+  /** كود الصنف في ملصق الميزان شاملًا البادئة */
+  @IsOptional() @Matches(/^\d{3,10}$/, { message: 'كود الميزان أرقام من 3 إلى 10 خانات (كما يطبعه الميزان شاملًا البادئة)' }) scaleCode?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => ProductBarcodeDto)
+  barcodes?: ProductBarcodeDto[];
+}
+
+export class ProductBarcodeDto {
+  @IsString() @MaxLength(20) code: string;
+  @IsOptional() @IsInt() @Min(1) @Max(1000) packQty?: number;
+}
+
+/** صيغة ملصق ميزان: القواعد في labelFormatError (retail/measure.ts) */
+export class LabelFormatDto {
+  @IsString() @MinLength(1) @MaxLength(60) name: string;
+  @IsString() prefix: string;
+  @IsInt() identityLength: number;
+  @IsIn(['WEIGHT', 'PRICE']) valueKind: 'WEIGHT' | 'PRICE';
+  @IsInt() valueLength: number;
+  @IsInt() valueDecimals: number;
+  @IsOptional() @IsBoolean() priceCheckDigit?: boolean;
+  @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
 export class ModifierDto {
