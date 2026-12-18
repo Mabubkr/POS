@@ -503,13 +503,16 @@ td.r, th.r { text-align: end; }
 .product-img { aspect-ratio: 1 / 1; background: var(--surface-2); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .product-img img { width: 100%; height: 100%; object-fit: cover; }
 .product-img .placeholder { font-size: 40px; opacity: .5; }
-.product-img.large { width: 180px; border-radius: var(--radius); }
+.product-img.large { width: 150px; border-radius: var(--radius); }
 .product-info { display: flex; flex-direction: column; padding: 10px 12px; gap: 2px; }
 .price { font-weight: 600; color: var(--accent); }
-.form-grid { display: grid; grid-template-columns: 180px 1fr; gap: 18px; }
+.form-grid { display: grid; grid-template-columns: 150px 1fr; gap: 18px; align-items: start; }
+.form-grid > .image-field { position: sticky; top: 0; }
+.modal:has(.form-grid) { max-width: min(940px, 97vw); }
+.row-2 > :only-child { grid-column: 1 / -1; }
 .image-field { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 .image-field label.btn { flex-direction: row; color: var(--text); }
-@media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } .product-img.large { width: 100%; } }
+@media (max-width: 760px) { .form-grid { grid-template-columns: 1fr; } .form-grid > .image-field { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; } .product-img.large { width: 96px; } }
 
 /* ═════════════ مؤشرات الأداء ═════════════ */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }

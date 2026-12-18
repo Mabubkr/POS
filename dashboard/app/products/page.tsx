@@ -200,6 +200,17 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
   const retail = hasFeature(getSession(), 'retail') && getSession()?.company.features != null;
   const canRetail = retail && !form.parentId && !form.sizes.some((z) => z.id || z.sizeName.trim());
 
+  // صيغ ملصقات الموازين: لفحص كود الميزان وإظهار الطول المطلوب
+  const [formats, setFormats] = useState<{ name: string; prefix: string; identityLength: number; isActive: boolean }[]>([]);
+  useEffect(() => {
+    if (!canRetail) return;
+    api<typeof formats>('/admin/retail/label-formats').then((l) => setFormats(l.filter((f) => f.isActive))).catch(() => {});
+  }, [canRetail]);
+  const codeFormat = (c: string) => formats.find((f) => c.length === f.identityLength && c.startsWith(f.prefix));
+  const codeHint = formats.length
+    ? 'يطابق صيغة: ' + formats.map((f) => `«${f.name}» (${f.identityLength} أرقام، تبدأ بـ ${f.prefix})`).join(' أو ')
+    : 'أضف صيغة من «ملصقات الموازين» أولًا';
+
   useEffect(() => {
     if (!file) return setPreview(null);
     const url = URL.createObjectURL(file);
@@ -227,6 +238,9 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
     if (canRetail) {
       if (form.measureUnit && form.modifierGroupIds.length) return setError('الصنف المباع بالوزن بلا إضافات: أزل مجموعات الإضافات أو اختر «بالحبة»');
       if (form.scaleCode.trim() && !/^\d{3,10}$/.test(form.scaleCode.trim())) return setError('كود الميزان أرقام من 3 إلى 10 خانات كما يطبعه الميزان');
+      if (form.scaleCode.trim() && formats.length && !codeFormat(form.scaleCode.trim())) {
+        return setError(`كود الميزان لا يطابق أي صيغة. ${codeHint}. هو رقم الصنف فقط بلا الوزن ولا خانة الفحص.`);
+      }
       for (const b of barcodeRows) {
         if (!/^\d{8}$|^\d{12,13}$/.test(b.code.trim())) return setError(`الباركود ${b.code} يجب أن يكون 8 أو 12 أو 13 رقمًا`);
         const q = parseInt(b.packQty || '1');
@@ -408,6 +422,7 @@ function ProductModal({ form, setForm, categories, groups, branches, products, s
               <label>كود الميزان (كما يطبعه على الملصق)
                 <input value={form.scaleCode} dir="ltr" inputMode="numeric" placeholder="مثل 2260028"
                   onChange={(e) => set('scaleCode', e.target.value.replace(/\D/g, '').slice(0, 10))} />
+                <span className="muted small">{form.scaleCode && formats.length && !codeFormat(form.scaleCode) ? '⚠ ' : ''}{codeHint}</span>
               </label>
             </div>
           )}
