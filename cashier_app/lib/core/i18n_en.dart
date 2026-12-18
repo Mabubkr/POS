@@ -214,6 +214,8 @@ const enStrings = <String, String>{
   'بحث عن صنف': 'Search items',
   'المفضلة': 'Favorites',
   'لا يوجد صنف بهذا الاسم': 'No item with this name',
+  'التجزئة غير مفعّلة في منيو هذا الجهاز — حدّث المنيو': 'Retail is not enabled in this device\'s menu — refresh the menu',
+  'اضغط Enter لقراءة الباركود': 'Press Enter to read the barcode',
   'لا أصناف هنا': 'No items here',
   'من {0}': 'From {0}',
   'بانتظار التسليم ({0}) — اضغط عند التسليم': 'Awaiting handover ({0}) — tap when handed over',
