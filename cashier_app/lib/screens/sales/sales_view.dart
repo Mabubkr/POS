@@ -8,7 +8,17 @@ extension _SalesView on _SalesScreenState {
       .replaceAll(RegExp('[أإآ]'), 'ا')
       .replaceAll('ة', 'ه')
       .replaceAll('ى', 'ي')
-      .toLowerCase();
+      .toLowerCase()
+      // «اللحم» تطابق «لحم»: نُسقط «ال» التعريف من أول كل كلمة
+      .replaceAllMapped(RegExp(r'(^|\s)ال(?=\S{2,})'), (m) => m[1]!);
+
+  /// رقم طويل في البحث غالبًا باركود: نوضّح أنه يُقرأ بـ Enter، أو أن المنيو لا يحمل التجزئة بعد
+  String _emptySearchText(Menu menu, String q) {
+    if (RegExp(r'^\d{8,14}$').hasMatch(q)) {
+      return menu.retail == null ? tr('التجزئة غير مفعّلة في منيو هذا الجهاز — حدّث المنيو') : tr('اضغط Enter لقراءة الباركود');
+    }
+    return tr('لا يوجد صنف بهذا الاسم');
+  }
 
   Widget _menuPanel(Menu menu) {
     final hasFav = _pinned.isNotEmpty || _top.isNotEmpty;
@@ -145,7 +155,7 @@ extension _SalesView on _SalesScreenState {
       if (products.isEmpty)
         Expanded(
           child: Center(
-            child: Text(q.isNotEmpty ? tr('لا يوجد صنف بهذا الاسم') : tr('لا أصناف هنا'), style: TextStyle(color: d.muted)),
+            child: Text(q.isNotEmpty ? _emptySearchText(menu, q) : tr('لا أصناف هنا'), style: TextStyle(color: d.muted)),
           ),
         )
       else
